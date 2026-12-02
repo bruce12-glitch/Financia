@@ -1949,6 +1949,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                 onComparisonTickersChange?.(next);
               }}
               onOpenSetAlert={onOpenSetAlert}
+              amfiSchemeCode={hydratedDossiersBySymbol[activeStock.ticker.toUpperCase()]?.scheme_code}
             />
 
             {/* Interactive 30-Day Historical Performance Chart (Recharts Line / Area) */}

@@ -4,6 +4,11 @@ import { fileURLToPath } from 'url';
 import { AuthUser } from '../../frontend/utils/authEngine.ts';
 import { PriceAlert } from '../../frontend/utils/alertEngine.ts';
 import { HoldingNoteRecord } from '../../frontend/utils/holdingNotesEngine.ts';
+import {
+  buildChartLayoutKey,
+  ChartLayoutRecord,
+  MAX_LAYOUTS_PER_USER,
+} from '../../frontend/utils/chartLayoutEngine.ts';
 
 export interface StoredAccountRecord {
   user: AuthUser;
@@ -35,6 +40,7 @@ export interface FinanciaDatabaseSchema {
   alertsByUser: Record<string, PriceAlert[]>;
   watchlistsByUser: Record<string, UserWatchlistState>;
   holdingNotesByUser: Record<string, HoldingNoteRecord[]>;
+  chartLayoutsByUser: Record<string, ChartLayoutRecord[]>;
   inquiries: ResearchInquiry[];
 }
 
@@ -53,6 +59,7 @@ function createEmptyDb(): FinanciaDatabaseSchema {
     alertsByUser: {},
     watchlistsByUser: {},
     holdingNotesByUser: {},
+    chartLayoutsByUser: {},
     inquiries: [],
   };
 }
@@ -80,6 +87,10 @@ export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
         holdingNotesByUser:
           parsed.holdingNotesByUser && typeof parsed.holdingNotesByUser === 'object'
             ? parsed.holdingNotesByUser
+            : {},
+        chartLayoutsByUser:
+          parsed.chartLayoutsByUser && typeof parsed.chartLayoutsByUser === 'object'
+            ? parsed.chartLayoutsByUser
             : {},
         inquiries: Array.isArray(parsed.inquiries) ? parsed.inquiries : [],
       };
@@ -255,6 +266,63 @@ export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
       const next = existing.filter((item) => item.id !== noteId);
       if (next.length === existing.length) return false;
       state.holdingNotesByUser[userId] = next;
+      flushToDisk();
+      return true;
+    },
+
+    // Saved Chart Layouts (User-scoped, bounded to MAX_LAYOUTS_PER_USER)
+    getUserChartLayouts(userId: string, symbol?: string): ChartLayoutRecord[] {
+      const layouts = state.chartLayoutsByUser[userId] || [];
+      if (!symbol) return [...layouts];
+      const targetKey = buildChartLayoutKey(symbol);
+      return layouts.filter((l) => l.layoutKey === targetKey);
+    },
+    upsertUserChartLayout(
+      userId: string,
+      input: Omit<ChartLayoutRecord, 'id' | 'createdAt' | 'updatedAt'> & { idGenerator: () => string }
+    ): { layout: ChartLayoutRecord; layouts: ChartLayoutRecord[]; created: boolean } {
+      const existing = state.chartLayoutsByUser[userId] || [];
+      const nowIso = new Date().toISOString();
+      const match = existing.find((item) => item.layoutKey === input.layoutKey);
+
+      const savedLayout: ChartLayoutRecord = match
+        ? {
+            ...match,
+            symbol: input.symbol,
+            seriesType: input.seriesType,
+            scaleMode: input.scaleMode,
+            timeframe: input.timeframe,
+            indicators: { ...input.indicators },
+            drawings: [...input.drawings],
+            updatedAt: nowIso,
+          }
+        : {
+            id: input.idGenerator(),
+            symbol: input.symbol,
+            layoutKey: input.layoutKey,
+            seriesType: input.seriesType,
+            scaleMode: input.scaleMode,
+            timeframe: input.timeframe,
+            indicators: { ...input.indicators },
+            drawings: [...input.drawings],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+
+      const next = [
+        savedLayout,
+        ...existing.filter((item) => item.layoutKey !== savedLayout.layoutKey),
+      ].slice(0, MAX_LAYOUTS_PER_USER);
+
+      state.chartLayoutsByUser[userId] = next;
+      flushToDisk();
+      return { layout: savedLayout, layouts: [...next], created: !match };
+    },
+    deleteUserChartLayout(userId: string, layoutId: string): boolean {
+      const existing = state.chartLayoutsByUser[userId] || [];
+      const next = existing.filter((item) => item.id !== layoutId);
+      if (next.length === existing.length) return false;
+      state.chartLayoutsByUser[userId] = next;
       flushToDisk();
       return true;
     },

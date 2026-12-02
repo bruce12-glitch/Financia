@@ -34,6 +34,14 @@ import {
   CorrelationAndBlendView,
   FrontierAndCompoundingView,
 } from './TerminalAdvancedComparePanels';
+import {
+  buildExtendedDailySeries,
+  isNavOnlyInstrument,
+} from '../utils/chartDataAdapter.ts';
+import {
+  FinanciaProChart,
+  type CompareChartSeriesInput,
+} from './charts/FinanciaProChart.tsx';
 
 export interface TerminalComparisonWorkbenchProps {
   primarySymbol: string;
@@ -154,6 +162,34 @@ export const TerminalComparisonWorkbench: React.FC<TerminalComparisonWorkbenchPr
     () => buildMultiFundComparison(activeBasketFunds, priorityMode),
     [activeBasketFunds, priorityMode]
   );
+
+  const compareChartSeries = useMemo<CompareChartSeriesInput[]>(() => {
+    const palette = ['#2563eb', '#059669', '#d97706', '#9333ea'];
+    return activeBasketFunds.slice(0, 4).map((fund, idx) => {
+      const annualRet =
+        fund.returnsTotal['1Y'] ??
+        (fund.returnsTotal['3Y'] !== null ? fund.returnsTotal['3Y'] / 3 : 13.5);
+      const navOnly = isNavOnlyInstrument({
+        assetClass: fund.category,
+        instrumentType: fund.instrumentType,
+        amfiSchemeCode: fund.amfiCode,
+      });
+      const built = buildExtendedDailySeries({
+        symbol: fund.symbol,
+        spotPrice: fund.price,
+        annualReturnPct: annualRet,
+        volatilityPct: fund.instrumentType === 'Mutual Fund' ? 13.5 : 17.0,
+        navOnly,
+        totalDays: 760,
+      });
+      return {
+        symbol: fund.symbol,
+        name: fund.name,
+        color: palette[idx % palette.length],
+        bars: built.bars,
+      };
+    });
+  }, [activeBasketFunds]);
 
   const primaryRisk = useMemo(
     () => computeInstrumentRiskProfile(primaryFund, primaryIntel),
@@ -661,6 +697,44 @@ export const TerminalComparisonWorkbench: React.FC<TerminalComparisonWorkbenchPr
         <CorrelationAndBlendView basketFunds={activeBasketFunds} />
       ) : (
         <>
+      {/* Indexed-to-100 Multi-Instrument Comparison Chart (Lightweight Charts v5) */}
+      <div
+        data-testid="workbench-indexed100-section"
+        className="p-5 border-b border-[#e2e8f0] dark:border-slate-800 bg-white dark:bg-[#0b1220] space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-sm font-display font-bold text-slate-900 dark:text-slate-100">
+              Relative Performance Curve (Indexed to 100)
+            </h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              All {compareChartSeries.length} instruments rebased to 100 at the start of the selected horizon for apples-to-apples comparison
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {compareChartSeries.map((s) => (
+              <span
+                key={s.symbol}
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200"
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: s.color }}
+                />
+                {s.symbol}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <FinanciaProChart
+          mode="compare"
+          symbol={primaryFund.symbol}
+          compareSeries={compareChartSeries}
+          height={340}
+        />
+      </div>
+
       {/* Best Pick (#1) vs Worst Pick (#N) Verdict Banner */}
       {comparison.bestPick && comparison.worstPick && (
         <div

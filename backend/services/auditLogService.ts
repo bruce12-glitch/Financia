@@ -11,6 +11,8 @@ export type AuditEventType =
   | 'watchlist.update'
   | 'notes.upsert'
   | 'notes.delete'
+  | 'chart_layout.upsert'
+  | 'chart_layout.delete'
   | 'screener.compare'
   | 'portfolio.cas_pdf_parsed'
   | 'portfolio.cas_pdf_error'

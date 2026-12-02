@@ -10,6 +10,7 @@ import {
   validateTickerInput,
 } from '../../frontend/utils/stockEngine.ts';
 import { validateHoldingNoteInput } from '../../frontend/utils/holdingNotesEngine.ts';
+import { validateChartLayoutInput } from '../../frontend/utils/chartLayoutEngine.ts';
 import { getAuthenticatedUser } from '../services/authService.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
 import { extractClientIp } from '../middleware/securityMiddleware.ts';
@@ -342,6 +343,98 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
     });
 
     res.json({ ok: true, notes: store.getUserHoldingNotes(user.id) });
+  });
+
+  // --- Saved Chart Layouts (Authenticated, User-Scoped) ---
+  router.get('/chart-layouts', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to access saved chart layouts.' });
+      return;
+    }
+
+    const rawSymbol = typeof req.query.symbol === 'string' ? req.query.symbol.trim() : '';
+    if (rawSymbol && !/^[A-Za-z0-9._:-]{1,40}$/.test(rawSymbol)) {
+      res.status(400).json({ error: 'Invalid symbol filter.' });
+      return;
+    }
+
+    const layouts = store.getUserChartLayouts(user.id, rawSymbol || undefined);
+    res.json({ layouts });
+  });
+
+  router.put('/chart-layouts', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to save chart layouts.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      symbol?: string;
+      seriesType?: string;
+      scaleMode?: string;
+      timeframe?: string;
+      indicators?: Record<string, boolean>;
+      drawings?: unknown;
+    };
+
+    const validation = validateChartLayoutInput({
+      symbol: String(body.symbol || ''),
+      seriesType: typeof body.seriesType === 'string' ? body.seriesType : undefined,
+      scaleMode: typeof body.scaleMode === 'string' ? body.scaleMode : undefined,
+      timeframe: typeof body.timeframe === 'string' ? body.timeframe : undefined,
+      indicators: body.indicators && typeof body.indicators === 'object' ? body.indicators : undefined,
+      drawings: body.drawings,
+    });
+
+    if (!validation.valid || !validation.sanitized) {
+      res.status(400).json({ error: validation.error || 'Invalid chart layout payload.' });
+      return;
+    }
+
+    const { layout, layouts, created } = store.upsertUserChartLayout(user.id, {
+      ...validation.sanitized,
+      idGenerator: () => `clay_${crypto.randomUUID().slice(0, 12)}`,
+    });
+
+    securityAuditLog.record({
+      event: 'chart_layout.upsert',
+      userId: user.id,
+      rawIp: extractClientIp(req),
+      detail: `${created ? 'Created' : 'Updated'} chart layout ${layout.layoutKey} (${layout.seriesType}/${layout.scaleMode}/${layout.timeframe}, drawings=${layout.drawings.length})`,
+    });
+
+    res.status(created ? 201 : 200).json({ layout, layouts });
+  });
+
+  router.delete('/chart-layouts/:id', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to delete chart layouts.' });
+      return;
+    }
+
+    const layoutId = String(req.params.id || '').trim();
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(layoutId)) {
+      res.status(400).json({ error: 'Invalid chart layout id.' });
+      return;
+    }
+
+    const removed = store.deleteUserChartLayout(user.id, layoutId);
+    if (!removed) {
+      res.status(404).json({ error: 'Chart layout not found.' });
+      return;
+    }
+
+    securityAuditLog.record({
+      event: 'chart_layout.delete',
+      userId: user.id,
+      rawIp: extractClientIp(req),
+      detail: `Deleted chart layout ${layoutId}`,
+    });
+
+    res.json({ ok: true, layouts: store.getUserChartLayouts(user.id) });
   });
 
   return router;
