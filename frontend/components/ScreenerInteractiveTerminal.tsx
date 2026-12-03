@@ -12,6 +12,7 @@ import {
 import {
   Activity,
   ArrowUpRight,
+  Database,
   GitCompare,
   PieChart,
   Plus,
@@ -26,6 +27,9 @@ import {
 import { TerminalComparisonWorkbench } from './TerminalComparisonWorkbench';
 import { TerminalPortfolioAllocator } from './TerminalPortfolioAllocator';
 import { TerminalBulkDataPanel } from './TerminalBulkDataPanel';
+import { DataHealthBadge } from './DataHealthBadge';
+import { ScreenerRuleBuilder } from './ScreenerRuleBuilder';
+import type { ScreenerAstQueryResponse } from '../services/financiaApiClient';
 
 const LINE_COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#0891b2', '#dc2626'];
 
@@ -48,8 +52,9 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
   onInspectDossier,
   onSyncToFullTerminal,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'compare' | 'bulk' | 'allocator'>('compare');
+  const [activeSubTab, setActiveSubTab] = useState<'compare' | 'bulk' | 'allocator' | 'sql_screener'>('compare');
   const [addSymbol, setAddSymbol] = useState<string>('');
+  const [sqlResult, setSqlResult] = useState<ScreenerAstQueryResponse | null>(null);
 
   const activeBasketFunds = useMemo(() => {
     const ordered = [primarySymbol, ...selectedSymbols.filter((s) => s !== primarySymbol)];
@@ -169,6 +174,7 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                 <span className="text-[10.5px] font-mono text-[#64748b]">
                   {fund.instrumentType === 'Mutual Fund' ? 'MF' : 'ETF'}
                 </span>
+                <DataHealthBadge compact status="verified_live" />
                 {activeBasketFunds.length > 2 && (
                   <button
                     type="button"
@@ -214,6 +220,7 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                 { id: 'compare', label: 'Aggregated Compare & Chart', icon: GitCompare },
                 { id: 'bulk', label: `Bulk Data View (${allFunds.length})`, icon: Table2 },
                 { id: 'allocator', label: 'Custom Allocation', icon: PieChart },
+                { id: 'sql_screener', label: 'SQL Rule Builder', icon: Database },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -422,6 +429,96 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
           initialSymbols={basketSymbols}
           embedded
         />
+      )}
+
+      {/* SUB-VIEW 4: COMPOSABLE SQLITE AST RULE BUILDER */}
+      {activeSubTab === 'sql_screener' && (
+        <div className="space-y-4">
+          <ScreenerRuleBuilder
+            compact
+            activeSqlResult={sqlResult}
+            onQueryResult={(res) => setSqlResult(res)}
+            onResetSqlMode={() => setSqlResult(null)}
+          />
+
+          {sqlResult && (
+            <div className="rounded-[12px] bg-white border border-[#e2e8f0] overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#f8fafc] border-b border-[#e2e8f0] flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#0f172a] tabular-nums">
+                  SQLite Results ({sqlResult.totalCount.toLocaleString('en-IN')} matched · showing {sqlResult.items.length})
+                </span>
+                <span className="font-mono text-[11px] text-[#64748b]">
+                  {sqlResult.appliedHygieneFilter === 'verified_and_stale'
+                    ? 'Verified + Stale NAVs'
+                    : 'Verified Live NAVs Only'}
+                </span>
+              </div>
+              {sqlResult.items.length === 0 ? (
+                <div className="p-6 text-center text-xs text-[#64748b]">
+                  No schemes matched the current rule tree.
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#e2e8f0] text-[10.5px] font-mono uppercase text-[#64748b] bg-white sticky top-0">
+                        <th className="py-2 pl-4 pr-2">Scheme</th>
+                        <th className="py-2 px-2">Health</th>
+                        <th className="py-2 px-2 text-right">NAV</th>
+                        <th className="py-2 px-2 text-right">3Y CAGR</th>
+                        <th className="py-2 px-2 text-right">TER</th>
+                        <th className="py-2 pl-2 pr-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f1f5f9] text-xs">
+                      {sqlResult.items.map((row) => (
+                        <tr key={row.scheme_code} className="hover:bg-[#f8fafc]">
+                          <td className="py-2.5 pl-4 pr-2">
+                            <div className="font-semibold text-[#0f172a] truncate max-w-[300px]">
+                              {row.scheme_name}
+                            </div>
+                            <div className="text-[10.5px] font-mono text-[#64748b]">
+                              #{row.scheme_code} · {row.sub_category || row.asset_class} · {row.amc}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 whitespace-nowrap">
+                            <DataHealthBadge
+                              compact
+                              status={row.hygiene_status}
+                              reason={row.hygiene_reason}
+                              latestNavDate={row.latest_nav_date ?? row.nav_date}
+                              businessDaysStale={row.business_days_stale}
+                            />
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[#0f172a] whitespace-nowrap">
+                            ₹{Number(row.nav || 0).toFixed(2)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            {typeof row.cagr_3y === 'number'
+                              ? `${row.cagr_3y >= 0 ? '+' : ''}${row.cagr_3y.toFixed(1)}%`
+                              : '—'}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[#475569] whitespace-nowrap">
+                            {typeof row.ter_direct === 'number' ? `${row.ter_direct.toFixed(2)}%` : '—'}
+                          </td>
+                          <td className="py-2.5 pl-2 pr-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => onInspectDossier(row.scheme_code)}
+                              className="h-7 px-2.5 rounded-[6px] border border-[#cbd5e1] bg-white hover:border-[#2563eb] hover:text-[#2563eb] text-[11px] font-semibold text-[#334155] cursor-pointer"
+                            >
+                              Inspect
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

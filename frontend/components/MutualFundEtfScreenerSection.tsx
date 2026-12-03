@@ -46,6 +46,15 @@ import { FundComparisonMatrix } from './FundComparisonMatrix';
 import { CompareFundsModal } from './CompareFundsModal';
 import { ScreenerInteractiveTerminal } from './ScreenerInteractiveTerminal';
 import { TerminalTabId } from './LiveStockTerminal';
+import { ScreenerRuleBuilder } from './ScreenerRuleBuilder';
+import { DataHealthBadge } from './DataHealthBadge';
+import {
+  fetchV1FundDossier,
+  type CatalogHygieneStatus,
+  type ScreenerAstQueryResponse,
+  type V1SearchFundItem,
+} from '../services/financiaApiClient';
+import { buildScreenerFundFromV1Dossier } from '../utils/terminalSearchEngine';
 
 interface MutualFundEtfScreenerSectionProps {
   externalSelectedSymbol?: string;
@@ -81,6 +90,76 @@ export const MutualFundEtfScreenerSection: React.FC<MutualFundEtfScreenerSection
   const [showMoreEvents, setShowMoreEvents] = useState<boolean>(false);
   const [showFullDescription, setShowFullDescription] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [sqlQueryResult, setSqlQueryResult] = useState<ScreenerAstQueryResponse | null>(null);
+  const [sqlHydratingCode, setSqlHydratingCode] = useState<string | null>(null);
+  const [hygieneByKey, setHygieneByKey] = useState<
+    Record<
+      string,
+      {
+        status: CatalogHygieneStatus;
+        reason?: string | null;
+        latestNavDate?: string | null;
+        businessDaysStale?: number | null;
+      }
+    >
+  >({});
+
+  const handleInspectSqlRow = async (row: V1SearchFundItem) => {
+    const code = String(row.scheme_code).trim().toUpperCase();
+    const hygieneMeta = {
+      status: (row.hygiene_status ?? 'verified_live') as CatalogHygieneStatus,
+      reason: row.hygiene_reason ?? null,
+      latestNavDate: row.latest_nav_date ?? row.nav_date ?? null,
+      businessDaysStale: row.business_days_stale ?? null,
+    };
+    setHygieneByKey((prev) => ({ ...prev, [code]: hygieneMeta }));
+
+    const existing = funds.find(
+      (f) =>
+        f.symbol.toUpperCase() === code ||
+        f.id.toUpperCase() === code ||
+        (f.amfiCode && f.amfiCode.toUpperCase() === code)
+    );
+    if (existing) {
+      setHygieneByKey((prev) => ({
+        ...prev,
+        [existing.id.toUpperCase()]: hygieneMeta,
+        [existing.symbol.toUpperCase()]: hygieneMeta,
+      }));
+      setSelectedId(existing.id);
+      setShowMoreEvents(false);
+      setShowMoreStats(false);
+      setShowFullDescription(false);
+      return;
+    }
+
+    setSqlHydratingCode(code);
+    try {
+      const dossier = await fetchV1FundDossier(code);
+      if (dossier) {
+        const record = buildScreenerFundFromV1Dossier(dossier);
+        const dossierHygiene = {
+          status: (dossier.hygiene_status ?? row.hygiene_status ?? 'verified_live') as CatalogHygieneStatus,
+          reason: dossier.hygiene_reason ?? row.hygiene_reason ?? null,
+          latestNavDate: dossier.latest_nav_date ?? dossier.nav_date ?? row.nav_date ?? null,
+          businessDaysStale: dossier.business_days_stale ?? row.business_days_stale ?? null,
+        };
+        setHygieneByKey((prev) => ({
+          ...prev,
+          [record.id.toUpperCase()]: dossierHygiene,
+          [record.symbol.toUpperCase()]: dossierHygiene,
+          [code]: dossierHygiene,
+        }));
+        setFunds((prev) => (prev.some((f) => f.id === record.id) ? prev : [record, ...prev]));
+        setSelectedId(record.id);
+        setShowMoreEvents(false);
+        setShowMoreStats(false);
+        setShowFullDescription(false);
+      }
+    } finally {
+      setSqlHydratingCode(null);
+    }
+  };
 
   useEffect(() => {
     if (!externalSelectedSymbol) return;
@@ -336,6 +415,15 @@ export const MutualFundEtfScreenerSection: React.FC<MutualFundEtfScreenerSection
           />
         ) : (
           <>
+            {/* Wave 3 Composable SQLite AST Screener Rule Builder */}
+            <div className="mb-5">
+              <ScreenerRuleBuilder
+                activeSqlResult={sqlQueryResult}
+                searchText={query}
+                onQueryResult={(result) => setSqlQueryResult(result)}
+                onResetSqlMode={() => setSqlQueryResult(null)}
+              />
+            </div>
 
         {/* Filter & Search Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -446,16 +534,156 @@ export const MutualFundEtfScreenerSection: React.FC<MutualFundEtfScreenerSection
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* LEFT 6 COLUMNS: STICKY HIGH-DENSITY SCREENER LIST WITH SORTABLE VaR & MAX DRAWDOWN */}
           <div className="xl:col-span-6 xl:sticky xl:top-20 xl:self-start rounded-[12px] bg-white border border-[#e2e8f0] overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#e2e8f0] bg-[#f8fafc] flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#0f172a]">
-                Matching Instruments ({filteredFunds.length})
-              </span>
-              <span className="text-[11px] font-mono text-[#64748b]">
-                Click VaR / Max DD headers to sort · Row to inspect
-              </span>
+            <div className="px-4 py-3 border-b border-[#e2e8f0] bg-[#f8fafc] flex flex-wrap items-center justify-between gap-2">
+              {sqlQueryResult ? (
+                <>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#0f172a] tabular-nums">
+                      SQLite Catalog Matches ({sqlQueryResult.totalCount.toLocaleString('en-IN')})
+                    </span>
+                    <span className="text-[10.5px] font-mono text-[#2563eb] bg-[#eff6ff] border border-[#bfdbfe] px-1.5 py-0.5 rounded-[5px]">
+                      {sqlQueryResult.appliedHygieneFilter === 'verified_and_stale'
+                        ? 'Live + Stale'
+                        : 'Verified Only'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="screener-exit-sql-results-btn"
+                    onClick={() => setSqlQueryResult(null)}
+                    className="text-[11px] font-semibold text-[#2563eb] hover:underline cursor-pointer"
+                  >
+                    Return to Core Universe ({funds.length})
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="text-xs font-semibold text-[#0f172a]">
+                    Matching Instruments ({filteredFunds.length})
+                  </span>
+                  <span className="text-[11px] font-mono text-[#64748b]">
+                    Click VaR / Max DD headers to sort · Row to inspect
+                  </span>
+                </>
+              )}
             </div>
 
-            {filteredFunds.length === 0 ? (
+            {sqlQueryResult ? (
+              sqlQueryResult.items.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#64748b]">
+                  No SQLite catalog schemes matched your active rule groups. Adjust thresholds or enable{' '}
+                  <strong className="text-[#0f172a]">Include Stale NAVs</strong>.
+                </div>
+              ) : (
+                <div className="overflow-x-auto xl:max-h-[calc(100vh-140px)] xl:overflow-y-auto">
+                  <table
+                    data-testid="screener-sql-results-table"
+                    className="w-full text-left border-collapse"
+                  >
+                    <thead>
+                      <tr className="border-b border-[#e2e8f0] text-[10.5px] font-mono uppercase tracking-wider text-[#64748b] bg-white sticky top-0 z-10">
+                        <th className="py-2.5 pl-4 pr-2 font-semibold">Scheme &amp; Health</th>
+                        <th className="py-2.5 px-2 font-semibold text-right">NAV</th>
+                        <th className="py-2.5 px-2 font-semibold text-right">3Y CAGR</th>
+                        <th className="py-2.5 px-2 font-semibold text-right">TER</th>
+                        <th className="py-2.5 px-2 font-semibold text-right">Sharpe</th>
+                        <th className="py-2.5 pl-2 pr-4 font-semibold text-right">Max DD</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f1f5f9]">
+                      {sqlQueryResult.items.map((row) => {
+                        const code = String(row.scheme_code).toUpperCase();
+                        const isSelected =
+                          activeFund.symbol.toUpperCase() === code ||
+                          activeFund.amfiCode?.toUpperCase() === code;
+                        const isHydrating = sqlHydratingCode === code;
+                        const cagr3y = typeof row.cagr_3y === 'number' ? row.cagr_3y : null;
+                        const ter = typeof row.ter_direct === 'number' ? row.ter_direct : null;
+                        const sharpe = typeof row.sharpe === 'number' ? row.sharpe : null;
+                        const maxDd = typeof row.max_drawdown === 'number' ? row.max_drawdown : null;
+                        return (
+                          <tr
+                            key={row.scheme_code}
+                            data-testid={`screener-sql-row-${row.scheme_code}`}
+                            onClick={() => void handleInspectSqlRow(row)}
+                            className={`cursor-pointer transition-colors ${
+                              isSelected ? 'bg-[#eff6ff]' : 'hover:bg-[#f8fafc]'
+                            }`}
+                          >
+                            <td className="py-3 pl-4 pr-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono font-bold text-xs text-[#0f172a]">
+                                  #{row.scheme_code}
+                                </span>
+                                <span className="text-[10px] font-mono text-[#64748b]">
+                                  · {row.instrument_type === 'ETF' ? 'ETF' : 'MF'}
+                                </span>
+                                <DataHealthBadge
+                                  compact
+                                  status={row.hygiene_status}
+                                  reason={row.hygiene_reason}
+                                  latestNavDate={row.latest_nav_date ?? row.nav_date}
+                                  businessDaysStale={row.business_days_stale}
+                                />
+                                {isHydrating && (
+                                  <span className="text-[10px] font-mono text-[#2563eb]">
+                                    Loading…
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-[#0f172a] font-medium truncate max-w-[235px] mt-0.5">
+                                {row.scheme_name}
+                              </div>
+                              <div className="text-[10.5px] font-mono text-[#64748b] truncate max-w-[235px] mt-0.5">
+                                {row.sub_category || row.asset_class} · {row.amc}
+                                {typeof row.fund_aum_cr === 'number'
+                                  ? ` · ₹${Math.round(row.fund_aum_cr).toLocaleString('en-IN')} Cr`
+                                  : ''}
+                              </div>
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                              <div className="text-xs font-semibold text-[#0f172a]">
+                                {/NYSE|NASDAQ|US ETF|SPDR|Invesco|Vanguard|iShares/i.test(
+                                  `${row.amc} ${row.scheme_name}`
+                                ) || row.isin?.startsWith('US')
+                                  ? '$'
+                                  : '₹'}
+                                {Number(row.nav || 0).toFixed(2)}
+                              </div>
+                              <div className="text-[10px] text-[#64748b]">
+                                {row.latest_nav_date ?? row.nav_date ?? '—'}
+                              </div>
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
+                              <span
+                                className={
+                                  cagr3y === null
+                                    ? 'text-[#64748b]'
+                                    : cagr3y >= 0
+                                      ? 'text-[#059669]'
+                                      : 'text-[#dc2626]'
+                                }
+                              >
+                                {cagr3y !== null ? `${cagr3y >= 0 ? '+' : ''}${cagr3y.toFixed(1)}%` : '—'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono text-xs tabular-nums text-[#334155] whitespace-nowrap">
+                              {ter !== null ? `${ter.toFixed(2)}%` : '—'}
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono text-xs tabular-nums text-[#0f172a] whitespace-nowrap">
+                              {sharpe !== null ? sharpe.toFixed(2) : '—'}
+                            </td>
+                            <td className="py-3 pl-2 pr-4 text-right font-mono text-xs tabular-nums text-[#dc2626] whitespace-nowrap">
+                              {maxDd !== null ? `${maxDd.toFixed(1)}%` : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : filteredFunds.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#64748b]">
                 No mutual funds or ETFs match &ldquo;{query}&rdquo;.{' '}
                 <button
@@ -722,6 +950,22 @@ export const MutualFundEtfScreenerSection: React.FC<MutualFundEtfScreenerSection
                       </a>
                     </h3>
                     <span className="text-xs font-mono text-[#64748b]">· {activeFund.exchange}</span>
+                    {(() => {
+                      const activeHealth =
+                        hygieneByKey[activeFund.id.toUpperCase()] ??
+                        hygieneByKey[activeFund.symbol.toUpperCase()] ??
+                        (activeFund.amfiCode
+                          ? hygieneByKey[activeFund.amfiCode.toUpperCase()]
+                          : undefined);
+                      return (
+                        <DataHealthBadge
+                          status={activeHealth?.status ?? 'verified_live'}
+                          reason={activeHealth?.reason}
+                          latestNavDate={activeHealth?.latestNavDate ?? activeFund.lastUpdateLabel}
+                          businessDaysStale={activeHealth?.businessDaysStale ?? 0}
+                        />
+                      );
+                    })()}
                   </div>
                   <div className="text-xs text-[#64748b] mt-0.5">
                     {activeFund.category} · {activeFund.subCategory}
