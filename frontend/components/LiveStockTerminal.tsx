@@ -70,8 +70,20 @@ import {
   V1SearchFundItem,
   V1UniformFundDossier,
 } from '../services/financiaApiClient';
+import { DataHealthBadge } from './DataHealthBadge';
+import { MlDatasetExportModal } from './MlDatasetExportModal';
+import { buildExtendedDailySeries, isNavOnlyInstrument } from '../utils/chartDataAdapter';
+import { TerminalBacktestTab } from './TerminalBacktestTab';
 
-export type TerminalTabId = 'individual' | 'compare' | 'allocator' | 'quantlab' | 'bulk' | 'chart' | 'risk';
+export type TerminalTabId =
+  | 'individual'
+  | 'compare'
+  | 'allocator'
+  | 'quantlab'
+  | 'backtest'
+  | 'bulk'
+  | 'chart'
+  | 'risk';
 
 interface LiveStockTerminalProps {
   stocks: StockQuote[];
@@ -120,6 +132,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
   const [analysisMode, setAnalysisMode] = useState<'single' | 'multi'>('multi');
   const [terminalTab, setTerminalTab] = useState<TerminalTabId>(initialTab);
   const [showWatchlistDrawer, setShowWatchlistDrawer] = useState<boolean>(false);
+  const [mlExportModalOpen, setMlExportModalOpen] = useState<boolean>(false);
 
   // Live Database Autocomplete & SQLite 14k AMFI + nav_master Hydration State
   const [navDbSchemes, setNavDbSchemes] = useState<NavDbSchemeSummary[]>([]);
@@ -297,15 +310,24 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
     return null;
   };
 
-  // Dismiss autocomplete suggestions dropdown when clicking outside
+  // Dismiss autocomplete suggestions dropdown when clicking outside or pressing Escape
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
         setSuggestionsOpen(false);
       }
     };
+    const handleEscapeKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSuggestionsOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleEscapeKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleEscapeKey);
+    };
   }, []);
 
   const totalDbUniverseCount =
@@ -382,6 +404,51 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
   const activeStock = useMemo(() => {
     return stocks.find((s) => s.ticker === selectedTicker) || stocks[0];
   }, [stocks, selectedTicker]);
+
+  const activeDossier = hydratedDossiersBySymbol[activeStock.ticker.toUpperCase()];
+
+  const activeMlPayload = useMemo(() => {
+    const sym = activeStock.ticker.trim().toUpperCase();
+    const matchedFund: ScreenerFundRecord =
+      hydratedFundsBySymbol[sym] ||
+      SCREENER_FUNDS.find((f) => f.symbol.toUpperCase() === sym) ||
+      synthesizeScreenerFundFromQuote(activeStock);
+
+    const navOnly = isNavOnlyInstrument({
+      instrumentType: matchedFund.instrumentType,
+      assetClass: matchedFund.category,
+      sector: activeStock.sector,
+      amfiSchemeCode: matchedFund.amfiCode,
+    });
+
+    const volatilityPct = Math.max(
+      4,
+      Math.min(
+        28,
+        Math.abs(Number(matchedFund.keyStats?.maxDrawdown3YPct ?? (navOnly ? 16 : 20))) * 0.72
+      )
+    );
+    const dataset = buildExtendedDailySeries({
+      symbol: sym,
+      spotPrice: activeStock.price > 0 ? activeStock.price : matchedFund.price,
+      annualReturnPct: matchedFund.returnsTotal?.['1Y'] ?? 13.2,
+      volatilityPct,
+      navOnly,
+      totalDays: 420,
+    });
+
+    return {
+      dataset,
+      metadata: {
+        schemeCode: matchedFund.amfiCode || matchedFund.symbol || sym,
+        schemeName: matchedFund.name || activeStock.name,
+        amc: matchedFund.about?.issuer || activeDossier?.amc || 'Financia Catalog',
+        category: matchedFund.category || activeStock.sector,
+        instrumentType: matchedFund.instrumentType || (navOnly ? 'Mutual Fund' : 'ETF'),
+        dataMode: dataset.kind,
+      },
+    };
+  }, [activeStock, hydratedFundsBySymbol, activeDossier]);
 
   // Hydrate full ScreenerFundRecord from 14k AMFI SQLite DB or SQLite nav_master whenever activeStock changes
   useEffect(() => {
@@ -973,6 +1040,13 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                                     ? 'SQLite nav_master'
                                     : item.instrumentType}
                               </span>
+                              <DataHealthBadge
+                                compact
+                                status={item.hygieneStatus}
+                                reason={item.hygieneReason}
+                                latestNavDate={item.latestNavDate}
+                                businessDaysStale={item.businessDaysStale}
+                              />
                             </div>
                             <div className="text-[11px] text-[#64748b] mt-0.5 flex flex-wrap items-center gap-2 font-mono">
                               <span>{item.category}</span>
@@ -1286,9 +1360,25 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
               <Bell className="w-3.5 h-3.5" />
               <span>NAV Alerts ({terminalAlertRules.length})</span>
             </button>
+
+            <button
+              type="button"
+              data-testid="open-ml-export-modal-btn"
+              onClick={() => setMlExportModalOpen(true)}
+              className="h-8 px-2.5 rounded-[8px] border border-[#cbd5e1] bg-white hover:border-[#2563eb] hover:text-[#2563eb] text-xs font-semibold text-[#0f172a] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 text-[#2563eb]" />
+              <span>Export ML Dataset</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <DataHealthBadge
+              status={activeDossier?.hygiene_status ?? 'verified_live'}
+              reason={activeDossier?.hygiene_reason}
+              latestNavDate={activeDossier?.latest_nav_date ?? activeDossier?.nav_date}
+              businessDaysStale={activeDossier?.business_days_stale ?? 0}
+            />
             <label htmlFor="terminal-all-20-select" className="text-xs font-medium text-[#475569] whitespace-nowrap">
               Active:
             </label>
@@ -1512,6 +1602,12 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                 label: 'Quant & SIP Lab',
                 icon: Sparkles,
                 badge: 'Tax',
+              },
+              {
+                id: 'backtest',
+                label: 'Backtest & Seasonality',
+                icon: Activity,
+                badge: 'T+1',
               },
               {
                 id: 'bulk',
@@ -2156,6 +2252,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
               onAnalyzeCustomTicker(symA, agentMode);
               setTerminalTab('compare');
             }}
+            onOpenBacktest={() => setTerminalTab('backtest')}
           />
         )}
 
@@ -2212,6 +2309,16 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
             />
           );
         })()}
+
+        {/* TAB 4B: WAVE 2 ZERO-LOOKAHEAD QUANTITATIVE BACKTESTER & SEASONALITY LAB */}
+        {terminalTab === 'backtest' && (
+          <TerminalBacktestTab
+            symbol={activeStock.ticker}
+            instrumentName={activeMlPayload.metadata.schemeName || activeStock.name}
+            dataset={activeMlPayload.dataset}
+            currencySymbol={/NYSE|NASDAQ|US ETF|SPDR|Invesco|Vanguard|iShares/i.test(`${activeMlPayload.metadata.amc} ${activeStock.name}`) ? '$' : '₹'}
+          />
+        )}
 
         {/* TAB 4: FULL-UNIVERSE BULK DATA VIEW */}
         {terminalTab === 'bulk' && (
@@ -2503,6 +2610,14 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
           </div>
         )}
       </div>
+
+      {/* Wave 3 1-Click ML Feature Dataset Export Modal */}
+      <MlDatasetExportModal
+        open={mlExportModalOpen}
+        onClose={() => setMlExportModalOpen(false)}
+        dataset={activeMlPayload.dataset}
+        metadata={activeMlPayload.metadata}
+      />
     </section>
   );
 };
