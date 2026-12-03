@@ -63,6 +63,8 @@ import {
   TechnicalsGauge,
 } from './FundDossierCharts';
 import { FundDeepAnalyticsPanels } from './FundDeepAnalyticsPanels';
+import { buildExtendedDailySeries, isNavOnlyInstrument } from '../utils/chartDataAdapter';
+import { TechnicalSummaryGauge } from './TechnicalSummaryGauge';
 
 export interface TerminalIndividualAnalysisPanelProps {
   activeStock: StockQuote;
@@ -73,6 +75,7 @@ export interface TerminalIndividualAnalysisPanelProps {
   onTogglePin?: (symbol: string) => void;
   onSelectInstrument: (symbol: string) => void;
   onCompareWithFund?: (symbolA: string) => void;
+  onOpenBacktest?: () => void;
 }
 
 const SECTOR_BAR_COLORS = [
@@ -97,6 +100,7 @@ export const TerminalIndividualAnalysisPanel: React.FC<
   onTogglePin,
   onSelectInstrument,
   onCompareWithFund,
+  onOpenBacktest,
 }) => {
   const [typeFilter, setTypeFilter] = useState<'ALL' | ScreenerInstrumentType | 'SQLITE_DB'>('ALL');
   const [returnsMode, setReturnsMode] = useState<'total' | 'price'>('total');
@@ -133,6 +137,29 @@ export const TerminalIndividualAnalysisPanel: React.FC<
   }, [activeStock, hydratedFund]);
 
   const intel = useMemo(() => getFundIntelligence(activeFund), [activeFund]);
+  const technicalDataset = useMemo(() => {
+    const navOnly = isNavOnlyInstrument({
+      instrumentType: activeFund.instrumentType,
+      assetClass: activeFund.category,
+      sector: activeStock.sector,
+      amfiSchemeCode: activeFund.amfiCode,
+    });
+    const volatilityPct = Math.max(
+      4,
+      Math.min(
+        28,
+        Math.abs(Number(activeFund.keyStats?.maxDrawdown3YPct ?? (navOnly ? 16 : 20))) * 0.72
+      )
+    );
+    return buildExtendedDailySeries({
+      symbol: activeFund.symbol,
+      spotPrice: activeStock.price > 0 ? activeStock.price : activeFund.price,
+      annualReturnPct: activeFund.returnsTotal?.['1Y'] ?? 13.2,
+      volatilityPct,
+      navOnly,
+      totalDays: 360,
+    });
+  }, [activeFund, activeStock.price, activeStock.sector]);
   const uniformTop10Holdings = useMemo(
     () =>
       buildUniformTop10HoldingsForFund(
@@ -1155,6 +1182,15 @@ export const TerminalIndividualAnalysisPanel: React.FC<
           </section>
         </div>
       </div>
+
+      {/* WAVE 2: INSTITUTIONAL TECHNICAL MOMENTUM SUITE (NAV-ONLY VS OHLCV GATED) */}
+      <TechnicalSummaryGauge
+        symbol={activeFund.symbol}
+        instrumentName={activeFund.name}
+        dataset={technicalDataset}
+        currencySymbol={activeFund.currency === 'USD' ? '$' : '₹'}
+        onOpenBacktest={onOpenBacktest}
+      />
 
       {/* ROW 4: 8. OPTIONS VOLUME BY EXPIRATION + 9. OPTIONS OPEN INTEREST BY EXPIRATION */}
       <div

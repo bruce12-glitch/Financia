@@ -5,6 +5,7 @@ import {
   CandlestickSeries,
   ColorType,
   createChart,
+  createSeriesMarkers,
   CrosshairMode,
   HistogramSeries,
   LineSeries,
@@ -13,7 +14,9 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type MouseEventParams,
+  type SeriesMarker,
   type SeriesType,
   type Time,
 } from 'lightweight-charts';
@@ -85,6 +88,20 @@ export interface FinanciaProChartProps {
   defaultSeriesType?: ChartSeriesType;
   /** Default indicators override */
   defaultIndicators?: Partial<ChartIndicatorToggles>;
+  /** Optional Wave 2 backtest trade markers rendered via v5 createSeriesMarkers() */
+  backtestMarkers?: Array<{
+    time: string;
+    position: 'belowBar' | 'aboveBar';
+    shape: 'arrowUp' | 'arrowDown';
+    color: string;
+    text?: string;
+  }>;
+  /** Optional Wave 2 backtest strategy equity curve sub-pane */
+  equityCurve?: Array<{ time: string; value: number }>;
+  /** Optional Wave 2 buy-and-hold benchmark equity curve overlay on equity pane */
+  benchmarkCurve?: Array<{ time: string; value: number }>;
+  /** Optional Wave 2 drawdown % sub-pane */
+  drawdownCurve?: Array<{ time: string; value: number }>;
   className?: string;
 }
 
@@ -208,6 +225,10 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
   enableLayoutPersistence = false,
   defaultSeriesType,
   defaultIndicators,
+  backtestMarkers,
+  equityCurve,
+  benchmarkCurve,
+  drawdownCurve,
   className = '',
 }) => {
   const isCompare = mode === 'compare';
@@ -257,6 +278,7 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const primarySeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
+  const markersApiRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const measurePluginRef = useRef<DeltaMeasurePlugin | null>(null);
   const drawingPluginRef = useRef<DrawingToolsPlugin | null>(null);
@@ -703,6 +725,22 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
 
     primarySeriesRef.current = mainSeries;
 
+    // Strict lightweight-charts v5 Markers API (never call series.setMarkers)
+    if (backtestMarkers && backtestMarkers.length > 0) {
+      const validMarkers: SeriesMarker<Time>[] = backtestMarkers
+        .filter((m) => barsByTime.has(m.time))
+        .map((m) => ({
+          time: m.time as Time,
+          position: m.position,
+          shape: m.shape,
+          color: m.color,
+          text: m.text ?? '',
+        }));
+      if (validMarkers.length > 0) {
+        markersApiRef.current = createSeriesMarkers(mainSeries, validMarkers);
+      }
+    }
+
     // Attach Delta Measure & Drawing Tools primitives in full mode
     if (!compact) {
       const measurePlugin = new DeltaMeasurePlugin();
@@ -880,6 +918,73 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
         indicatorData.macd.signal.map((p) => ({ time: p.time as Time, value: p.value }))
       );
       panesToStretch.push({ index: macdPaneIdx, factor: 0.26 });
+    }
+
+    // Wave 2 Backtest Equity & Benchmark Sub-Pane
+    if (!compact && equityCurve && equityCurve.length > 0) {
+      const visibleEquity = equityCurve.filter((p) => barsByTime.has(p.time));
+      if (visibleEquity.length > 0) {
+        const eqPaneIdx = nextPaneIndex++;
+        const eqSeries = chart.addSeries(
+          AreaSeries,
+          {
+            lineColor: '#2563eb',
+            topColor: 'rgba(37, 99, 235, 0.20)',
+            bottomColor: 'rgba(37, 99, 235, 0.01)',
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            title: 'Equity',
+          },
+          eqPaneIdx
+        );
+        eqSeries.setData(visibleEquity.map((p) => ({ time: p.time as Time, value: p.value })));
+
+        if (benchmarkCurve && benchmarkCurve.length > 0) {
+          const visibleBench = benchmarkCurve.filter((p) => barsByTime.has(p.time));
+          if (visibleBench.length > 0) {
+            const benchSeries = chart.addSeries(
+              LineSeries,
+              {
+                color: '#94a3b8',
+                lineWidth: 1,
+                lineStyle: LineStyle.Dashed,
+                priceLineVisible: false,
+                lastValueVisible: false,
+                title: 'B&H',
+              },
+              eqPaneIdx
+            );
+            benchSeries.setData(
+              visibleBench.map((p) => ({ time: p.time as Time, value: p.value }))
+            );
+          }
+        }
+        panesToStretch.push({ index: eqPaneIdx, factor: 0.34 });
+      }
+    }
+
+    // Wave 2 Backtest Drawdown % Sub-Pane
+    if (!compact && drawdownCurve && drawdownCurve.length > 0) {
+      const visibleDd = drawdownCurve.filter((p) => barsByTime.has(p.time));
+      if (visibleDd.length > 0) {
+        const ddPaneIdx = nextPaneIndex++;
+        const ddSeries = chart.addSeries(
+          AreaSeries,
+          {
+            lineColor: '#e11d48',
+            topColor: 'rgba(225, 29, 72, 0.02)',
+            bottomColor: 'rgba(225, 29, 72, 0.24)',
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            title: 'DD %',
+          },
+          ddPaneIdx
+        );
+        ddSeries.setData(visibleDd.map((p) => ({ time: p.time as Time, value: p.value })));
+        panesToStretch.push({ index: ddPaneIdx, factor: 0.22 });
+      }
     }
 
     // Configure pane heights / stretch factors via LWC v5 panes() API
@@ -1119,6 +1224,14 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
           // ignore already removed
         }
       }
+      if (markersApiRef.current) {
+        try {
+          markersApiRef.current.detach();
+        } catch {
+          // ignore already detached
+        }
+        markersApiRef.current = null;
+      }
       chart.remove();
       chartRef.current = null;
       primarySeriesRef.current = null;
@@ -1141,6 +1254,10 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
     currencySymbol,
     barsByTime,
     buildHudForBar,
+    backtestMarkers,
+    equityCurve,
+    benchmarkCurve,
+    drawdownCurve,
   ]);
 
   const handleToggleIndicator = useCallback((key: keyof ChartIndicatorToggles) => {
