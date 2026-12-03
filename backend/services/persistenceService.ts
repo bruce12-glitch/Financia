@@ -9,6 +9,10 @@ import {
   ChartLayoutRecord,
   MAX_LAYOUTS_PER_USER,
 } from '../../frontend/utils/chartLayoutEngine.ts';
+import {
+  SCREENER_AST_LIMITS,
+  ScreenerPresetRecord,
+} from '../../frontend/utils/screenerQueryAst.ts';
 
 export interface StoredAccountRecord {
   user: AuthUser;
@@ -41,6 +45,7 @@ export interface FinanciaDatabaseSchema {
   watchlistsByUser: Record<string, UserWatchlistState>;
   holdingNotesByUser: Record<string, HoldingNoteRecord[]>;
   chartLayoutsByUser: Record<string, ChartLayoutRecord[]>;
+  screenerPresetsByUser: Record<string, ScreenerPresetRecord[]>;
   inquiries: ResearchInquiry[];
 }
 
@@ -60,6 +65,7 @@ function createEmptyDb(): FinanciaDatabaseSchema {
     watchlistsByUser: {},
     holdingNotesByUser: {},
     chartLayoutsByUser: {},
+    screenerPresetsByUser: {},
     inquiries: [],
   };
 }
@@ -91,6 +97,10 @@ export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
         chartLayoutsByUser:
           parsed.chartLayoutsByUser && typeof parsed.chartLayoutsByUser === 'object'
             ? parsed.chartLayoutsByUser
+            : {},
+        screenerPresetsByUser:
+          parsed.screenerPresetsByUser && typeof parsed.screenerPresetsByUser === 'object'
+            ? parsed.screenerPresetsByUser
             : {},
         inquiries: Array.isArray(parsed.inquiries) ? parsed.inquiries : [],
       };
@@ -323,6 +333,60 @@ export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
       const next = existing.filter((item) => item.id !== layoutId);
       if (next.length === existing.length) return false;
       state.chartLayoutsByUser[userId] = next;
+      flushToDisk();
+      return true;
+    },
+
+    // Saved Screener Presets (User-scoped, bounded to SCREENER_AST_LIMITS.MAX_PRESETS_PER_USER)
+    getUserScreenerPresets(userId: string): ScreenerPresetRecord[] {
+      return [...(state.screenerPresetsByUser[userId] || [])];
+    },
+    upsertUserScreenerPreset(
+      userId: string,
+      input: Omit<ScreenerPresetRecord, 'id' | 'createdAt' | 'updatedAt'> & { idGenerator: () => string }
+    ): { preset: ScreenerPresetRecord; presets: ScreenerPresetRecord[]; created: boolean } {
+      const existing = state.screenerPresetsByUser[userId] || [];
+      const nowIso = new Date().toISOString();
+      const match = existing.find((item) => item.presetKey === input.presetKey);
+
+      const savedPreset: ScreenerPresetRecord = match
+        ? {
+            ...match,
+            name: input.name,
+            description: input.description,
+            ast: input.ast,
+            includeStale: input.includeStale,
+            sortBy: input.sortBy,
+            sortDir: input.sortDir,
+            updatedAt: nowIso,
+          }
+        : {
+            id: input.idGenerator(),
+            presetKey: input.presetKey,
+            name: input.name,
+            description: input.description,
+            ast: input.ast,
+            includeStale: input.includeStale,
+            sortBy: input.sortBy,
+            sortDir: input.sortDir,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+
+      const next = [
+        savedPreset,
+        ...existing.filter((item) => item.presetKey !== savedPreset.presetKey),
+      ].slice(0, SCREENER_AST_LIMITS.MAX_PRESETS_PER_USER);
+
+      state.screenerPresetsByUser[userId] = next;
+      flushToDisk();
+      return { preset: savedPreset, presets: [...next], created: !match };
+    },
+    deleteUserScreenerPreset(userId: string, presetId: string): boolean {
+      const existing = state.screenerPresetsByUser[userId] || [];
+      const next = existing.filter((item) => item.id !== presetId);
+      if (next.length === existing.length) return false;
+      state.screenerPresetsByUser[userId] = next;
       flushToDisk();
       return true;
     },

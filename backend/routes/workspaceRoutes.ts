@@ -11,6 +11,7 @@ import {
 } from '../../frontend/utils/stockEngine.ts';
 import { validateHoldingNoteInput } from '../../frontend/utils/holdingNotesEngine.ts';
 import { validateChartLayoutInput } from '../../frontend/utils/chartLayoutEngine.ts';
+import { validateScreenerPresetInput } from '../../frontend/utils/screenerQueryAst.ts';
 import { getAuthenticatedUser } from '../services/authService.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
 import { extractClientIp } from '../middleware/securityMiddleware.ts';
@@ -435,6 +436,91 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
     });
 
     res.json({ ok: true, layouts: store.getUserChartLayouts(user.id) });
+  });
+
+  // --- Saved Screener Presets (Authenticated, User-Scoped) ---
+  router.get('/screener-presets', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to access saved screener presets.' });
+      return;
+    }
+    res.json({ presets: store.getUserScreenerPresets(user.id) });
+  });
+
+  router.put('/screener-presets', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to save screener presets.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      name?: unknown;
+      description?: unknown;
+      ast?: unknown;
+      includeStale?: unknown;
+      sortBy?: unknown;
+      sortDir?: unknown;
+    };
+
+    const validation = validateScreenerPresetInput({
+      name: body.name,
+      description: body.description,
+      ast: body.ast,
+      includeStale: body.includeStale,
+      sortBy: body.sortBy,
+      sortDir: body.sortDir,
+    });
+
+    if (!validation.valid || !validation.sanitized) {
+      res.status(400).json({ error: validation.error || 'Invalid screener preset payload.' });
+      return;
+    }
+
+    const { preset, presets, created } = store.upsertUserScreenerPreset(user.id, {
+      ...validation.sanitized,
+      idGenerator: () => `spst_${crypto.randomUUID().slice(0, 12)}`,
+    });
+
+    // Metadata-only audit log entry (no sensitive data or raw query values)
+    securityAuditLog.record({
+      event: 'screener_preset.upsert',
+      userId: user.id,
+      rawIp: extractClientIp(req),
+      detail: `${created ? 'Created' : 'Updated'} screener preset ${preset.presetKey} (sort=${preset.sortBy}:${preset.sortDir}, includeStale=${preset.includeStale})`,
+    });
+
+    res.status(created ? 201 : 200).json({ preset, presets });
+  });
+
+  router.delete('/screener-presets/:id', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to delete screener presets.' });
+      return;
+    }
+
+    const presetId = String(req.params.id || '').trim();
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(presetId)) {
+      res.status(400).json({ error: 'Invalid screener preset id.' });
+      return;
+    }
+
+    const removed = store.deleteUserScreenerPreset(user.id, presetId);
+    if (!removed) {
+      res.status(404).json({ error: 'Screener preset not found.' });
+      return;
+    }
+
+    securityAuditLog.record({
+      event: 'screener_preset.delete',
+      userId: user.id,
+      rawIp: extractClientIp(req),
+      detail: `Deleted screener preset ${presetId}`,
+    });
+
+    res.json({ ok: true, presets: store.getUserScreenerPresets(user.id) });
   });
 
   return router;

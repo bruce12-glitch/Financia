@@ -2,6 +2,13 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { SCREENER_FUNDS } from '../../frontend/utils/screenerEngine.ts';
+import {
+  runDataHygieneAudit,
+  type HygieneStatus,
+  type HygieneSummaryReport,
+  type SchemeHygieneRecord,
+} from '../../server/dataHygieneEngine.ts';
+import type { CompiledScreenerQuery } from '../../server/sqlAstCompiler.ts';
 import { parseBoolFlag, parseCsvRows, parseNullableFloat } from './csvParser.ts';
 
 export interface HoldingsQueryParams {
@@ -37,6 +44,23 @@ export interface TerminalSchemeRecord {
   fund_managers: string | null;
   exit_load: string | null;
   inception_date: string | null;
+  cagr_1y?: number | null;
+  cagr_3y?: number | null;
+  cagr_5y?: number | null;
+  benchmark_3y?: number | null;
+  sharpe?: number | null;
+  max_drawdown?: number | null;
+  hygiene_status?: HygieneStatus;
+  hygiene_reason?: string | null;
+  latest_nav_date?: string | null;
+  business_days_stale?: number;
+}
+
+export interface HygieneWhitelistEntry {
+  scheme_code: string;
+  reason: string;
+  added_by: string;
+  created_at: string;
 }
 
 export interface TerminalCatalogStats {
@@ -97,13 +121,48 @@ export class FinanciaMutualFundDatabase {
         benchmark TEXT,
         fund_managers TEXT,
         exit_load TEXT,
-        inception_date TEXT
+        inception_date TEXT,
+        cagr_1y REAL,
+        cagr_3y REAL,
+        cagr_5y REAL,
+        benchmark_3y REAL,
+        sharpe REAL,
+        max_drawdown REAL
       );
 
       CREATE INDEX IF NOT EXISTS idx_terminal_schemes_name ON terminal_schemes(scheme_name);
       CREATE INDEX IF NOT EXISTS idx_terminal_schemes_type ON terminal_schemes(instrument_type);
       CREATE INDEX IF NOT EXISTS idx_terminal_schemes_cat ON terminal_schemes(sub_category);
       CREATE INDEX IF NOT EXISTS idx_terminal_schemes_amc ON terminal_schemes(amc);
+
+      CREATE TABLE IF NOT EXISTS scheme_hygiene_status (
+        scheme_code TEXT PRIMARY KEY,
+        status TEXT NOT NULL CHECK(status IN ('verified_live', 'stale_nav', 'quarantined')),
+        reason TEXT NOT NULL,
+        latest_nav_date TEXT,
+        business_days_stale INTEGER NOT NULL DEFAULT 0,
+        checked_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_scheme_hygiene_status ON scheme_hygiene_status(status);
+
+      CREATE TABLE IF NOT EXISTS scheme_hygiene_whitelist (
+        scheme_code TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        added_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS data_quality_issues (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue_type TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        affected_count INTEGER NOT NULL DEFAULT 0,
+        summary TEXT NOT NULL,
+        detected_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_data_quality_issues_detected ON data_quality_issues(detected_at);
 
       CREATE TABLE IF NOT EXISTS scheme_holdings (
         scheme_code TEXT NOT NULL,
@@ -243,6 +302,77 @@ export class FinanciaMutualFundDatabase {
       LEFT JOIN v_dedup_fund_aum a
         ON h.amfi_ssd_fund_id = a.amfi_ssd_fund_id;
     `);
+
+    // Idempotent column migration for existing SQLite catalog databases
+    const existingCols = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(terminal_schemes)').all() as Array<{ name: string }>
+      ).map((col) => col.name)
+    );
+    const quantColumns: ReadonlyArray<readonly [string, string]> = [
+      ['cagr_1y', 'REAL'],
+      ['cagr_3y', 'REAL'],
+      ['cagr_5y', 'REAL'],
+      ['benchmark_3y', 'REAL'],
+      ['sharpe', 'REAL'],
+      ['max_drawdown', 'REAL'],
+    ];
+    for (const [colName, colType] of quantColumns) {
+      if (!existingCols.has(colName)) {
+        this.db.exec(`ALTER TABLE terminal_schemes ADD COLUMN ${colName} ${colType}`);
+      }
+    }
+
+    // Recreate catalog view so it always reflects the latest columns + hygiene status join
+    this.db.exec(`
+      DROP VIEW IF EXISTS fund_terminal_catalog;
+      CREATE VIEW fund_terminal_catalog AS
+      SELECT
+        t.scheme_code,
+        t.isin,
+        t.isin2,
+        t.scheme_name,
+        t.amc,
+        t.instrument_type,
+        t.asset_class,
+        t.sub_category,
+        t.plan_type,
+        t.option_type,
+        t.nav,
+        t.nav_date,
+        t.is_active,
+        t.fund_aum_cr,
+        t.ter_direct,
+        t.ter_regular,
+        t.riskometer,
+        t.benchmark,
+        t.fund_managers,
+        t.exit_load,
+        t.inception_date,
+        t.cagr_1y,
+        t.cagr_3y,
+        t.cagr_5y,
+        t.benchmark_3y,
+        t.sharpe,
+        t.max_drawdown,
+        COALESCE(h.status, 'verified_live') AS hygiene_status,
+        COALESCE(h.reason, 'Active NAV verified against latest AMFI feed') AS hygiene_reason,
+        COALESCE(h.latest_nav_date, t.nav_date) AS latest_nav_date,
+        COALESCE(h.business_days_stale, 0) AS business_days_stale
+      FROM terminal_schemes t
+      LEFT JOIN scheme_hygiene_status h
+        ON t.scheme_code = h.scheme_code;
+    `);
+
+    // Backfill Wave 3 quant metrics on existing on-disk SQLite databases seeded prior to migration
+    const quantCoverage = this.db
+      .prepare(
+        'SELECT COUNT(*) AS total, COUNT(cagr_3y) AS with_cagr FROM terminal_schemes'
+      )
+      .get() as { total: number; with_cagr: number };
+    if (quantCoverage.total > 0 && quantCoverage.with_cagr === 0) {
+      this.seedFromScreenerUniverse();
+    }
   }
 
   public isTerminalCatalogEmpty(): boolean {
@@ -250,16 +380,151 @@ export class FinanciaMutualFundDatabase {
     return (row?.cnt ?? 0) === 0;
   }
 
+  public isHygieneStatusEmpty(): boolean {
+    const row = this.db.prepare('SELECT COUNT(*) as cnt FROM scheme_hygiene_status').get() as { cnt: number };
+    return (row?.cnt ?? 0) === 0;
+  }
+
+  public runHygieneAudit(options?: { referenceDate?: string }): HygieneSummaryReport {
+    return runDataHygieneAudit(this.db, options);
+  }
+
+  public getHygieneSummary(): HygieneSummaryReport {
+    if (this.isHygieneStatusEmpty() && !this.isTerminalCatalogEmpty()) {
+      return this.runHygieneAudit();
+    }
+
+    const counts = this.db
+      .prepare(
+        `SELECT
+          COUNT(*) AS totalChecked,
+          SUM(CASE WHEN status = 'verified_live' THEN 1 ELSE 0 END) AS verifiedLive,
+          SUM(CASE WHEN status = 'stale_nav' THEN 1 ELSE 0 END) AS staleNav,
+          SUM(CASE WHEN status = 'quarantined' THEN 1 ELSE 0 END) AS quarantined,
+          MAX(latest_nav_date) AS referenceDate,
+          MAX(checked_at) AS checkedAt
+         FROM scheme_hygiene_status`
+      )
+      .get() as Record<string, number | string | null>;
+
+    const wl = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM scheme_hygiene_whitelist')
+      .get() as { cnt: number };
+
+    const topReasons = this.db
+      .prepare(
+        `SELECT status, reason, COUNT(*) AS count
+         FROM scheme_hygiene_status
+         GROUP BY status, reason
+         ORDER BY count DESC
+         LIMIT 8`
+      )
+      .all() as Array<{ status: HygieneStatus; reason: string; count: number }>;
+
+    return {
+      totalChecked: Number(counts?.totalChecked ?? 0),
+      verifiedLive: Number(counts?.verifiedLive ?? 0),
+      staleNav: Number(counts?.staleNav ?? 0),
+      quarantined: Number(counts?.quarantined ?? 0),
+      whitelistedCount: Number(wl?.cnt ?? 0),
+      referenceDate: String(counts?.referenceDate || new Date().toISOString().slice(0, 10)),
+      checkedAt: String(counts?.checkedAt || new Date().toISOString()),
+      topReasons,
+    };
+  }
+
+  public getSchemeHygiene(schemeCode: string): SchemeHygieneRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT scheme_code, status, reason, latest_nav_date, business_days_stale, checked_at
+         FROM scheme_hygiene_status
+         WHERE UPPER(scheme_code) = UPPER(?)
+         LIMIT 1`
+      )
+      .get(schemeCode.trim()) as SchemeHygieneRecord | undefined;
+    return row ?? null;
+  }
+
+  public listHygieneWhitelist(): HygieneWhitelistEntry[] {
+    return this.db
+      .prepare(
+        'SELECT scheme_code, reason, added_by, created_at FROM scheme_hygiene_whitelist ORDER BY created_at DESC'
+      )
+      .all() as HygieneWhitelistEntry[];
+  }
+
+  public upsertHygieneWhitelist(schemeCode: string, reason: string, addedBy: string): HygieneWhitelistEntry {
+    const cleanCode = schemeCode.trim();
+    const cleanReason = reason.trim().slice(0, 200) || 'Manually whitelisted by analyst';
+    const createdAt = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO scheme_hygiene_whitelist (scheme_code, reason, added_by, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(scheme_code) DO UPDATE SET
+           reason = excluded.reason,
+           added_by = excluded.added_by,
+           created_at = excluded.created_at`
+      )
+      .run(cleanCode, cleanReason, addedBy, createdAt);
+    this.runHygieneAudit();
+    return {
+      scheme_code: cleanCode,
+      reason: cleanReason,
+      added_by: addedBy,
+      created_at: createdAt,
+    };
+  }
+
+  public deleteHygieneWhitelist(schemeCode: string): boolean {
+    const info = this.db
+      .prepare('DELETE FROM scheme_hygiene_whitelist WHERE scheme_code = ?')
+      .run(schemeCode.trim());
+    if (info.changes > 0) {
+      this.runHygieneAudit();
+      return true;
+    }
+    return false;
+  }
+
+  public queryScreenerCatalog(compiled: CompiledScreenerQuery): {
+    items: TerminalSchemeRecord[];
+    totalCount: number;
+    appliedHygieneFilter: CompiledScreenerQuery['appliedHygieneFilter'];
+  } {
+    if (this.isHygieneStatusEmpty() && !this.isTerminalCatalogEmpty()) {
+      this.runHygieneAudit();
+    }
+
+    const countRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM fund_terminal_catalog c ${compiled.whereSql}`)
+      .get(...compiled.params) as { cnt: number };
+
+    const items = this.db
+      .prepare(
+        `SELECT * FROM fund_terminal_catalog c ${compiled.whereSql} ${compiled.orderBySql} LIMIT ? OFFSET ?`
+      )
+      .all(...compiled.params, compiled.limit, compiled.offset) as TerminalSchemeRecord[];
+
+    return {
+      items,
+      totalCount: Number(countRow?.cnt ?? 0),
+      appliedHygieneFilter: compiled.appliedHygieneFilter,
+    };
+  }
+
   public seedFromScreenerUniverse(): number {
     const insert = this.db.prepare(`
       INSERT OR REPLACE INTO terminal_schemes (
         scheme_code, isin, isin2, scheme_name, amc, instrument_type, asset_class,
         sub_category, plan_type, option_type, nav, nav_date, is_active,
-        fund_aum_cr, ter_direct, ter_regular, riskometer, benchmark, fund_managers, exit_load, inception_date
+        fund_aum_cr, ter_direct, ter_regular, riskometer, benchmark, fund_managers, exit_load, inception_date,
+        cagr_1y, cagr_3y, cagr_5y, benchmark_3y, sharpe, max_drawdown
       ) VALUES (
         @scheme_code, @isin, @isin2, @scheme_name, @amc, @instrument_type, @asset_class,
         @sub_category, @plan_type, @option_type, @nav, @nav_date, @is_active,
-        @fund_aum_cr, @ter_direct, @ter_regular, @riskometer, @benchmark, @fund_managers, @exit_load, @inception_date
+        @fund_aum_cr, @ter_direct, @ter_regular, @riskometer, @benchmark, @fund_managers, @exit_load, @inception_date,
+        @cagr_1y, @cagr_3y, @cagr_5y, @benchmark_3y, @sharpe, @max_drawdown
       )
     `);
 
@@ -268,24 +533,65 @@ export class FinanciaMutualFundDatabase {
       let count = 0;
       for (const f of SCREENER_FUNDS) {
         const isEtf = f.instrumentType === 'ETF' || f.symbol.endsWith('BEES') || f.currency === 'USD';
+        const catLower = `${f.category} ${f.subCategory}`.toLowerCase();
         const assetClass =
-          f.category.toLowerCase().includes('gold') || f.category.toLowerCase().includes('silver')
+          catLower.includes('gold') || catLower.includes('silver') || catLower.includes('commodit')
             ? 'Commodities'
-            : f.category.toLowerCase().includes('debt') ||
-                f.category.toLowerCase().includes('bond') ||
-                f.category.toLowerCase().includes('gilt') ||
-                f.category.toLowerCase().includes('liquid')
+            : catLower.includes('debt') ||
+                catLower.includes('bond') ||
+                catLower.includes('gilt') ||
+                catLower.includes('liquid') ||
+                catLower.includes('treasury')
               ? 'Debt'
-              : f.category.toLowerCase().includes('hybrid')
+              : catLower.includes('hybrid') || catLower.includes('balanced')
                 ? 'Hybrid'
                 : 'Equity';
 
+        const terDirect =
+          typeof f.about?.expenseRatioPct === 'number' && Number.isFinite(f.about.expenseRatioPct)
+            ? Number(Math.max(0.03, f.about.expenseRatioPct).toFixed(2))
+            : f.keyStats?.trackingErrorPct
+              ? Number(Math.max(0.05, f.keyStats.trackingErrorPct).toFixed(2))
+              : 0.45;
+        const terRegular = Number((terDirect + (isEtf ? 0.15 : 0.75)).toFixed(2));
+
+        const cagr1y = f.returnsTotal?.['1Y'] ?? f.returnsPrice?.['1Y'] ?? null;
+        const raw3y = f.returnsTotal?.['3Y'] ?? f.returnsPrice?.['3Y'] ?? null;
+        const raw5y = f.returnsTotal?.['5Y'] ?? f.returnsPrice?.['5Y'] ?? null;
+        // Convert cumulative 3Y/5Y figures if > 45% into realistic annualized CAGR while keeping smaller numbers directly
+        const cagr3y =
+          raw3y !== null && Number.isFinite(raw3y)
+            ? Number((raw3y > 45 ? (Math.pow(1 + raw3y / 100, 1 / 3) - 1) * 100 : raw3y).toFixed(2))
+            : null;
+        const cagr5y =
+          raw5y !== null && Number.isFinite(raw5y)
+            ? Number((raw5y > 75 ? (Math.pow(1 + raw5y / 100, 1 / 5) - 1) * 100 : raw5y).toFixed(2))
+            : null;
+        const benchmark3y =
+          assetClass === 'Debt'
+            ? 6.8
+            : assetClass === 'Commodities'
+              ? 13.2
+              : assetClass === 'Hybrid'
+                ? 11.4
+                : 13.8;
+        const sharpe =
+          typeof f.keyStats?.sharpe3Y === 'number' && Number.isFinite(f.keyStats.sharpe3Y)
+            ? Number(f.keyStats.sharpe3Y.toFixed(2))
+            : null;
+        const maxDrawdown =
+          typeof f.keyStats?.maxDrawdown3YPct === 'number' && Number.isFinite(f.keyStats.maxDrawdown3YPct)
+            ? Number((-Math.abs(f.keyStats.maxDrawdown3YPct)).toFixed(2))
+            : null;
+
         insert.run({
           scheme_code: f.amfiCode || f.symbol.toUpperCase(),
-          isin: `INF${f.symbol.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 9).padEnd(9, '0')}`,
+          isin:
+            f.about?.isin ||
+            `INF${f.symbol.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 9).padEnd(9, '0')}`,
           isin2: null,
           scheme_name: f.name,
-          amc: f.exchange || 'AMFI Registered AMC',
+          amc: f.about?.issuer || f.exchange || 'AMFI Registered AMC',
           instrument_type: isEtf ? 'ETF' : 'Mutual Fund',
           asset_class: assetClass,
           sub_category: f.subCategory || f.category,
@@ -295,20 +601,35 @@ export class FinanciaMutualFundDatabase {
           nav_date: todayIso,
           is_active: 1,
           fund_aum_cr: f.keyStats?.aumSortUsdB ? Number((f.keyStats.aumSortUsdB * 8400).toFixed(1)) : null,
-          ter_direct: f.keyStats?.trackingErrorPct ? Number(Math.max(0.05, f.keyStats.trackingErrorPct).toFixed(2)) : 0.45,
-          ter_regular: 1.15,
-          riskometer: assetClass === 'Debt' ? 'Moderate' : 'Very High',
-          benchmark: 'NIFTY 500 TRI',
+          ter_direct: terDirect,
+          ter_regular: terRegular,
+          riskometer:
+            assetClass === 'Debt'
+              ? 'Moderate'
+              : assetClass === 'Commodities'
+                ? 'High'
+                : assetClass === 'Hybrid'
+                  ? 'Moderately High'
+                  : 'Very High',
+          benchmark: f.about?.indexTracked || 'NIFTY 500 TRI',
           fund_managers: 'Institutional Investment Desk',
           exit_load: isEtf ? 'Nil (Exchange Traded)' : '1.0% if redeemed within 365 days',
-          inception_date: '2013-01-01',
+          inception_date: f.about?.inceptionDate || '2013-01-01',
+          cagr_1y: cagr1y !== null ? Number(cagr1y.toFixed(2)) : null,
+          cagr_3y: cagr3y,
+          cagr_5y: cagr5y,
+          benchmark_3y: benchmark3y,
+          sharpe,
+          max_drawdown: maxDrawdown,
         });
         count += 1;
       }
       return count;
     });
 
-    return tx();
+    const seeded = tx();
+    this.runHygieneAudit();
+    return seeded;
   }
 
   public upsertTerminalSchemes(records: TerminalSchemeRecord[]): number {
@@ -317,22 +638,38 @@ export class FinanciaMutualFundDatabase {
       INSERT INTO terminal_schemes (
         scheme_code, isin, isin2, scheme_name, amc, instrument_type, asset_class,
         sub_category, plan_type, option_type, nav, nav_date, is_active,
-        fund_aum_cr, ter_direct, ter_regular, riskometer, benchmark, fund_managers, exit_load, inception_date
+        fund_aum_cr, ter_direct, ter_regular, riskometer, benchmark, fund_managers, exit_load, inception_date,
+        cagr_1y, cagr_3y, cagr_5y, benchmark_3y, sharpe, max_drawdown
       ) VALUES (
         @scheme_code, @isin, @isin2, @scheme_name, @amc, @instrument_type, @asset_class,
         @sub_category, @plan_type, @option_type, @nav, @nav_date, @is_active,
-        @fund_aum_cr, @ter_direct, @ter_regular, @riskometer, @benchmark, @fund_managers, @exit_load, @inception_date
+        @fund_aum_cr, @ter_direct, @ter_regular, @riskometer, @benchmark, @fund_managers, @exit_load, @inception_date,
+        @cagr_1y, @cagr_3y, @cagr_5y, @benchmark_3y, @sharpe, @max_drawdown
       )
       ON CONFLICT(scheme_code) DO UPDATE SET
         nav = excluded.nav,
         nav_date = excluded.nav_date,
         isin = COALESCE(excluded.isin, terminal_schemes.isin),
-        is_active = excluded.is_active
+        is_active = excluded.is_active,
+        cagr_1y = COALESCE(excluded.cagr_1y, terminal_schemes.cagr_1y),
+        cagr_3y = COALESCE(excluded.cagr_3y, terminal_schemes.cagr_3y),
+        cagr_5y = COALESCE(excluded.cagr_5y, terminal_schemes.cagr_5y),
+        benchmark_3y = COALESCE(excluded.benchmark_3y, terminal_schemes.benchmark_3y),
+        sharpe = COALESCE(excluded.sharpe, terminal_schemes.sharpe),
+        max_drawdown = COALESCE(excluded.max_drawdown, terminal_schemes.max_drawdown)
     `);
 
     const tx = this.db.transaction((rows: TerminalSchemeRecord[]) => {
       for (const r of rows) {
-        stmt.run(r);
+        stmt.run({
+          ...r,
+          cagr_1y: r.cagr_1y ?? null,
+          cagr_3y: r.cagr_3y ?? null,
+          cagr_5y: r.cagr_5y ?? null,
+          benchmark_3y: r.benchmark_3y ?? null,
+          sharpe: r.sharpe ?? null,
+          max_drawdown: r.max_drawdown ?? null,
+        });
       }
       return rows.length;
     });
@@ -408,7 +745,7 @@ export class FinanciaMutualFundDatabase {
 
     return this.db
       .prepare(
-        `SELECT * FROM terminal_schemes ${whereSql} ORDER BY CASE WHEN plan_type = 'Direct' THEN 0 ELSE 1 END, COALESCE(fund_aum_cr, 0) DESC, nav DESC LIMIT @limit`
+        `SELECT * FROM fund_terminal_catalog ${whereSql} ORDER BY CASE WHEN hygiene_status = 'verified_live' THEN 0 WHEN hygiene_status = 'stale_nav' THEN 1 ELSE 2 END, CASE WHEN plan_type = 'Direct' THEN 0 ELSE 1 END, COALESCE(fund_aum_cr, 0) DESC, nav DESC LIMIT @limit`
       )
       .all(bindings) as TerminalSchemeRecord[];
   }
@@ -418,7 +755,7 @@ export class FinanciaMutualFundDatabase {
     if (!clean) return null;
 
     const exact = this.db
-      .prepare('SELECT * FROM terminal_schemes WHERE UPPER(scheme_code) = UPPER(?) LIMIT 1')
+      .prepare('SELECT * FROM fund_terminal_catalog WHERE UPPER(scheme_code) = UPPER(?) LIMIT 1')
       .get(clean) as TerminalSchemeRecord | undefined;
     if (exact) return exact;
 
@@ -429,13 +766,13 @@ export class FinanciaMutualFundDatabase {
     );
     if (matchedScreener) {
       const byCode = this.db
-        .prepare('SELECT * FROM terminal_schemes WHERE UPPER(scheme_code) = UPPER(?) LIMIT 1')
+        .prepare('SELECT * FROM fund_terminal_catalog WHERE UPPER(scheme_code) = UPPER(?) LIMIT 1')
         .get(matchedScreener.amfiCode || matchedScreener.symbol) as TerminalSchemeRecord | undefined;
       if (byCode) return byCode;
     }
 
     const fuzzy = this.db
-      .prepare('SELECT * FROM terminal_schemes WHERE LOWER(scheme_name) LIKE ? LIMIT 1')
+      .prepare('SELECT * FROM fund_terminal_catalog WHERE LOWER(scheme_name) LIKE ? LIMIT 1')
       .get(`%${clean.toLowerCase()}%`) as TerminalSchemeRecord | undefined;
     return fuzzy ?? null;
   }
@@ -450,7 +787,7 @@ export class FinanciaMutualFundDatabase {
     const cleanIsin = (isin || '').trim().toUpperCase();
     if (cleanIsin && /^IN[A-Z0-9]{10}$/.test(cleanIsin)) {
       const byIsin = this.db
-        .prepare('SELECT * FROM terminal_schemes WHERE UPPER(isin) = ? OR UPPER(isin2) = ? LIMIT 1')
+        .prepare('SELECT * FROM fund_terminal_catalog WHERE UPPER(isin) = ? OR UPPER(isin2) = ? LIMIT 1')
         .get(cleanIsin, cleanIsin) as TerminalSchemeRecord | undefined;
       if (byIsin) return byIsin;
     }
@@ -465,7 +802,7 @@ export class FinanciaMutualFundDatabase {
       if (tokens.length > 0) {
         const primary = tokens.slice(0, 3).join('%');
         const byTokens = this.db
-          .prepare('SELECT * FROM terminal_schemes WHERE LOWER(scheme_name) LIKE ? ORDER BY CASE WHEN plan_type = \'Direct\' THEN 0 ELSE 1 END LIMIT 1')
+          .prepare('SELECT * FROM fund_terminal_catalog WHERE LOWER(scheme_name) LIKE ? ORDER BY CASE WHEN plan_type = \'Direct\' THEN 0 ELSE 1 END LIMIT 1')
           .get(`%${primary}%`) as TerminalSchemeRecord | undefined;
         if (byTokens) return byTokens;
       }

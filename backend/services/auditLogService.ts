@@ -13,6 +13,8 @@ export type AuditEventType =
   | 'notes.delete'
   | 'chart_layout.upsert'
   | 'chart_layout.delete'
+  | 'screener_preset.upsert'
+  | 'screener_preset.delete'
   | 'screener.compare'
   | 'portfolio.cas_pdf_parsed'
   | 'portfolio.cas_pdf_error'

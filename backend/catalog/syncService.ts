@@ -203,6 +203,8 @@ export class DatasetSyncService {
     const start = Date.now();
     if (this.mfDb.isTerminalCatalogEmpty()) {
       this.mfDb.seedFromScreenerUniverse();
+    } else if (this.mfDb.isHygieneStatusEmpty()) {
+      this.mfDb.runHygieneAudit();
     }
     await this.ensureHoldingsReady();
     const stats = this.mfDb.getTerminalStats();
@@ -239,6 +241,7 @@ export class DatasetSyncService {
       const parsed = parseAmfiNavText(rawText);
       if (parsed.length > 0) {
         this.mfDb.upsertTerminalSchemes(parsed);
+        this.mfDb.runHygieneAudit();
         marketApiGateway.invalidatePrefix('amfi:');
         const nowUtc = new Date().toISOString();
         marketApiGateway.recordAmfiSync(nowUtc);

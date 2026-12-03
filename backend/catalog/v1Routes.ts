@@ -39,6 +39,10 @@ export interface UniformFundDossier {
   asset_allocation: Array<{ label: string; pct: number; color: string }>;
   top_10_holdings: UniformFundHolding[];
   holdings_source: 'sqlite_portfolio_holdings' | 'mandate_derived';
+  hygiene_status?: 'verified_live' | 'stale_nav' | 'quarantined';
+  hygiene_reason?: string;
+  latest_nav_date?: string | null;
+  business_days_stale?: number;
 }
 
 const MANDATE_HOLDINGS_MAP: Record<string, UniformFundHolding[]> = {
@@ -148,6 +152,10 @@ export function buildUniformFundDossier(
     asset_allocation: deriveAssetAllocation(raw.asset_class),
     top_10_holdings: holdings,
     holdings_source: dbHoldings.length > 0 ? 'sqlite_portfolio_holdings' : 'mandate_derived',
+    hygiene_status: raw.hygiene_status ?? 'verified_live',
+    hygiene_reason: raw.hygiene_reason ?? 'Active NAV verified against latest AMFI feed',
+    latest_nav_date: raw.latest_nav_date ?? raw.nav_date,
+    business_days_stale: raw.business_days_stale ?? 0,
   };
 }
 

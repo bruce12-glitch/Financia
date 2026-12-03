@@ -1,5 +1,10 @@
 import { Router } from 'express';
+import {
+  compileScreenerQuery,
+  ScreenerCompileError,
+} from '../../server/sqlAstCompiler.ts';
 import { marketApiGateway } from '../services/apiGatewayCache.ts';
+import { getAuthenticatedUser } from '../services/authService.ts';
 import { FinanciaMutualFundDatabase } from './database.ts';
 import { FinnhubService } from './finnhubService.ts';
 import { AmfiSyncAudit, DatasetSyncService } from './syncService.ts';
@@ -10,6 +15,7 @@ export function loadDefaultTerminalCatalogIfPresent(
 ): AmfiSyncAudit | null {
   const start = Date.now();
   mfDb.seedFromScreenerUniverse();
+  mfDb.runHygieneAudit();
   const stats = mfDb.getTerminalStats();
   return {
     status: 'synced',
@@ -35,6 +41,120 @@ export function createDatabaseRouter(
     res.json(mfDb.getTerminalStats());
   });
 
+  // Composable AST Screener Query (strictly parameterized SQLite compilation)
+  router.post('/terminal/screener/query', (req, res) => {
+    const startMs = Date.now();
+    try {
+      const body = (req.body || {}) as {
+        ast?: unknown;
+        includeStale?: boolean;
+        sortBy?: unknown;
+        sortDir?: unknown;
+        limit?: unknown;
+        offset?: unknown;
+        searchText?: unknown;
+      };
+
+      const compiled = compileScreenerQuery({
+        ast: body.ast,
+        includeStale: body.includeStale === true,
+        sortBy: body.sortBy,
+        sortDir: body.sortDir,
+        limit: body.limit,
+        offset: body.offset,
+        searchText: body.searchText,
+      });
+
+      const result = mfDb.queryScreenerCatalog(compiled);
+      res.json({
+        items: result.items,
+        totalCount: result.totalCount,
+        appliedHygieneFilter: result.appliedHygieneFilter,
+        queryTimeMs: Date.now() - startMs,
+      });
+    } catch (err) {
+      if (err instanceof ScreenerCompileError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      // Never leak raw SQLite errors or internal schema details
+      res.status(500).json({ error: 'Unable to execute screener query.' });
+    }
+  });
+
+  // Data Hygiene Summary & Manual Whitelist Management
+  router.get('/hygiene/summary', (_req, res) => {
+    try {
+      res.json(mfDb.getHygieneSummary());
+    } catch {
+      res.status(500).json({ error: 'Unable to load catalog hygiene summary.' });
+    }
+  });
+
+  router.put('/hygiene/whitelist/:schemeCode', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to manage hygiene whitelist.' });
+      return;
+    }
+
+    const schemeCode = String(req.params.schemeCode || '').trim();
+    if (!/^[A-Za-z0-9._-]{2,32}$/.test(schemeCode)) {
+      res.status(400).json({ error: 'Invalid schemeCode parameter.' });
+      return;
+    }
+
+    const body = (req.body || {}) as { reason?: unknown };
+    const reason =
+      typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 200)
+        : 'Manually whitelisted by analyst';
+
+    try {
+      const entry = mfDb.upsertHygieneWhitelist(schemeCode, reason, user.email || user.id);
+      mfDb.runHygieneAudit();
+      marketApiGateway.invalidatePrefix('amfi:');
+      res.json({
+        entry,
+        hygiene: mfDb.getSchemeHygiene(schemeCode),
+        summary: mfDb.getHygieneSummary(),
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to update hygiene whitelist.' });
+    }
+  });
+
+  router.delete('/hygiene/whitelist/:schemeCode', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to manage hygiene whitelist.' });
+      return;
+    }
+
+    const schemeCode = String(req.params.schemeCode || '').trim();
+    if (!/^[A-Za-z0-9._-]{2,32}$/.test(schemeCode)) {
+      res.status(400).json({ error: 'Invalid schemeCode parameter.' });
+      return;
+    }
+
+    try {
+      const removed = mfDb.deleteHygieneWhitelist(schemeCode);
+      if (!removed) {
+        res.status(404).json({ error: 'Whitelist entry not found.' });
+        return;
+      }
+      mfDb.runHygieneAudit();
+      marketApiGateway.invalidatePrefix('amfi:');
+      res.json({
+        ok: true,
+        hygiene: mfDb.getSchemeHygiene(schemeCode),
+        summary: mfDb.getHygieneSummary(),
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to remove hygiene whitelist entry.' });
+    }
+  });
+
   router.get('/gateway/metrics', (_req, res) => {
     res.json({
       gateway: marketApiGateway.getMetrics(),
@@ -45,7 +165,7 @@ export function createDatabaseRouter(
 
   router.post('/sync/amfi', async (_req, res) => {
     const audit = await syncService.syncAmfiNavAll();
-    res.json({ audit, catalog: mfDb.getTerminalStats() });
+    res.json({ audit, catalog: mfDb.getTerminalStats(), hygiene: mfDb.getHygieneSummary() });
   });
 
   router.post('/sync/holdings', async (_req, res) => {
