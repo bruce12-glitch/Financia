@@ -434,17 +434,32 @@ export const NFO_AND_SGB_TRANCHES: FeaturedIpoItem[] = [
     symbol: 'NIFTY500M50',
     name: 'Nifty 500 Momentum 50 Index Direct',
     exchange: 'AMFI NFO',
-    valuation: 'Open Ended',
+    valuation: 'Open Ended · ₹10 NAV',
     accentColor: '#2563eb',
+    date: 'Open',
+    offerPrice: '₹10.00 NAV',
   },
   {
     symbol: 'GSEC2035',
     name: 'Target Maturity G-Sec 2035 Index',
     exchange: 'AMFI NFO',
-    valuation: '7.18% YTM',
+    valuation: '7.18% Target YTM',
     accentColor: '#059669',
+    date: 'Open',
+    offerPrice: '7.18% YTM',
+  },
+  {
+    symbol: 'SGB2032IV',
+    name: 'Sovereign Gold Bond 2.50% Tranche',
+    exchange: 'RBI / NSE',
+    valuation: '2.50% + Spot Gold',
+    accentColor: '#d97706',
+    date: 'Active',
+    offerPrice: '2.50% p.a.',
   },
 ];
+
+export const FEATURED_NFO_AND_SGB: FeaturedIpoItem[] = NFO_AND_SGB_TRANCHES;
 
 export const ECONOMIC_CALENDAR: CalendarEventItem[] = [
   {

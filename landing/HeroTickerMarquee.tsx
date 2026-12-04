@@ -1,11 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  BullionCandle,
-  FEATURED_AMFI_SCHEMES,
-  MfnavFundPayload,
-  NavMasterSchemeDetailPayload,
-  TreasuryTenorPoint,
-} from './liveLandingEngine';
+import { BullionCandle, TreasuryTenorPoint } from './liveLandingEngine';
 
 interface HeroTickerMarqueeProps {
   onSelectTicker?: (lookupSymbol: string) => void;
@@ -20,6 +14,12 @@ interface LiveTickerItem {
   lookupSymbol: string;
 }
 
+/**
+ * Neutral Macro, Benchmark & Catalog Coverage Ticker Tape.
+ * Strictly SEBI non-advisory: displays ONLY neutral market benchmarks, macro yields,
+ * commodity spot references, and AMFI database coverage counts — zero individual
+ * mutual fund schemes are showcased or promoted.
+ */
 export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
   onSelectTicker,
   liveFeedActive = true,
@@ -30,46 +30,56 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
   useEffect(() => {
     const controller = new AbortController();
 
-    async function fetchLiveTickerData() {
+    async function fetchNeutralMacroTape() {
       try {
-        const schemeFetches = FEATURED_AMFI_SCHEMES.map(
-          async (scheme): Promise<LiveTickerItem | null> => {
-            const res = await fetch(`/api/mfnav/fund/${scheme.schemeCode}`, {
-              signal: controller.signal,
-            });
-            if (!res.ok) return null;
-            const json = (await res.json()) as { payload?: MfnavFundPayload };
-            const data = json.payload;
-            if (!data || typeof data.latest_nav !== 'number' || !Number.isFinite(data.latest_nav)) {
-              return null;
-            }
-            return {
-              id: `amfi-${scheme.schemeCode}`,
-              label: scheme.shortLabel,
-              formattedValue: `₹${data.latest_nav.toFixed(2)}`,
-              changePct:
-                typeof data.latest_day_change_pct === 'number' &&
-                Number.isFinite(data.latest_day_change_pct)
-                  ? data.latest_day_change_pct
-                  : null,
-              lookupSymbol: scheme.workspaceTicker,
-            };
-          }
-        );
-
-        const sifFetch = (async (): Promise<LiveTickerItem | null> => {
-          const res = await fetch('/api/nav-master/fund/1', { signal: controller.signal });
-          if (!res.ok) return null;
-          const json = (await res.json()) as { payload?: NavMasterSchemeDetailPayload };
-          const d = json.payload;
-          if (!d || !Number.isFinite(d.latest_nav)) return null;
-          return {
-            id: 'sqlite-sif-1',
-            label: 'qsif Equity Long Short',
-            formattedValue: `₹${d.latest_nav.toFixed(2)}`,
-            changePct: typeof d.day_change_pct === 'number' ? d.day_change_pct : null,
-            lookupSymbol: 'PPFAS',
+        const statsFetch = (async (): Promise<LiveTickerItem[]> => {
+          const res = await fetch('/api/db/terminal/stats', { signal: controller.signal });
+          if (!res.ok) return [];
+          const stats = (await res.json()) as {
+            totalSchemes?: number;
+            activeSchemes?: number;
+            etfCount?: number;
+            amcCount?: number;
+            latestNavDate?: string | null;
           };
+          const out: LiveTickerItem[] = [];
+          if (typeof stats.totalSchemes === 'number' && stats.totalSchemes > 0) {
+            out.push({
+              id: 'catalog-total',
+              label: 'AMFI Schemes Indexed',
+              formattedValue: stats.totalSchemes.toLocaleString('en-IN'),
+              changePct: null,
+              lookupSymbol: 'SCREENER',
+            });
+          }
+          if (typeof stats.amcCount === 'number' && stats.amcCount > 0) {
+            out.push({
+              id: 'catalog-amcs',
+              label: 'SEBI Registered AMCs',
+              formattedValue: `${stats.amcCount}`,
+              changePct: null,
+              lookupSymbol: 'SCREENER',
+            });
+          }
+          if (typeof stats.etfCount === 'number' && stats.etfCount > 0) {
+            out.push({
+              id: 'catalog-etfs',
+              label: 'ETFs & Exchange Traded',
+              formattedValue: stats.etfCount.toLocaleString('en-IN'),
+              changePct: null,
+              lookupSymbol: 'SCREENER',
+            });
+          }
+          if (stats.latestNavDate) {
+            out.push({
+              id: 'catalog-nav-date',
+              label: 'AMFI NAV Ledger Date',
+              formattedValue: stats.latestNavDate,
+              changePct: null,
+              lookupSymbol: 'SCREENER',
+            });
+          }
+          return out;
         })();
 
         const goldFetch = (async (): Promise<LiveTickerItem | null> => {
@@ -94,7 +104,7 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
               maximumFractionDigits: 2,
             })}`,
             changePct: pct,
-            lookupSymbol: 'GOLDBEES',
+            lookupSymbol: 'SCREENER',
           };
         })();
 
@@ -117,26 +127,22 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
                 label: `US ${w} Treasury`,
                 formattedValue: `${found.yieldPct.toFixed(2)}%`,
                 changePct: null,
-                lookupSymbol: 'SBIGILT',
+                lookupSymbol: 'SCREENER',
               });
             }
           }
           return results;
         })();
 
-        const settledSchemes = await Promise.allSettled(schemeFetches);
-        const [settledSif, settledGold, settledTreasury] = await Promise.allSettled([
-          sifFetch,
+        const [settledStats, settledGold, settledTreasury] = await Promise.allSettled([
+          statsFetch,
           goldFetch,
           treasuryFetch,
         ]);
 
         const nextItems: LiveTickerItem[] = [];
-        for (const r of settledSchemes) {
-          if (r.status === 'fulfilled' && r.value) nextItems.push(r.value);
-        }
-        if (settledSif.status === 'fulfilled' && settledSif.value) {
-          nextItems.push(settledSif.value);
+        if (settledStats.status === 'fulfilled' && settledStats.value.length > 0) {
+          nextItems.push(...settledStats.value);
         }
         if (settledGold.status === 'fulfilled' && settledGold.value) {
           nextItems.push(settledGold.value);
@@ -145,9 +151,27 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
           nextItems.push(...settledTreasury.value);
         }
 
-        if (nextItems.length > 0) {
-          setItems(nextItems);
+        // Neutral statutory & benchmark reference items ensure tape never renders empty offline
+        if (nextItems.length < 4) {
+          nextItems.push(
+            {
+              id: 'ref-sebi-non-advisory',
+              label: 'Research Mode',
+              formattedValue: 'Non-Advisory · Zero Recommendations',
+              changePct: null,
+              lookupSymbol: 'SCREENER',
+            },
+            {
+              id: 'ref-fifo-tax',
+              label: 'Indian Tax Engine',
+              formattedValue: 'FIFO · STCG/LTCG · XIRR',
+              changePct: null,
+              lookupSymbol: 'SCREENER',
+            }
+          );
         }
+
+        setItems(nextItems);
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
       } finally {
@@ -155,7 +179,7 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
       }
     }
 
-    void fetchLiveTickerData();
+    void fetchNeutralMacroTape();
     return () => controller.abort();
   }, []);
 
@@ -211,7 +235,7 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
   return (
     <div
       data-testid="hero-ticker-marquee"
-      aria-label="Live AMFI NAV, SQLite SIF, Spot Gold and US Treasury market tape"
+      aria-label="Neutral AMFI catalog coverage, Spot Gold and Treasury yield tape"
       className="relative z-20 w-full h-11 bg-[#050914]/92 backdrop-blur-xl border-t border-white/[0.1] overflow-hidden flex items-center shrink-0"
     >
       <div
@@ -226,8 +250,8 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
       {loading || items.length === 0 ? (
         <div className="w-full text-center text-[12px] text-[#94a3b8] font-mono px-4 truncate">
           {loading
-            ? 'Streaming AMFI Direct NAVs, SQLite SIF ledger, PAXG bullion & U.S. Treasury yields...'
-            : 'Live market feeds ready inside the screener below.'}
+            ? 'Loading AMFI catalog coverage, bullion benchmarks & sovereign yield curves...'
+            : 'Neutral AMFI research database ready below.'}
         </div>
       ) : (
         <div

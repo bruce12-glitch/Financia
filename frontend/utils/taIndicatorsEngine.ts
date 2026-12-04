@@ -25,13 +25,13 @@ export {
   type TimeValuePoint,
 };
 
-export type TechnicalSignalAction = 'Buy' | 'Neutral' | 'Sell' | 'Disabled';
+export type TechnicalSignalAction = 'Upward' | 'Neutral' | 'Downward' | 'Disabled';
 export type TechnicalSummaryVerdict =
-  | 'Strong Buy'
-  | 'Buy'
+  | 'Strong Upward'
+  | 'Upward'
   | 'Neutral'
-  | 'Sell'
-  | 'Strong Sell';
+  | 'Downward'
+  | 'Strong Downward';
 
 export interface TechnicalIndicatorSignal {
   id: string;
@@ -359,10 +359,10 @@ export function calculateMomentumLatest(
 }
 
 function classifyScoreToVerdict(score: number): TechnicalSummaryVerdict {
-  if (score >= 45) return 'Strong Buy';
-  if (score >= 15) return 'Buy';
-  if (score <= -45) return 'Strong Sell';
-  if (score <= -15) return 'Sell';
+  if (score >= 45) return 'Strong Upward';
+  if (score >= 15) return 'Upward';
+  if (score <= -45) return 'Strong Downward';
+  if (score <= -15) return 'Downward';
   return 'Neutral';
 }
 
@@ -372,8 +372,8 @@ function aggregateSignals(signals: ReadonlyArray<TechnicalIndicatorSignal>): Tec
   let sell = 0;
   let disabled = 0;
   for (const s of signals) {
-    if (s.action === 'Buy') buy += 1;
-    else if (s.action === 'Sell') sell += 1;
+    if (s.action === 'Upward') buy += 1;
+    else if (s.action === 'Downward') sell += 1;
     else if (s.action === 'Neutral') neutral += 1;
     else disabled += 1;
   }
@@ -420,9 +420,9 @@ export function evaluateTechnicalSummary(
         emaVal === null || latestClose === null
           ? 'Neutral'
           : latestClose > emaVal * 1.0005
-            ? 'Buy'
+            ? 'Upward'
             : latestClose < emaVal * 0.9995
-              ? 'Sell'
+              ? 'Downward'
               : 'Neutral',
       requiresOhlcv: false,
     });
@@ -439,9 +439,9 @@ export function evaluateTechnicalSummary(
         smaVal === null || latestClose === null
           ? 'Neutral'
           : latestClose > smaVal * 1.0005
-            ? 'Buy'
+            ? 'Upward'
             : latestClose < smaVal * 0.9995
-              ? 'Sell'
+              ? 'Downward'
               : 'Neutral',
       requiresOhlcv: false,
     });
@@ -458,9 +458,9 @@ export function evaluateTechnicalSummary(
       hmaVal === null || latestClose === null
         ? 'Neutral'
         : latestClose > hmaVal * 1.0005
-          ? 'Buy'
+          ? 'Upward'
           : latestClose < hmaVal * 0.9995
-            ? 'Sell'
+            ? 'Downward'
             : 'Neutral',
     requiresOhlcv: false,
   });
@@ -488,9 +488,9 @@ export function evaluateTechnicalSummary(
         vwmaVal === null || latestClose === null
           ? 'Neutral'
           : latestClose > vwmaVal
-            ? 'Buy'
+            ? 'Upward'
             : latestClose < vwmaVal
-              ? 'Sell'
+              ? 'Downward'
               : 'Neutral',
       requiresOhlcv: true,
     });
@@ -509,9 +509,9 @@ export function evaluateTechnicalSummary(
       rsiVal === null
         ? 'Neutral'
         : rsiVal < 30
-          ? 'Buy'
+          ? 'Upward'
           : rsiVal > 70
-            ? 'Sell'
+            ? 'Downward'
             : 'Neutral',
     requiresOhlcv: false,
   });
@@ -530,9 +530,9 @@ export function evaluateTechnicalSummary(
       macdLast === null || sigLast === null
         ? 'Neutral'
         : macdLast > sigLast
-          ? 'Buy'
+          ? 'Upward'
           : macdLast < sigLast
-            ? 'Sell'
+            ? 'Downward'
             : 'Neutral',
     requiresOhlcv: false,
   });
@@ -548,9 +548,9 @@ export function evaluateTechnicalSummary(
       momVal === null
         ? 'Neutral'
         : momVal > 0
-          ? 'Buy'
+          ? 'Upward'
           : momVal < 0
-            ? 'Sell'
+            ? 'Downward'
             : 'Neutral',
     requiresOhlcv: false,
   });
@@ -589,9 +589,9 @@ export function evaluateTechnicalSummary(
         stochVal === null
           ? 'Neutral'
           : stochVal < 20
-            ? 'Buy'
+            ? 'Upward'
             : stochVal > 80
-              ? 'Sell'
+              ? 'Downward'
               : 'Neutral',
       requiresOhlcv: true,
     });
@@ -607,9 +607,9 @@ export function evaluateTechnicalSummary(
         cciVal === null
           ? 'Neutral'
           : cciVal < -100
-            ? 'Buy'
+            ? 'Upward'
             : cciVal > 100
-              ? 'Sell'
+              ? 'Downward'
               : 'Neutral',
       requiresOhlcv: true,
     });
@@ -625,8 +625,8 @@ export function evaluateTechnicalSummary(
         !adxRes || adxRes.adx < 20
           ? 'Neutral'
           : adxRes.plusDi > adxRes.minusDi
-            ? 'Buy'
-            : 'Sell',
+            ? 'Upward'
+            : 'Downward',
       requiresOhlcv: true,
     });
 
@@ -641,9 +641,9 @@ export function evaluateTechnicalSummary(
         aoVal === null
           ? 'Neutral'
           : aoVal > 0
-            ? 'Buy'
+            ? 'Upward'
             : aoVal < 0
-              ? 'Sell'
+              ? 'Downward'
               : 'Neutral',
       requiresOhlcv: true,
     });
@@ -659,9 +659,9 @@ export function evaluateTechnicalSummary(
         wrVal === null
           ? 'Neutral'
           : wrVal < -80
-            ? 'Buy'
+            ? 'Upward'
             : wrVal > -20
-              ? 'Sell'
+              ? 'Downward'
               : 'Neutral',
       requiresOhlcv: true,
     });

@@ -42,6 +42,12 @@ import {
   FinanciaProChart,
   type CompareChartSeriesInput,
 } from './charts/FinanciaProChart.tsx';
+import { CaptureQuadrantChart } from './CaptureQuadrantChart.tsx';
+import {
+  evaluateSameAmcOverlap,
+  SAME_AMC_OVERLAP_CAP_PCT,
+  type SameAmcOverlapEvaluation,
+} from '../utils/sebiTaxonomyEngine.ts';
 
 export interface TerminalComparisonWorkbenchProps {
   primarySymbol: string;
@@ -86,7 +92,7 @@ export const TerminalComparisonWorkbench: React.FC<TerminalComparisonWorkbenchPr
 }) => {
   const [priorityMode, setPriorityMode] = useState<ComparisonPriorityMode>('balanced');
   const [pickerSymbol, setPickerSymbol] = useState<string>('');
-  const [compareSubTab, setCompareSubTab] = useState<'matrix' | 'charts' | 'blend'>('matrix');
+  const [compareSubTab, setCompareSubTab] = useState<'matrix' | 'charts' | 'blend' | 'capture'>('matrix');
 
   const allAvailableFunds: ScreenerFundRecord[] = useMemo(() => {
     const seen = new Set(SCREENER_FUNDS.map((f) => f.symbol.toUpperCase()));
@@ -162,6 +168,43 @@ export const TerminalComparisonWorkbench: React.FC<TerminalComparisonWorkbenchPr
     () => buildMultiFundComparison(activeBasketFunds, priorityMode),
     [activeBasketFunds, priorityMode]
   );
+
+  const pairwiseSebiOverlap = useMemo<SameAmcOverlapEvaluation[]>(() => {
+    const pairs: SameAmcOverlapEvaluation[] = [];
+    for (let i = 0; i < comparison.items.length; i += 1) {
+      for (let j = i + 1; j < comparison.items.length; j += 1) {
+        const a = comparison.items[i];
+        const b = comparison.items[j];
+        pairs.push(
+          evaluateSameAmcOverlap(
+            {
+              schemeCode: a.fund.symbol,
+              schemeName: a.fund.name,
+              amc: a.fund.about?.issuer || a.fund.exchange || 'Unknown AMC',
+              category: a.fund.subCategory || a.fund.category,
+              holdings: a.intel.topHoldings.map((h) => ({
+                isin: null,
+                securityName: h.name,
+                weightPct: h.weightPct,
+              })),
+            },
+            {
+              schemeCode: b.fund.symbol,
+              schemeName: b.fund.name,
+              amc: b.fund.about?.issuer || b.fund.exchange || 'Unknown AMC',
+              category: b.fund.subCategory || b.fund.category,
+              holdings: b.intel.topHoldings.map((h) => ({
+                isin: null,
+                securityName: h.name,
+                weightPct: h.weightPct,
+              })),
+            }
+          )
+        );
+      }
+    }
+    return pairs.sort((x, y) => y.overlapPct - x.overlapPct);
+  }, [comparison.items]);
 
   const compareChartSeries = useMemo<CompareChartSeriesInput[]>(() => {
     const palette = ['#2563eb', '#059669', '#d97706', '#9333ea'];
@@ -666,6 +709,7 @@ export const TerminalComparisonWorkbench: React.FC<TerminalComparisonWorkbenchPr
                 { id: 'matrix', label: 'Verdict & 21-Metric Matrix' },
                 { id: 'charts', label: 'Frontier & Compounding' },
                 { id: 'blend', label: 'Correlation & Blend Simulator' },
+                { id: 'capture', label: 'Capture Quadrant' },
               ] as const
             ).map((tab) => (
               <button
@@ -695,8 +739,51 @@ export const TerminalComparisonWorkbench: React.FC<TerminalComparisonWorkbenchPr
         <FrontierAndCompoundingView basketFunds={activeBasketFunds} />
       ) : compareSubTab === 'blend' ? (
         <CorrelationAndBlendView basketFunds={activeBasketFunds} />
+      ) : compareSubTab === 'capture' ? (
+        <div className="p-5">
+          <CaptureQuadrantChart funds={activeBasketFunds} />
+        </div>
       ) : (
         <>
+      {/* WAVE 6: SEBI 2026 50% Same-AMC Portfolio Overlap Cap Guardrail */}
+      {pairwiseSebiOverlap.length > 0 && (
+        <div
+          data-testid="sebi-amc-overlap-banner"
+          className="px-5 py-3 border-b border-[#e2e8f0] dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-slate-700 dark:text-slate-300 shrink-0" />
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              SEBI 2026 Overlap Audit ({SAME_AMC_OVERLAP_CAP_PCT}% Same-AMC Cap):
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 tabular-nums">
+            {pairwiseSebiOverlap.slice(0, 3).map((pair) => (
+              <span
+                key={`${pair.schemeACode}-${pair.schemeBCode}`}
+                className={
+                  pair.status === 'BREACH_50_CAP'
+                    ? 'font-semibold text-rose-700 dark:text-rose-400'
+                    : pair.status === 'WATCH_NEAR_CAP'
+                      ? 'font-semibold text-amber-700 dark:text-amber-400'
+                      : 'text-slate-600 dark:text-slate-300'
+                }
+              >
+                {pair.schemeACode} × {pair.schemeBCode}:{' '}
+                <strong>{pair.overlapPct.toFixed(1)}%</strong>
+                {pair.isSameAmc
+                  ? pair.status === 'BREACH_50_CAP'
+                    ? ' (Same-AMC >50% Breach)'
+                    : pair.status === 'WATCH_NEAR_CAP'
+                      ? ' (Same-AMC Near 50% Cap)'
+                      : ' (Same-AMC Compliant)'
+                  : ' (Cross-AMC)'}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Indexed-to-100 Multi-Instrument Comparison Chart (Lightweight Charts v5) */}
       <div
         data-testid="workbench-indexed100-section"
@@ -735,65 +822,70 @@ export const TerminalComparisonWorkbench: React.FC<TerminalComparisonWorkbenchPr
         />
       </div>
 
-      {/* Best Pick (#1) vs Worst Pick (#N) Verdict Banner */}
+      {/* Objective Composite Metric Rank Banner (Strictly Non-Advisory) */}
       {comparison.bestPick && comparison.worstPick && (
         <div
           data-testid="workbench-best-worst-banner"
-          className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-4 bg-[#f8fafc]/60 border-b border-[#e2e8f0]"
+          className="p-5 space-y-3 bg-[#f8fafc]/60 dark:bg-slate-900/40 border-b border-[#e2e8f0] dark:border-slate-800"
         >
-          {/* BEST PICK */}
-          <div
-            data-testid="workbench-best-pick"
-            className="rounded-[12px] border border-[#a7f3d0] bg-[#f0fdf4] p-4"
-          >
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-[#047857]">
-                <Award className="w-4 h-4" />
-                Best Pick (#1) · {comparison.bestPick.symbol}
-              </span>
-              <span className="font-mono text-sm font-bold text-[#047857] tabular-nums">
-                {comparison.bestPick.priorityScore}/100
-              </span>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* HIGHEST COMPOSITE METRIC SCORE */}
+            <div
+              data-testid="workbench-best-pick"
+              className="rounded-[12px] border border-[#a7f3d0] dark:border-emerald-800/70 bg-[#f0fdf4] dark:bg-emerald-950/25 p-4"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-[#047857] dark:text-emerald-400">
+                  <Award className="w-4 h-4" />
+                  Highest Composite Score (#1) · {comparison.bestPick.symbol}
+                </span>
+                <span className="font-mono text-sm font-bold text-[#047857] dark:text-emerald-400 tabular-nums">
+                  {comparison.bestPick.priorityScore}/100
+                </span>
+              </div>
+              <div className="text-sm font-display font-bold text-[#0f172a] dark:text-slate-100">
+                {comparison.bestPick.name}
+              </div>
+              <ul className="mt-2.5 space-y-1">
+                {comparison.bestPick.strengths.map((pt, i) => (
+                  <li key={i} className="text-xs text-[#1e293b] dark:text-slate-300 flex items-start gap-1.5">
+                    <span className="text-[#059669] dark:text-emerald-400 font-bold">✓</span>
+                    <span>{pt}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
-            <div className="text-sm font-display font-bold text-[#0f172a]">
-              {comparison.bestPick.name}
-            </div>
-            <ul className="mt-2.5 space-y-1">
-              {comparison.bestPick.strengths.map((pt, i) => (
-                <li key={i} className="text-xs text-[#1e293b] flex items-start gap-1.5">
-                  <span className="text-[#059669] font-bold">✓</span>
-                  <span>{pt}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
 
-          {/* WORST PICK */}
-          <div
-            data-testid="workbench-worst-pick"
-            className="rounded-[12px] border border-[#fecaca] bg-[#fef2f2] p-4"
-          >
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-[#b91c1c]">
-                <AlertTriangle className="w-4 h-4" />
-                Weakest Pick (#{comparison.rankings.length}) · {comparison.worstPick.symbol}
-              </span>
-              <span className="font-mono text-sm font-bold text-[#b91c1c] tabular-nums">
-                {comparison.worstPick.priorityScore}/100
-              </span>
+            {/* LOWEST COMPOSITE METRIC SCORE */}
+            <div
+              data-testid="workbench-worst-pick"
+              className="rounded-[12px] border border-[#fecaca] dark:border-rose-800/70 bg-[#fef2f2] dark:bg-rose-950/25 p-4"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-[#b91c1c] dark:text-rose-400">
+                  <AlertTriangle className="w-4 h-4" />
+                  Lowest Composite Score (#{comparison.rankings.length}) · {comparison.worstPick.symbol}
+                </span>
+                <span className="font-mono text-sm font-bold text-[#b91c1c] dark:text-rose-400 tabular-nums">
+                  {comparison.worstPick.priorityScore}/100
+                </span>
+              </div>
+              <div className="text-sm font-display font-bold text-[#0f172a] dark:text-slate-100">
+                {comparison.worstPick.name}
+              </div>
+              <ul className="mt-2.5 space-y-1">
+                {comparison.worstPick.weaknesses.map((pt, i) => (
+                  <li key={i} className="text-xs text-[#1e293b] dark:text-slate-300 flex items-start gap-1.5">
+                    <span className="text-[#dc2626] dark:text-rose-400 font-bold">!</span>
+                    <span>{pt}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
-            <div className="text-sm font-display font-bold text-[#0f172a]">
-              {comparison.worstPick.name}
-            </div>
-            <ul className="mt-2.5 space-y-1">
-              {comparison.worstPick.weaknesses.map((pt, i) => (
-                <li key={i} className="text-xs text-[#1e293b] flex items-start gap-1.5">
-                  <span className="text-[#dc2626] font-bold">!</span>
-                  <span>{pt}</span>
-                </li>
-              ))}
-            </ul>
           </div>
+          <p className="text-[11px] text-[#64748b] dark:text-slate-400">
+            Objective historical metric rank across user-selected schemes only — Financia is not a SEBI-registered investment adviser and does not recommend buying or selling any security.
+          </p>
         </div>
       )}
 

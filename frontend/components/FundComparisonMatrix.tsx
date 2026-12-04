@@ -246,35 +246,40 @@ export const FundComparisonMatrix: React.FC<FundComparisonMatrixProps> = ({
         </div>
       </div>
 
-      {/* Best Pick (#1) vs Weakest Pick (#N) Verdict Banner */}
+      {/* Objective Composite Metric Rank Banner (Non-Advisory) */}
       {comparison.bestPick && comparison.worstPick && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="rounded-[12px] border border-[#a7f3d0] bg-[#f0fdf4] p-4">
-            <div className="flex items-center justify-between text-xs font-mono font-bold text-[#047857]">
-              <span className="inline-flex items-center gap-1.5">
-                <Award className="w-4 h-4" />
-                BEST PICK (#1) · {comparison.bestPick.symbol}
-              </span>
-              <span>{comparison.bestPick.priorityScore}/100</span>
+        <div className="space-y-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-[12px] border border-[#a7f3d0] dark:border-emerald-800/70 bg-[#f0fdf4] dark:bg-emerald-950/25 p-4">
+              <div className="flex items-center justify-between text-xs font-mono font-bold text-[#047857] dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <Award className="w-4 h-4" />
+                  HIGHEST METRIC SCORE (#1) · {comparison.bestPick.symbol}
+                </span>
+                <span className="tabular-nums">{comparison.bestPick.priorityScore}/100</span>
+              </div>
+              <div className="text-sm font-display font-bold text-[#0f172a] dark:text-slate-100 mt-1">
+                {comparison.bestPick.name}
+              </div>
+              <div className="text-xs text-[#334155] dark:text-slate-300 mt-1">{comparison.bestPick.strengths.join(' · ')}</div>
             </div>
-            <div className="text-sm font-display font-bold text-[#0f172a] mt-1">
-              {comparison.bestPick.name}
+            <div className="rounded-[12px] border border-[#fecaca] dark:border-rose-800/70 bg-[#fef2f2] dark:bg-rose-950/25 p-4">
+              <div className="flex items-center justify-between text-xs font-mono font-bold text-[#b91c1c] dark:text-rose-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4" />
+                  LOWEST METRIC SCORE (#{comparison.rankings.length}) · {comparison.worstPick.symbol}
+                </span>
+                <span className="tabular-nums">{comparison.worstPick.priorityScore}/100</span>
+              </div>
+              <div className="text-sm font-display font-bold text-[#0f172a] dark:text-slate-100 mt-1">
+                {comparison.worstPick.name}
+              </div>
+              <div className="text-xs text-[#334155] dark:text-slate-300 mt-1">{comparison.worstPick.weaknesses.join(' · ')}</div>
             </div>
-            <div className="text-xs text-[#334155] mt-1">{comparison.bestPick.strengths.join(' · ')}</div>
           </div>
-          <div className="rounded-[12px] border border-[#fecaca] bg-[#fef2f2] p-4">
-            <div className="flex items-center justify-between text-xs font-mono font-bold text-[#b91c1c]">
-              <span className="inline-flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4" />
-                WEAKEST PICK (#{comparison.rankings.length}) · {comparison.worstPick.symbol}
-              </span>
-              <span>{comparison.worstPick.priorityScore}/100</span>
-            </div>
-            <div className="text-sm font-display font-bold text-[#0f172a] mt-1">
-              {comparison.worstPick.name}
-            </div>
-            <div className="text-xs text-[#334155] mt-1">{comparison.worstPick.weaknesses.join(' · ')}</div>
-          </div>
+          <p className="text-[11px] text-[#64748b] dark:text-slate-400">
+            Objective historical metric rank only — not a recommendation to buy or sell.
+          </p>
         </div>
       )}
 

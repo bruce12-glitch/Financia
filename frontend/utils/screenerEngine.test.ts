@@ -17,11 +17,11 @@ test('computeRangeMarkerPct clamps within 0..100 cleanly', () => {
 });
 
 test('computeTechnicalGauge maps -100..+100 scores to accurate labels and angles', () => {
-  assert.equal(computeTechnicalGauge(-75).label, 'Strong Sell');
-  assert.equal(computeTechnicalGauge(-42).label, 'Sell');
+  assert.equal(computeTechnicalGauge(-75).label, 'Strong Downward');
+  assert.equal(computeTechnicalGauge(-42).label, 'Downward');
   assert.equal(computeTechnicalGauge(0).label, 'Neutral');
-  assert.equal(computeTechnicalGauge(38).label, 'Buy');
-  assert.equal(computeTechnicalGauge(76).label, 'Strong Buy');
+  assert.equal(computeTechnicalGauge(38).label, 'Upward');
+  assert.equal(computeTechnicalGauge(76).label, 'Strong Upward');
   assert.ok(computeTechnicalGauge(-42).angleDeg < 0);
   assert.ok(computeTechnicalGauge(76).angleDeg > 0);
 });

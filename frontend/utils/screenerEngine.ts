@@ -99,7 +99,7 @@ export interface ScreenerFundRecord {
   exposure: ScreenerExposureSlice[];
   regions: ScreenerRegionRow[];
   technicals: {
-    score: number; // -100 (Strong Sell) to +100 (Strong Buy)
+    score: number; // -100 (Strong Downward) to +100 (Strong Upward)
     oscillatorsBuy: number;
     oscillatorsNeutral: number;
     oscillatorsSell: number;
@@ -140,7 +140,7 @@ export interface ScreenerFilters {
 }
 
 export interface TechnicalGaugeState {
-  label: 'Strong Sell' | 'Sell' | 'Neutral' | 'Buy' | 'Strong Buy';
+  label: 'Strong Downward' | 'Downward' | 'Neutral' | 'Upward' | 'Strong Upward';
   angleDeg: number; // -78 to +78 degrees
   colorHex: string;
 }
@@ -1570,18 +1570,18 @@ export function computeTechnicalGauge(score: number): TechnicalGaugeState {
   const clamped = Math.min(100, Math.max(-100, Number.isFinite(score) ? score : 0));
   const angleDeg = Number(((clamped / 100) * 76).toFixed(1));
   if (clamped <= -55) {
-    return { label: 'Strong Sell', angleDeg, colorHex: '#991B1B' };
+    return { label: 'Strong Downward', angleDeg, colorHex: '#991B1B' };
   }
   if (clamped <= -18) {
-    return { label: 'Sell', angleDeg, colorHex: '#EF4444' };
+    return { label: 'Downward', angleDeg, colorHex: '#EF4444' };
   }
   if (clamped < 18) {
     return { label: 'Neutral', angleDeg, colorHex: '#64748B' };
   }
   if (clamped < 55) {
-    return { label: 'Buy', angleDeg, colorHex: '#2563EB' };
+    return { label: 'Upward', angleDeg, colorHex: '#2563EB' };
   }
-  return { label: 'Strong Buy', angleDeg, colorHex: '#1D4ED8' };
+  return { label: 'Strong Upward', angleDeg, colorHex: '#1D4ED8' };
 }
 
 /**

@@ -29,6 +29,17 @@ interface TerminalMainChartCardProps {
   onComparisonTickersChange?: (nextTickers: string[]) => void;
   onOpenSetAlert?: (stock: StockQuote) => void;
   amfiSchemeCode?: string;
+  averageCostLine?: {
+    price: number;
+    label?: string;
+  } | null;
+  transactionMarkers?: Array<{
+    time: string;
+    position: 'belowBar' | 'aboveBar';
+    shape: 'arrowUp' | 'arrowDown' | 'circle';
+    color: string;
+    text?: string;
+  }>;
 }
 
 const MAX_SECONDARY_TICKERS = 3;
@@ -65,6 +76,8 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
   onComparisonTickersChange,
   onOpenSetAlert,
   amfiSchemeCode,
+  averageCostLine,
+  transactionMarkers,
 }) => {
   const [customSecondaryQuotes, setCustomSecondaryQuotes] = useState<StockQuote[]>([]);
   const [overlayCompareActive, setOverlayCompareActive] = useState<boolean>(false);
@@ -347,6 +360,8 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
         dataset={primaryDataset}
         compareSeries={compareSeries}
         alerts={alerts}
+        averageCostLine={!isComparing ? averageCostLine : null}
+        transactionMarkers={!isComparing ? transactionMarkers : undefined}
         onRequestCreateAlert={
           onOpenSetAlert
             ? (suggestedPrice) => onOpenSetAlert({ ...activeStock, price: suggestedPrice })

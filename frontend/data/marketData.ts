@@ -10,7 +10,6 @@ function buildDeterministicSeries(
   const out: PricePoint[] = [];
   let cursor = basePrice / (1 + trendPct / 100);
   const startMs = Date.now() - points * 86_400_000;
-
   for (let i = 0; i < points; i++) {
     const wave =
       Math.sin((i + seed) * 0.27) * volPct * 0.45 +
@@ -31,7 +30,6 @@ function buildDeterministicSeries(
     });
     cursor = close;
   }
-
   if (out.length > 0) {
     out[out.length - 1].price = Number(basePrice.toFixed(2));
   }

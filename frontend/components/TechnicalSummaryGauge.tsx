@@ -23,28 +23,28 @@ function getVerdictStyles(verdict: TechnicalSummaryVerdict): {
   accent: string;
 } {
   switch (verdict) {
-    case 'Strong Buy':
+    case 'Strong Upward':
       return {
         text: 'text-emerald-700 dark:text-emerald-400',
         bg: 'bg-emerald-50 dark:bg-emerald-950/40',
         border: 'border-emerald-200 dark:border-emerald-800/70',
         accent: '#059669',
       };
-    case 'Buy':
+    case 'Upward':
       return {
         text: 'text-teal-700 dark:text-teal-400',
         bg: 'bg-teal-50 dark:bg-teal-950/40',
         border: 'border-teal-200 dark:border-teal-800/70',
         accent: '#0d9488',
       };
-    case 'Sell':
+    case 'Downward':
       return {
         text: 'text-orange-700 dark:text-orange-400',
         bg: 'bg-orange-50 dark:bg-orange-950/40',
         border: 'border-orange-200 dark:border-orange-800/70',
         accent: '#ea580c',
       };
-    case 'Strong Sell':
+    case 'Strong Downward':
       return {
         text: 'text-rose-700 dark:text-rose-400',
         bg: 'bg-rose-50 dark:bg-rose-950/40',
@@ -62,10 +62,10 @@ function getVerdictStyles(verdict: TechnicalSummaryVerdict): {
 }
 
 function getActionBadgeClass(action: TechnicalIndicatorSignal['action']): string {
-  if (action === 'Buy') {
+  if (action === 'Upward') {
     return 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/60';
   }
-  if (action === 'Sell') {
+  if (action === 'Downward') {
     return 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/60';
   }
   if (action === 'Disabled') {
@@ -186,7 +186,7 @@ const RadialDial: React.FC<RadialDialProps> = ({ label, summary, primary = false
 
       <div className="w-full grid grid-cols-3 gap-1.5 mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 text-center">
         <div>
-          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">Sell</div>
+          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">Downward</div>
           <div className="text-xs font-mono font-semibold tabular-nums text-rose-600 dark:text-rose-400">
             {summary.sell}
           </div>
@@ -198,7 +198,7 @@ const RadialDial: React.FC<RadialDialProps> = ({ label, summary, primary = false
           </div>
         </div>
         <div>
-          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">Buy</div>
+          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">Upward</div>
           <div className="text-xs font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
             {summary.buy}
           </div>
@@ -263,6 +263,7 @@ export const TechnicalSummaryGauge: React.FC<TechnicalSummaryGaugeProps> = ({
             {report.latestClose !== null
               ? ` · Last ${currencySymbol}${report.latestClose.toFixed(2)}`
               : ''}
+            {' · '}Statistical indicator consensus only — not investment advice.
           </p>
         </div>
 
@@ -354,7 +355,7 @@ export const TechnicalSummaryGauge: React.FC<TechnicalSummaryGaugeProps> = ({
                   <th className="py-2 pl-3 pr-2 font-semibold">Indicator</th>
                   <th className="py-2 px-2 font-semibold">Family</th>
                   <th className="py-2 px-2 font-semibold text-right">Value</th>
-                  <th className="py-2 pl-2 pr-3 font-semibold text-right">Signal</th>
+                  <th className="py-2 pl-2 pr-3 font-semibold text-right">Regime</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">

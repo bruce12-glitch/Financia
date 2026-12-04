@@ -311,16 +311,18 @@ export const TechnicalsGauge: React.FC<TechnicalsGaugeProps> = ({ technicals }) 
   const gauge = useMemo(() => computeTechnicalGauge(technicals.score), [technicals.score]);
 
   const segments = [
-    { start: -86, end: -54, color: '#991b1b' }, // Strong Sell
-    { start: -50, end: -18, color: '#ef4444' }, // Sell
+    { start: -86, end: -54, color: '#991b1b' }, // Strong Downward
+    { start: -50, end: -18, color: '#ef4444' }, // Downward
     { start: -14, end: 14, color: '#9ca3af' },  // Neutral
-    { start: 18, end: 50, color: '#3b82f6' },   // Buy
-    { start: 54, end: 86, color: '#1d4ed8' },   // Strong Buy
+    { start: 18, end: 50, color: '#3b82f6' },   // Upward
+    { start: 54, end: 86, color: '#1d4ed8' },   // Strong Upward
   ];
 
   return (
     <div>
-      <h4 className="text-[15px] font-display font-semibold text-[#0f172a] mb-2">Technicals</h4>
+      <h4 className="text-[15px] font-display font-semibold text-[#0f172a] dark:text-slate-100 mb-2">
+        Statistical Momentum
+      </h4>
 
       <div className="flex flex-col items-center">
         <svg
@@ -328,7 +330,7 @@ export const TechnicalsGauge: React.FC<TechnicalsGaugeProps> = ({ technicals }) 
           height="112"
           viewBox="0 0 192 112"
           role="img"
-          aria-label={`Technical analysis summary: ${gauge.label}`}
+          aria-label={`Statistical momentum summary: ${gauge.label}`}
         >
           {segments.map((seg, i) => (
             <path
@@ -355,13 +357,16 @@ export const TechnicalsGauge: React.FC<TechnicalsGaugeProps> = ({ technicals }) 
         >
           {gauge.label}
         </div>
+        <div className="text-[10.5px] text-[#64748b] mt-0.5">
+          Objective indicator count · Not SEBI advice
+        </div>
 
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           className="mt-3 px-4 py-1.5 rounded-full bg-[#f1f5f9] hover:bg-[#e2e8f0] text-xs font-medium text-[#1e293b] transition-colors cursor-pointer"
         >
-          {expanded ? 'Hide technicals' : 'More technicals'}
+          {expanded ? 'Hide indicators' : 'More indicators'}
         </button>
       </div>
 
@@ -371,17 +376,17 @@ export const TechnicalsGauge: React.FC<TechnicalsGaugeProps> = ({ technicals }) 
             <div className="rounded-[8px] bg-[#f8fafc] border border-[#e2e8f0] p-2.5">
               <div className="text-[11px] text-[#64748b] mb-1">Oscillators</div>
               <div className="font-mono text-[11px] flex items-center justify-between tabular-nums">
-                <span className="text-[#dc2626]">S:{technicals.oscillatorsSell}</span>
+                <span className="text-[#dc2626]">D:{technicals.oscillatorsSell}</span>
                 <span className="text-[#64748b]">N:{technicals.oscillatorsNeutral}</span>
-                <span className="text-[#2563eb]">B:{technicals.oscillatorsBuy}</span>
+                <span className="text-[#2563eb]">U:{technicals.oscillatorsBuy}</span>
               </div>
             </div>
             <div className="rounded-[8px] bg-[#f8fafc] border border-[#e2e8f0] p-2.5">
               <div className="text-[11px] text-[#64748b] mb-1">Moving Averages</div>
               <div className="font-mono text-[11px] flex items-center justify-between tabular-nums">
-                <span className="text-[#dc2626]">S:{technicals.maSell}</span>
+                <span className="text-[#dc2626]">D:{technicals.maSell}</span>
                 <span className="text-[#64748b]">N:{technicals.maNeutral}</span>
-                <span className="text-[#2563eb]">B:{technicals.maBuy}</span>
+                <span className="text-[#2563eb]">U:{technicals.maBuy}</span>
               </div>
             </div>
           </div>

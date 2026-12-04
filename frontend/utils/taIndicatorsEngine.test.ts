@@ -90,7 +90,7 @@ test('evaluateTechnicalSummary gates OHLCV/volume indicators cleanly for nav_onl
   assert.equal(report.dataMode, 'nav_only');
   assert.equal(report.barCount, 240);
   assert.ok(report.overall.score >= -100 && report.overall.score <= 100);
-  assert.ok(report.overall.verdict === 'Strong Buy' || report.overall.verdict === 'Buy');
+  assert.ok(report.overall.verdict === 'Strong Upward' || report.overall.verdict === 'Upward');
 
   const disabled = report.indicators.filter((ind) => ind.action === 'Disabled');
   assert.ok(disabled.length > 0, 'Expected OHLCV-only indicators to be disabled on nav_only series');
@@ -114,7 +114,7 @@ test('evaluateTechnicalSummary enables full OHLCV suite for ETFs and Commodities
   assert.equal(report.dataMode, 'ohlcv');
   const disabled = report.indicators.filter((ind) => ind.action === 'Disabled');
   assert.equal(disabled.length, 0, 'Expected zero disabled indicators on valid OHLCV dataset');
-  assert.ok(report.overall.verdict === 'Sell' || report.overall.verdict === 'Strong Sell');
+  assert.ok(report.overall.verdict === 'Downward' || report.overall.verdict === 'Strong Downward');
 
   // Verify individual OHLCV oscillator helpers produce finite values
   assert.ok(calculateAtrSeries(bars, 14).length > 200);
