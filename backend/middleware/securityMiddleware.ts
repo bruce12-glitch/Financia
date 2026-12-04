@@ -71,8 +71,8 @@ export function applySecurityHeaders(
     req.path.startsWith('/api/holding-notes') ||
     req.path.startsWith('/api/chart-layouts') ||
     req.path.startsWith('/api/screener-presets') ||
-    req.path.startsWith('/api/security') ||
-    req.path.startsWith('/api/portfolio')
+    req.path.startsWith('/api/portfolio-ledger') ||
+    req.path.startsWith('/api/security')
   ) {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.setHeader('Pragma', 'no-cache');

@@ -12,6 +12,15 @@ import {
 import { validateHoldingNoteInput } from '../../frontend/utils/holdingNotesEngine.ts';
 import { validateChartLayoutInput } from '../../frontend/utils/chartLayoutEngine.ts';
 import { validateScreenerPresetInput } from '../../frontend/utils/screenerQueryAst.ts';
+import {
+  buildTransactionFingerprint,
+  evaluatePortfolioLedger,
+  parsePortfolioCsv,
+  PORTFOLIO_LEDGER_LIMITS,
+  PortfolioTransaction,
+  PortfolioTransactionInput,
+  validatePortfolioTransactionInput,
+} from '../../frontend/utils/portfolioLedgerEngine.ts';
 import { getAuthenticatedUser } from '../services/authService.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
 import { extractClientIp } from '../middleware/securityMiddleware.ts';
@@ -521,6 +530,232 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
     });
 
     res.json({ ok: true, presets: store.getUserScreenerPresets(user.id) });
+  });
+
+  // --- Portfolio Ledger Transactions (Authenticated, User-Scoped, Strictly Non-Trading) ---
+  router.get('/portfolio-ledger', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to access portfolio ledger.' });
+      return;
+    }
+    const rawScheme = typeof req.query.schemeCode === 'string' ? req.query.schemeCode.trim() : '';
+    if (rawScheme && !/^[A-Za-z0-9._-]{1,32}$/.test(rawScheme)) {
+      res.status(400).json({ error: 'Invalid schemeCode filter.' });
+      return;
+    }
+    const transactions = store.getUserPortfolioTransactions(user.id, rawScheme || undefined);
+    res.json({ transactions });
+  });
+
+  router.post('/portfolio-ledger', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to log portfolio transactions.' });
+      return;
+    }
+
+    const existing = store.getUserPortfolioTransactions(user.id);
+    if (existing.length >= PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER) {
+      res.status(400).json({
+        error: `Portfolio ledger limit reached (${PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER} transactions max per account).`,
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as PortfolioTransactionInput;
+    const validation = validatePortfolioTransactionInput(body);
+    if (!validation.valid || !validation.sanitized) {
+      res.status(400).json({ error: validation.error || 'Invalid portfolio transaction payload.' });
+      return;
+    }
+
+    const candidate: PortfolioTransaction = {
+      id: `ptx_${crypto.randomUUID().slice(0, 12)}`,
+      ...validation.sanitized,
+      createdAt: new Date().toISOString(),
+    };
+
+    // Enforce Indian FIFO integrity before persisting (reject over-redemptions cleanly)
+    const fifoCheck = evaluatePortfolioLedger([...existing, candidate]);
+    if (!fifoCheck.valid) {
+      res.status(400).json({ error: fifoCheck.error || 'Transaction violates FIFO unit holdings.' });
+      return;
+    }
+
+    const transactions = store.addUserPortfolioTransaction(user.id, candidate);
+
+    // Metadata-only audit log (NEVER log rupee amounts, NAVs, or unit counts)
+    securityAuditLog.record({
+      event: 'portfolio_tx.create',
+      userId: user.id,
+      rawIp: extractClientIp(req),
+      detail: `Logged ${candidate.type} transaction for ${candidate.schemeCode} (${candidate.assetClass}, ${candidate.date})`,
+    });
+
+    res.status(201).json({ transaction: candidate, transactions });
+  });
+
+  router.post('/portfolio-ledger/import', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to import portfolio transactions.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      csv?: unknown;
+      transactions?: unknown;
+    };
+
+    let validRows: Array<Omit<PortfolioTransaction, 'id' | 'createdAt'>> = [];
+    const rowErrors: Array<{ rowNumber: number; error: string }> = [];
+
+    if (typeof body.csv === 'string') {
+      if (body.csv.length > 512_000) {
+        res.status(413).json({ error: 'CSV payload exceeds maximum allowed size (512 KB).' });
+        return;
+      }
+      const parsed = parsePortfolioCsv(body.csv);
+      validRows = parsed.validRows;
+      for (const err of parsed.errors) {
+        rowErrors.push({ rowNumber: err.rowNumber, error: err.error });
+      }
+    } else if (Array.isArray(body.transactions)) {
+      if (body.transactions.length > PORTFOLIO_LEDGER_LIMITS.MAX_IMPORT_BATCH_ROWS) {
+        res.status(400).json({
+          error: `Batch import supports up to ${PORTFOLIO_LEDGER_LIMITS.MAX_IMPORT_BATCH_ROWS} transactions per request.`,
+        });
+        return;
+      }
+      body.transactions.forEach((rawRow, idx) => {
+        const result = validatePortfolioTransactionInput((rawRow || {}) as PortfolioTransactionInput);
+        if (result.valid && result.sanitized) {
+          validRows.push(result.sanitized);
+        } else {
+          rowErrors.push({ rowNumber: idx + 1, error: result.error || 'Invalid transaction row.' });
+        }
+      });
+    } else {
+      res.status(400).json({ error: 'Provide either a csv string or a transactions array.' });
+      return;
+    }
+
+    if (validRows.length === 0) {
+      res.status(400).json({
+        error: rowErrors[0]?.error || 'No valid transactions found in import payload.',
+        errors: rowErrors,
+      });
+      return;
+    }
+
+    const existing = store.getUserPortfolioTransactions(user.id);
+    const seenFingerprints = new Set<string>(existing.map(buildTransactionFingerprint));
+    const dedupedRows: Array<Omit<PortfolioTransaction, 'id' | 'createdAt'>> = [];
+    let skippedDuplicates = 0;
+
+    for (const row of validRows) {
+      const fp = buildTransactionFingerprint(row);
+      if (seenFingerprints.has(fp)) {
+        skippedDuplicates++;
+        continue;
+      }
+      seenFingerprints.add(fp);
+      dedupedRows.push(row);
+    }
+
+    if (existing.length + dedupedRows.length > PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER) {
+      res.status(400).json({
+        error: `Import would exceed the ${PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER} transaction limit per account.`,
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const candidates: PortfolioTransaction[] = dedupedRows.map((row) => ({
+      id: `ptx_${crypto.randomUUID().slice(0, 12)}`,
+      ...row,
+      createdAt: nowIso,
+    }));
+
+    if (candidates.length > 0) {
+      const fifoCheck = evaluatePortfolioLedger([...existing, ...candidates]);
+      if (!fifoCheck.valid) {
+        res.status(400).json({
+          error: fifoCheck.error || 'Imported batch violates FIFO unit holdings.',
+          errors: rowErrors,
+        });
+        return;
+      }
+    }
+
+    const transactions =
+      candidates.length > 0
+        ? store.importUserPortfolioTransactions(user.id, candidates)
+        : existing;
+
+    // Metadata-only audit log (NEVER log rupee amounts, NAVs, or unit counts)
+    securityAuditLog.record({
+      event: 'portfolio_tx.import',
+      userId: user.id,
+      rawIp: extractClientIp(req),
+      detail: `Imported ${candidates.length} portfolio transactions (${skippedDuplicates} duplicates, ${rowErrors.length} invalid rows)`,
+    });
+
+    res.status(candidates.length > 0 ? 201 : 200).json({
+      importedCount: candidates.length,
+      skippedDuplicates,
+      errors: rowErrors,
+      transactions,
+    });
+  });
+
+  router.delete('/portfolio-ledger/:id', (req, res) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to delete portfolio transactions.' });
+      return;
+    }
+
+    const txId = String(req.params.id || '').trim();
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(txId)) {
+      res.status(400).json({ error: 'Invalid portfolio transaction id.' });
+      return;
+    }
+
+    const existing = store.getUserPortfolioTransactions(user.id);
+    const target = existing.find((tx) => tx.id === txId);
+    if (!target) {
+      res.status(404).json({ error: 'Portfolio transaction not found.' });
+      return;
+    }
+
+    // Ensure deleting a purchase does not orphan subsequent redemptions
+    const remaining = existing.filter((tx) => tx.id !== txId);
+    const fifoCheck = evaluatePortfolioLedger(remaining);
+    if (!fifoCheck.valid) {
+      res.status(409).json({
+        error:
+          'Cannot delete this purchase because later redemptions depend on these FIFO units. Delete the redemption first.',
+      });
+      return;
+    }
+
+    const deleted = store.deleteUserPortfolioTransaction(user.id, txId);
+    if (!deleted) {
+      res.status(404).json({ error: 'Portfolio transaction not found.' });
+      return;
+    }
+
+    // Metadata-only audit log (NEVER log rupee amounts, NAVs, or unit counts)
+    securityAuditLog.record({
+      event: 'portfolio_tx.delete',
+      userId: user.id,
+      rawIp: extractClientIp(req),
+      detail: `Deleted portfolio ${deleted.type} transaction ${txId} for ${deleted.schemeCode}`,
+    });
+
+    res.json({ ok: true, transactions: store.getUserPortfolioTransactions(user.id) });
   });
 
   return router;

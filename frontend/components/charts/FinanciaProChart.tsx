@@ -96,6 +96,19 @@ export interface FinanciaProChartProps {
     color: string;
     text?: string;
   }>;
+  /** Optional Wave 4 user average cost NAV dashed horizontal reference line */
+  averageCostLine?: {
+    price: number;
+    label?: string;
+  } | null;
+  /** Optional Wave 4 SIP / Lump-Sum / Redemption markers rendered via v5 createSeriesMarkers() */
+  transactionMarkers?: Array<{
+    time: string;
+    position: 'belowBar' | 'aboveBar';
+    shape: 'arrowUp' | 'arrowDown' | 'circle';
+    color: string;
+    text?: string;
+  }>;
   /** Optional Wave 2 backtest strategy equity curve sub-pane */
   equityCurve?: Array<{ time: string; value: number }>;
   /** Optional Wave 2 buy-and-hold benchmark equity curve overlay on equity pane */
@@ -226,6 +239,8 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
   defaultSeriesType,
   defaultIndicators,
   backtestMarkers,
+  averageCostLine,
+  transactionMarkers,
   equityCurve,
   benchmarkCurve,
   drawdownCurve,
@@ -726,19 +741,60 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
     primarySeriesRef.current = mainSeries;
 
     // Strict lightweight-charts v5 Markers API (never call series.setMarkers)
+    const mergedMarkers: SeriesMarker<Time>[] = [];
+    const firstBarTime = visibleBars[0]?.time;
+    const lastBarTime = visibleBars[visibleBars.length - 1]?.time;
+
+    const snapDateToVisibleBar = (isoDate: string): string | null => {
+      if (barsByTime.has(isoDate)) return isoDate;
+      if (!firstBarTime || !lastBarTime) return null;
+      if (isoDate < firstBarTime || isoDate > lastBarTime) return null;
+      // Snap weekend/holiday transaction date to next available trading bar (or previous if at end)
+      let lo = 0;
+      let hi = visibleBars.length - 1;
+      let bestIdx = hi;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (visibleBars[mid].time >= isoDate) {
+          bestIdx = mid;
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      return visibleBars[bestIdx]?.time ?? null;
+    };
+
     if (backtestMarkers && backtestMarkers.length > 0) {
-      const validMarkers: SeriesMarker<Time>[] = backtestMarkers
-        .filter((m) => barsByTime.has(m.time))
-        .map((m) => ({
+      for (const m of backtestMarkers) {
+        if (!barsByTime.has(m.time)) continue;
+        mergedMarkers.push({
           time: m.time as Time,
           position: m.position,
           shape: m.shape,
           color: m.color,
           text: m.text ?? '',
-        }));
-      if (validMarkers.length > 0) {
-        markersApiRef.current = createSeriesMarkers(mainSeries, validMarkers);
+        });
       }
+    }
+
+    if (transactionMarkers && transactionMarkers.length > 0) {
+      for (const m of transactionMarkers) {
+        const snapped = snapDateToVisibleBar(m.time);
+        if (!snapped) continue;
+        mergedMarkers.push({
+          time: snapped as Time,
+          position: m.position,
+          shape: m.shape,
+          color: m.color,
+          text: m.text ?? '',
+        });
+      }
+    }
+
+    if (mergedMarkers.length > 0) {
+      mergedMarkers.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+      markersApiRef.current = createSeriesMarkers(mainSeries, mergedMarkers);
     }
 
     // Attach Delta Measure & Drawing Tools primitives in full mode
@@ -1010,6 +1066,44 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
       priceLinesRef.current.push(line);
     }
 
+    // Wave 4: User Weighted Average Cost NAV reference line
+    if (
+      averageCostLine &&
+      typeof averageCostLine.price === 'number' &&
+      Number.isFinite(averageCostLine.price) &&
+      averageCostLine.price > 0
+    ) {
+      const avgPrice = averageCostLine.price;
+      const latestClose = visibleBars[visibleBars.length - 1]?.close ?? avgPrice;
+      // Include Avg Cost line inside Y-axis autoscale when within reasonable bounds of current NAV
+      if (latestClose > 0 && avgPrice >= latestClose * 0.4 && avgPrice <= latestClose * 2.2) {
+        mainSeries.applyOptions({
+          autoscaleInfoProvider: (original: () => { priceRange?: { minValue: number; maxValue: number } } | null) => {
+            const res = original();
+            if (!res || !res.priceRange) return res;
+            return {
+              ...res,
+              priceRange: {
+                minValue: Math.min(res.priceRange.minValue, avgPrice * 0.99),
+                maxValue: Math.max(res.priceRange.maxValue, avgPrice * 1.01),
+              },
+            };
+          },
+        });
+      }
+      const avgLine = mainSeries.createPriceLine({
+        price: avgPrice,
+        color: '#2563eb',
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title:
+          averageCostLine.label ||
+          `Avg Cost ${currencySymbol}${avgPrice.toFixed(2)}`,
+      });
+      priceLinesRef.current.push(avgLine);
+    }
+
     chart.timeScale().fitContent();
 
     // Initialize HUD to latest bar
@@ -1255,6 +1349,8 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
     barsByTime,
     buildHudForBar,
     backtestMarkers,
+    averageCostLine,
+    transactionMarkers,
     equityCurve,
     benchmarkCurve,
     drawdownCurve,

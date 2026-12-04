@@ -1,160 +1,113 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { AuthUser } from '../../frontend/utils/authEngine.ts';
-import { PriceAlert } from '../../frontend/utils/alertEngine.ts';
-import { HoldingNoteRecord } from '../../frontend/utils/holdingNotesEngine.ts';
+import type { PriceAlert } from '../../frontend/utils/alertEngine.ts';
+import type { HoldingNoteRecord } from '../../frontend/utils/holdingNotesEngine.ts';
+import type { ChartLayoutRecord } from '../../frontend/utils/chartLayoutEngine.ts';
+import type { ScreenerPresetRecord } from '../../frontend/utils/screenerQueryAst.ts';
+import type { PortfolioTransaction } from '../../frontend/utils/portfolioLedgerEngine.ts';
+import type { SecurityAuditEntry } from './auditLogService.ts';
 import {
-  buildChartLayoutKey,
-  ChartLayoutRecord,
-  MAX_LAYOUTS_PER_USER,
-} from '../../frontend/utils/chartLayoutEngine.ts';
-import {
-  SCREENER_AST_LIMITS,
-  ScreenerPresetRecord,
-} from '../../frontend/utils/screenerQueryAst.ts';
+  DEFAULT_WORKSPACE_DB_PATH,
+  type FinanciaDatabaseSchema,
+  LEGACY_JSON_STORE_PATH,
+  type ResearchInquiry,
+  type StoredAccountRecord,
+  UserWorkspaceDb,
+  type UserWatchlistState,
+} from './userWorkspaceDb.ts';
 
-export interface StoredAccountRecord {
-  user: AuthUser;
-  salt: string;
-  passwordHash: string;
-}
-
-export interface UserWatchlistState {
-  primaryTicker: string;
-  watchlistTickers: string[];
-  comparisonTickers: string[];
-  updatedAt: string;
-}
-
-export interface ResearchInquiry {
-  id: string;
-  userId: string | null;
-  name: string;
-  email: string;
-  phone: string;
-  message: string;
-  status: 'received' | 'queued';
-  createdAt: string;
-}
-
-export interface FinanciaDatabaseSchema {
-  version: number;
-  accounts: Record<string, StoredAccountRecord>;
-  alertsByUser: Record<string, PriceAlert[]>;
-  watchlistsByUser: Record<string, UserWatchlistState>;
-  holdingNotesByUser: Record<string, HoldingNoteRecord[]>;
-  chartLayoutsByUser: Record<string, ChartLayoutRecord[]>;
-  screenerPresetsByUser: Record<string, ScreenerPresetRecord[]>;
-  inquiries: ResearchInquiry[];
-}
-
-const DEFAULT_WATCHLIST_TICKERS = ['GOLDBEES', 'PPFAS', 'NIFTYBEES', 'SBIGILT', 'HDFCCORP', 'LIQUIDBEES'];
+export type {
+  FinanciaDatabaseSchema,
+  ResearchInquiry,
+  StoredAccountRecord,
+  UserWatchlistState,
+};
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-export const DEFAULT_STORE_PATH =
-  process.env.FINANCIA_DB_PATH ||
-  path.resolve(__dirname, '..', 'data', 'financia-db.json');
 
-function createEmptyDb(): FinanciaDatabaseSchema {
+export const DEFAULT_STORE_PATH =
+  process.env.FINANCIA_WORKSPACE_DB_PATH ||
+  process.env.FINANCIA_DB_PATH ||
+  DEFAULT_WORKSPACE_DB_PATH;
+
+function resolveSqlitePath(inputPath: string): {
+  sqlitePath: string;
+  legacyJsonPath: string | null;
+} {
+  if (inputPath === ':memory:') {
+    return { sqlitePath: ':memory:', legacyJsonPath: null };
+  }
+  const normalized = path.resolve(inputPath);
+  if (normalized.endsWith('.json')) {
+    return {
+      sqlitePath: `${normalized}.sqlite`,
+      legacyJsonPath: normalized,
+    };
+  }
+  const isDefaultWorkspace =
+    path.resolve(normalized) === path.resolve(DEFAULT_WORKSPACE_DB_PATH);
   return {
-    version: 1,
-    accounts: {},
-    alertsByUser: {},
-    watchlistsByUser: {},
-    holdingNotesByUser: {},
-    chartLayoutsByUser: {},
-    screenerPresetsByUser: {},
-    inquiries: [],
+    sqlitePath: normalized,
+    legacyJsonPath: isDefaultWorkspace ? LEGACY_JSON_STORE_PATH : null,
   };
 }
 
+function autoMigrateIfNeeded(db: UserWorkspaceDb, legacyJsonPath: string | null): void {
+  if (!legacyJsonPath || !db.isEmpty()) return;
+  try {
+    if (!fs.existsSync(legacyJsonPath)) return;
+    const raw = fs.readFileSync(legacyJsonPath, 'utf8').trim();
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Partial<FinanciaDatabaseSchema>;
+    db.importLegacySnapshot(parsed);
+  } catch {
+    // Non-fatal: workspace starts clean if legacy JSON is malformed
+  }
+}
+
 export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
-  let state: FinanciaDatabaseSchema = loadFromDisk(filePath);
-
-  function loadFromDisk(targetPath: string): FinanciaDatabaseSchema {
-    try {
-      if (!fs.existsSync(targetPath)) {
-        return createEmptyDb();
-      }
-      const raw = fs.readFileSync(targetPath, 'utf8');
-      if (!raw.trim()) return createEmptyDb();
-      const parsed = JSON.parse(raw) as Partial<FinanciaDatabaseSchema>;
-      return {
-        version: typeof parsed.version === 'number' ? parsed.version : 1,
-        accounts: parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {},
-        alertsByUser:
-          parsed.alertsByUser && typeof parsed.alertsByUser === 'object' ? parsed.alertsByUser : {},
-        watchlistsByUser:
-          parsed.watchlistsByUser && typeof parsed.watchlistsByUser === 'object'
-            ? parsed.watchlistsByUser
-            : {},
-        holdingNotesByUser:
-          parsed.holdingNotesByUser && typeof parsed.holdingNotesByUser === 'object'
-            ? parsed.holdingNotesByUser
-            : {},
-        chartLayoutsByUser:
-          parsed.chartLayoutsByUser && typeof parsed.chartLayoutsByUser === 'object'
-            ? parsed.chartLayoutsByUser
-            : {},
-        screenerPresetsByUser:
-          parsed.screenerPresetsByUser && typeof parsed.screenerPresetsByUser === 'object'
-            ? parsed.screenerPresetsByUser
-            : {},
-        inquiries: Array.isArray(parsed.inquiries) ? parsed.inquiries : [],
-      };
-    } catch {
-      return createEmptyDb();
-    }
-  }
-
-  function flushToDisk(): void {
-    try {
-      const dir = path.dirname(filePath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      const tmpPath = `${filePath}.${process.pid}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-      fs.renameSync(tmpPath, filePath);
-    } catch {
-      // Non-fatal in read-only environments; in-memory state stays intact
-    }
-  }
+  const { sqlitePath, legacyJsonPath } = resolveSqlitePath(filePath);
+  const workspaceDb = new UserWorkspaceDb(sqlitePath);
+  autoMigrateIfNeeded(workspaceDb, legacyJsonPath);
 
   return {
-    filePath,
+    filePath: sqlitePath,
+    db: workspaceDb,
+
     reload(): FinanciaDatabaseSchema {
-      state = loadFromDisk(filePath);
-      return state;
+      return workspaceDb.exportSnapshot();
+    },
+
+    checkpointWal(mode: 'PASSIVE' | 'FULL' | 'RESTART' | 'TRUNCATE' = 'RESTART') {
+      return workspaceDb.checkpointWal(mode);
+    },
+
+    close(): void {
+      workspaceDb.close();
     },
 
     // Accounts
     getAccount(email: string): StoredAccountRecord | undefined {
-      return state.accounts[email];
+      return workspaceDb.getAccount(email);
     },
     hasAccount(email: string): boolean {
-      return Object.prototype.hasOwnProperty.call(state.accounts, email);
+      return workspaceDb.hasAccount(email);
     },
     setAccount(email: string, record: StoredAccountRecord): void {
-      state.accounts[email] = record;
-      flushToDisk();
+      workspaceDb.setAccount(email, record);
     },
     listAccountCount(): number {
-      return Object.keys(state.accounts).length;
+      return workspaceDb.listAccountCount();
     },
 
     // Price Alerts
     getUserAlerts(userId: string): PriceAlert[] {
-      return [...(state.alertsByUser[userId] || [])];
+      return workspaceDb.getUserAlerts(userId);
     },
     addUserAlert(userId: string, alert: PriceAlert): PriceAlert[] {
-      const existing = state.alertsByUser[userId] || [];
-      const next = [alert, ...existing];
-      state.alertsByUser[userId] = next;
-      flushToDisk();
-      return [...next];
+      return workspaceDb.addUserAlert(userId, alert);
     },
     updateUserAlert(
       userId: string,
@@ -163,242 +116,96 @@ export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
         Pick<PriceAlert, 'notificationsEnabled' | 'triggered' | 'targetPrice' | 'note' | 'priority'>
       >
     ): PriceAlert | null {
-      const existing = state.alertsByUser[userId] || [];
-      const idx = existing.findIndex((a) => a.id === alertId);
-      if (idx === -1) return null;
-      const updated: PriceAlert = { ...existing[idx], ...patch };
-      state.alertsByUser[userId] = existing.map((item, i) => (i === idx ? updated : item));
-      flushToDisk();
-      return updated;
+      return workspaceDb.updateUserAlert(userId, alertId, patch);
     },
     deleteUserAlert(userId: string, alertId: string): boolean {
-      const existing = state.alertsByUser[userId] || [];
-      const next = existing.filter((a) => a.id !== alertId);
-      if (next.length === existing.length) return false;
-      state.alertsByUser[userId] = next;
-      flushToDisk();
-      return true;
+      return workspaceDb.deleteUserAlert(userId, alertId);
     },
 
     // Watchlists & Comparisons
     getUserWatchlist(userId: string): UserWatchlistState {
-      const existing = state.watchlistsByUser[userId];
-      if (existing) return { ...existing };
-      return {
-        primaryTicker: 'GOLDBEES',
-        watchlistTickers: [...DEFAULT_WATCHLIST_TICKERS],
-        comparisonTickers: [],
-        updatedAt: new Date().toISOString(),
-      };
+      return workspaceDb.getUserWatchlist(userId);
     },
     setUserWatchlist(
       userId: string,
       input: Partial<Pick<UserWatchlistState, 'primaryTicker' | 'watchlistTickers' | 'comparisonTickers'>>
     ): UserWatchlistState {
-      const current = this.getUserWatchlist(userId);
-      const next: UserWatchlistState = {
-        primaryTicker: (input.primaryTicker || current.primaryTicker).trim().toUpperCase() || 'GOLDBEES',
-        watchlistTickers: Array.isArray(input.watchlistTickers)
-          ? Array.from(
-              new Set(
-                input.watchlistTickers
-                  .map((t) => String(t).trim().toUpperCase())
-                  .filter((t) => /^[A-Z0-9.^]{1,12}$/.test(t))
-              )
-            ).slice(0, 12)
-          : current.watchlistTickers,
-        comparisonTickers: Array.isArray(input.comparisonTickers)
-          ? Array.from(
-              new Set(
-                input.comparisonTickers
-                  .map((t) => String(t).trim().toUpperCase())
-                  .filter((t) => /^[A-Z0-9.^]{1,12}$/.test(t))
-              )
-            ).slice(0, 4)
-          : current.comparisonTickers,
-        updatedAt: new Date().toISOString(),
-      };
-      state.watchlistsByUser[userId] = next;
-      flushToDisk();
-      return { ...next };
+      return workspaceDb.setUserWatchlist(userId, input);
     },
 
     // Portfolio Holding Research Notes (User-scoped)
     getUserHoldingNotes(userId: string, fundCode?: string): HoldingNoteRecord[] {
-      const notes = state.holdingNotesByUser[userId] || [];
-      if (!fundCode) return [...notes];
-      const normalizedFund = fundCode.trim().toUpperCase();
-      return notes.filter((n) => n.fundCode === normalizedFund);
+      return workspaceDb.getUserHoldingNotes(userId, fundCode);
     },
     upsertUserHoldingNote(
       userId: string,
       input: Omit<HoldingNoteRecord, 'id' | 'createdAt' | 'updatedAt'> & { idGenerator: () => string }
     ): { note: HoldingNoteRecord; notes: HoldingNoteRecord[]; created: boolean } {
-      const existing = state.holdingNotesByUser[userId] || [];
-      const nowIso = new Date().toISOString();
-      const match = existing.find((item) => item.holdingKey === input.holdingKey);
-
-      const savedNote: HoldingNoteRecord = match
-        ? {
-            ...match,
-            fundCode: input.fundCode,
-            securityName: input.securityName,
-            isin: input.isin,
-            nseSymbol: input.nseSymbol,
-            noteText: input.noteText,
-            stance: input.stance,
-            updatedAt: nowIso,
-          }
-        : {
-            id: input.idGenerator(),
-            fundCode: input.fundCode,
-            holdingKey: input.holdingKey,
-            securityName: input.securityName,
-            isin: input.isin,
-            nseSymbol: input.nseSymbol,
-            noteText: input.noteText,
-            stance: input.stance,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-
-      const next = [
-        savedNote,
-        ...existing.filter((item) => item.holdingKey !== savedNote.holdingKey),
-      ].slice(0, 500);
-
-      state.holdingNotesByUser[userId] = next;
-      flushToDisk();
-      return { note: savedNote, notes: [...next], created: !match };
+      return workspaceDb.upsertUserHoldingNote(userId, input);
     },
     deleteUserHoldingNote(userId: string, noteId: string): boolean {
-      const existing = state.holdingNotesByUser[userId] || [];
-      const next = existing.filter((item) => item.id !== noteId);
-      if (next.length === existing.length) return false;
-      state.holdingNotesByUser[userId] = next;
-      flushToDisk();
-      return true;
+      return workspaceDb.deleteUserHoldingNote(userId, noteId);
     },
 
-    // Saved Chart Layouts (User-scoped, bounded to MAX_LAYOUTS_PER_USER)
+    // Saved Chart Layouts (User-scoped)
     getUserChartLayouts(userId: string, symbol?: string): ChartLayoutRecord[] {
-      const layouts = state.chartLayoutsByUser[userId] || [];
-      if (!symbol) return [...layouts];
-      const targetKey = buildChartLayoutKey(symbol);
-      return layouts.filter((l) => l.layoutKey === targetKey);
+      return workspaceDb.getUserChartLayouts(userId, symbol);
     },
     upsertUserChartLayout(
       userId: string,
       input: Omit<ChartLayoutRecord, 'id' | 'createdAt' | 'updatedAt'> & { idGenerator: () => string }
     ): { layout: ChartLayoutRecord; layouts: ChartLayoutRecord[]; created: boolean } {
-      const existing = state.chartLayoutsByUser[userId] || [];
-      const nowIso = new Date().toISOString();
-      const match = existing.find((item) => item.layoutKey === input.layoutKey);
-
-      const savedLayout: ChartLayoutRecord = match
-        ? {
-            ...match,
-            symbol: input.symbol,
-            seriesType: input.seriesType,
-            scaleMode: input.scaleMode,
-            timeframe: input.timeframe,
-            indicators: { ...input.indicators },
-            drawings: [...input.drawings],
-            updatedAt: nowIso,
-          }
-        : {
-            id: input.idGenerator(),
-            symbol: input.symbol,
-            layoutKey: input.layoutKey,
-            seriesType: input.seriesType,
-            scaleMode: input.scaleMode,
-            timeframe: input.timeframe,
-            indicators: { ...input.indicators },
-            drawings: [...input.drawings],
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-
-      const next = [
-        savedLayout,
-        ...existing.filter((item) => item.layoutKey !== savedLayout.layoutKey),
-      ].slice(0, MAX_LAYOUTS_PER_USER);
-
-      state.chartLayoutsByUser[userId] = next;
-      flushToDisk();
-      return { layout: savedLayout, layouts: [...next], created: !match };
+      return workspaceDb.upsertUserChartLayout(userId, input);
     },
     deleteUserChartLayout(userId: string, layoutId: string): boolean {
-      const existing = state.chartLayoutsByUser[userId] || [];
-      const next = existing.filter((item) => item.id !== layoutId);
-      if (next.length === existing.length) return false;
-      state.chartLayoutsByUser[userId] = next;
-      flushToDisk();
-      return true;
+      return workspaceDb.deleteUserChartLayout(userId, layoutId);
     },
 
-    // Saved Screener Presets (User-scoped, bounded to SCREENER_AST_LIMITS.MAX_PRESETS_PER_USER)
+    // Saved Screener Presets (User-scoped)
     getUserScreenerPresets(userId: string): ScreenerPresetRecord[] {
-      return [...(state.screenerPresetsByUser[userId] || [])];
+      return workspaceDb.getUserScreenerPresets(userId);
     },
     upsertUserScreenerPreset(
       userId: string,
       input: Omit<ScreenerPresetRecord, 'id' | 'createdAt' | 'updatedAt'> & { idGenerator: () => string }
     ): { preset: ScreenerPresetRecord; presets: ScreenerPresetRecord[]; created: boolean } {
-      const existing = state.screenerPresetsByUser[userId] || [];
-      const nowIso = new Date().toISOString();
-      const match = existing.find((item) => item.presetKey === input.presetKey);
-
-      const savedPreset: ScreenerPresetRecord = match
-        ? {
-            ...match,
-            name: input.name,
-            description: input.description,
-            ast: input.ast,
-            includeStale: input.includeStale,
-            sortBy: input.sortBy,
-            sortDir: input.sortDir,
-            updatedAt: nowIso,
-          }
-        : {
-            id: input.idGenerator(),
-            presetKey: input.presetKey,
-            name: input.name,
-            description: input.description,
-            ast: input.ast,
-            includeStale: input.includeStale,
-            sortBy: input.sortBy,
-            sortDir: input.sortDir,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-
-      const next = [
-        savedPreset,
-        ...existing.filter((item) => item.presetKey !== savedPreset.presetKey),
-      ].slice(0, SCREENER_AST_LIMITS.MAX_PRESETS_PER_USER);
-
-      state.screenerPresetsByUser[userId] = next;
-      flushToDisk();
-      return { preset: savedPreset, presets: [...next], created: !match };
+      return workspaceDb.upsertUserScreenerPreset(userId, input);
     },
     deleteUserScreenerPreset(userId: string, presetId: string): boolean {
-      const existing = state.screenerPresetsByUser[userId] || [];
-      const next = existing.filter((item) => item.id !== presetId);
-      if (next.length === existing.length) return false;
-      state.screenerPresetsByUser[userId] = next;
-      flushToDisk();
-      return true;
+      return workspaceDb.deleteUserScreenerPreset(userId, presetId);
+    },
+
+    // Portfolio Ledger Transactions (User-scoped)
+    getUserPortfolioTransactions(userId: string, schemeCode?: string): PortfolioTransaction[] {
+      return workspaceDb.getUserPortfolioTransactions(userId, schemeCode);
+    },
+    addUserPortfolioTransaction(userId: string, tx: PortfolioTransaction): PortfolioTransaction[] {
+      return workspaceDb.addUserPortfolioTransaction(userId, tx);
+    },
+    importUserPortfolioTransactions(
+      userId: string,
+      newTxs: PortfolioTransaction[]
+    ): PortfolioTransaction[] {
+      return workspaceDb.importUserPortfolioTransactions(userId, newTxs);
+    },
+    deleteUserPortfolioTransaction(userId: string, txId: string): PortfolioTransaction | null {
+      return workspaceDb.deleteUserPortfolioTransaction(userId, txId);
     },
 
     // Research Inquiries
     addInquiry(inquiry: ResearchInquiry): ResearchInquiry {
-      state.inquiries = [inquiry, ...state.inquiries].slice(0, 500);
-      flushToDisk();
-      return inquiry;
+      return workspaceDb.addInquiry(inquiry);
     },
     listUserInquiries(userId: string): ResearchInquiry[] {
-      return state.inquiries.filter((item) => item.userId === userId);
+      return workspaceDb.listUserInquiries(userId);
+    },
+
+    // Persistent Security Audit Log
+    appendAuditEntry(entry: SecurityAuditEntry): void {
+      workspaceDb.appendAuditEntry(entry);
+    },
+    listAuditEntriesForUser(userId: string, limit = 20): SecurityAuditEntry[] {
+      return workspaceDb.listAuditEntriesForUser(userId, limit);
     },
   };
 }

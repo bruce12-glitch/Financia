@@ -16,8 +16,11 @@ export type AuditEventType =
   | 'screener_preset.upsert'
   | 'screener_preset.delete'
   | 'screener.compare'
-  | 'portfolio.cas_pdf_parsed'
-  | 'portfolio.cas_pdf_error'
+  | 'portfolio_tx.create'
+  | 'portfolio_tx.delete'
+  | 'portfolio_tx.import'
+  | 'db_inspector.query'
+  | 'db_inspector.denied'
   | 'security.rate_limited';
 
 export interface SecurityAuditEntry {
