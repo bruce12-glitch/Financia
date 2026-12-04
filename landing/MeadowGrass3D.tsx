@@ -251,10 +251,10 @@ export const MeadowGrass3D: React.FC<MeadowGrass3DProps> = ({ paused }) => {
 
     const scene = new THREE.Scene();
 
-    // Camera horizon calibrated so foreground/midground meadow blends cleanly below astronaut torso (~58% down)
+    // Camera horizon calibrated so swaying foreground alpine grass frames only the lower edge below the astronaut
     const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.1, 40);
-    camera.position.set(0, 0.25, 4.5);
-    camera.lookAt(0, -0.45, -3.5);
+    camera.position.set(0, 0.32, 4.7);
+    camera.lookAt(0, -0.82, -3.5);
 
     // -------------------------------------------------------------------------
     // 1. Dense Instanced 3D Realistic Grass Turf (7,600 frustum-packed blades)
@@ -378,37 +378,36 @@ export const MeadowGrass3D: React.FC<MeadowGrass3DProps> = ({ paused }) => {
         varying float vBendMag;
 
         void main() {
-          // Misty twilight blue-slate & warm sunbeam tip palette tuned to image_612bb5a4.png
-          vec3 rootShadow = vec3(0.055, 0.095, 0.128);
-          vec3 midSlate = vec3(0.118, 0.195, 0.242);
-          vec3 midSage = vec3(0.145, 0.215, 0.212);
-          vec3 coolTip = vec3(0.42, 0.56, 0.64);
-          vec3 warmSunTip = vec3(0.84, 0.77, 0.62);
+          // Bright sunlit alpine emerald meadow & warm golden-hour tip palette
+          vec3 rootShadow = vec3(0.08, 0.18, 0.05);
+          vec3 midGreen = vec3(0.22, 0.39, 0.09);
+          vec3 midLush = vec3(0.30, 0.49, 0.12);
+          vec3 freshTip = vec3(0.48, 0.65, 0.18);
+          vec3 warmSunTip = vec3(0.76, 0.80, 0.30);
 
-          vec3 bodyCol = mix(midSlate, midSage, vColorSeed.x);
+          vec3 bodyCol = mix(midGreen, midLush, vColorSeed.x);
           vec3 baseCol = mix(rootShadow, bodyCol, smoothstep(0.0, 0.42, vHeight));
 
           float sunMask = vColorSeed.z;
-          vec3 tipColor = mix(coolTip, warmSunTip, sunMask * 0.56 + vColorSeed.y * 0.26);
-          vec3 col = mix(baseCol, tipColor, smoothstep(0.45, 1.0, vHeight));
+          vec3 tipColor = mix(freshTip, warmSunTip, sunMask * 0.58 + vColorSeed.y * 0.24);
+          vec3 col = mix(baseCol, tipColor, smoothstep(0.42, 1.0, vHeight));
 
-          // Soft mid-rib depth & backlit translucent rim without hard pixel aliasing
+          // Sunlit mid-rib & translucent backlit edge glow
           float midRib = 1.0 - abs(vEdge);
-          col += vec3(0.035, 0.055, 0.065) * midRib * vHeight;
-          col += vec3(0.16, 0.21, 0.24) * smoothstep(0.55, 0.98, abs(vEdge)) * vHeight * (0.35 + 0.55 * sunMask);
+          col += vec3(0.04, 0.07, 0.02) * midRib * vHeight;
+          col += vec3(0.18, 0.22, 0.08) * smoothstep(0.55, 0.98, abs(vEdge)) * vHeight * (0.35 + 0.55 * sunMask);
 
-          // Wind-wave specular shimmer when blades lean into god-rays
-          col += vec3(0.12, 0.14, 0.14) * clamp(vBendMag * 0.42, 0.0, 0.22) * vHeight;
+          // Wind-wave sunlit shimmer
+          col += vec3(0.10, 0.12, 0.05) * clamp(vBendMag * 0.42, 0.0, 0.20) * vHeight;
 
-          // Seamless atmospheric horizon mist fade into photo backdrop
-          vec3 mistColor = vec3(0.24, 0.37, 0.47);
-          float distFog = smoothstep(-0.6, -6.8, vWorldZ);
-          col = mix(col, mistColor, distFog * 0.76);
+          // Seamless sunlit meadow fade into photo backdrop
+          vec3 horizonBlend = vec3(0.36, 0.50, 0.18);
+          float distFog = smoothstep(-0.6, -6.2, vWorldZ);
+          col = mix(col, horizonBlend, distFog * 0.55);
 
-          // Soft root fade near bottom + horizon alpha fade
-          float horizonAlpha = smoothstep(-7.0, -3.2, vWorldZ);
+          float horizonAlpha = smoothstep(-5.8, -2.2, vWorldZ);
           float rootAlpha = smoothstep(0.0, 0.18, vHeight);
-          float alpha = horizonAlpha * (0.68 + 0.32 * rootAlpha);
+          float alpha = horizonAlpha * (0.62 + 0.38 * rootAlpha);
           if (alpha < 0.03) discard;
 
           gl_FragColor = vec4(col, alpha);
@@ -523,13 +522,13 @@ export const MeadowGrass3D: React.FC<MeadowGrass3DProps> = ({ paused }) => {
         varying float vIsCenter;
 
         void main() {
-          vec3 mistColor = vec3(0.32, 0.46, 0.56);
-          float distFog = smoothstep(0.4, -6.2, vWorldZ);
-          vec3 col = mix(vColor * vec3(0.76, 0.84, 0.90), mistColor, distFog * 0.65);
+          vec3 sunlitFade = vec3(0.52, 0.64, 0.34);
+          float distFog = smoothstep(0.4, -5.8, vWorldZ);
+          vec3 col = mix(vColor * vec3(0.98, 0.99, 0.96), sunlitFade, distFog * 0.38);
           if (vIsCenter > 0.5) {
-            col = mix(vec3(0.90, 0.72, 0.34), mistColor, distFog * 0.52);
+            col = mix(vec3(0.98, 0.80, 0.22), sunlitFade, distFog * 0.32);
           }
-          float alpha = smoothstep(-6.4, -2.4, vWorldZ) * 0.88;
+          float alpha = smoothstep(-5.8, -2.0, vWorldZ) * 0.92;
           if (alpha < 0.03) discard;
           gl_FragColor = vec4(col, alpha);
         }
@@ -647,8 +646,8 @@ export const MeadowGrass3D: React.FC<MeadowGrass3DProps> = ({ paused }) => {
         grassUniforms.uTime.value = simTime;
 
         camera.position.x = Math.sin(simTime * 0.42) * 0.04;
-        camera.position.y = 0.25 + Math.cos(simTime * 0.54) * 0.014;
-        camera.lookAt(0, -0.45, -3.5);
+        camera.position.y = 0.32 + Math.cos(simTime * 0.54) * 0.014;
+        camera.lookAt(0, -0.82, -3.5);
 
         for (let i = 0; i < moteCount; i += 1) {
           const m = moteMeta[i];

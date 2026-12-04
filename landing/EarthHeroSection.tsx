@@ -66,10 +66,6 @@ export const EarthHeroSection: React.FC<EarthHeroSectionProps> = ({
             className="w-full h-full object-cover object-bottom opacity-95"
           >
             <source src="/assets/earth-hero-h264.mp4" type="video/mp4" />
-            <source
-              src="/assets/aistudio/earth.hvc1.8b593d5a601c93b15aa1_08356839.mp4"
-              type="video/mp4"
-            />
           </video>
 
           {/* Crisp Obsidian Top Feather */}
