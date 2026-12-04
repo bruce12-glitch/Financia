@@ -6,8 +6,10 @@ import {
   LayoutGrid,
   LineChart,
   LogOut,
+  Moon,
   Search,
   ShieldCheck,
+  Sun,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -18,6 +20,8 @@ interface FrontendWorkspaceHeaderProps {
   currentUser: AuthUser;
   activeView?: 'frontend' | 'terminal';
   activeRegion: 'IN' | 'GLOBAL';
+  theme?: 'light' | 'dark';
+  onToggleTheme?: () => void;
   savedAlertsCount: number;
   alertAudioEnabled: boolean;
   onToggleRegion: () => void;
@@ -36,6 +40,8 @@ export const FrontendWorkspaceHeader: React.FC<FrontendWorkspaceHeaderProps> = (
   currentUser,
   activeView = 'frontend',
   activeRegion,
+  theme = 'light',
+  onToggleTheme,
   savedAlertsCount,
   alertAudioEnabled,
   onToggleRegion,
@@ -84,21 +90,6 @@ export const FrontendWorkspaceHeader: React.FC<FrontendWorkspaceHeaderProps> = (
           </button>
           <button
             type="button"
-            data-testid="nav-instrument-analysis"
-            onClick={() => onJumpToSection('instrument-analysis')}
-            className="hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            Instrument Analysis
-          </button>
-          <button
-            type="button"
-            onClick={() => onJumpToSection('market-summary')}
-            className="hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            Performance Map
-          </button>
-          <button
-            type="button"
             onClick={() => onJumpToSection('mf-etf-screener')}
             className="hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
@@ -106,10 +97,24 @@ export const FrontendWorkspaceHeader: React.FC<FrontendWorkspaceHeaderProps> = (
           </button>
           <button
             type="button"
+            onClick={() => onJumpToSection('market-summary')}
+            className="hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Markets
+          </button>
+          <button
+            type="button"
             onClick={() => onJumpToSection('sip-tools-workbench')}
             className="hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            SIP Planner
+            SIP &amp; Planner
+          </button>
+          <button
+            type="button"
+            onClick={() => onJumpToSection('global-exchanges-globe')}
+            className="hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Global Exchanges
           </button>
           <button
             type="button"
@@ -139,6 +144,23 @@ export const FrontendWorkspaceHeader: React.FC<FrontendWorkspaceHeaderProps> = (
               Ctrl+K
             </kbd>
           </button>
+
+          {onToggleTheme && (
+            <button
+              type="button"
+              data-testid="header-theme-toggle-btn"
+              onClick={onToggleTheme}
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              title={`Theme: ${theme === 'dark' ? 'Dark' : 'Light'}`}
+              className="h-8.5 w-8.5 rounded-[8px] bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.11] text-[#cbd5e1] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-[#38bdf8]" />
+              )}
+            </button>
+          )}
 
           <button
             type="button"

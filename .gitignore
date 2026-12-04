@@ -17,5 +17,6 @@ backend/data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+.tmp_verify/
 public/assets/aistudio/
 

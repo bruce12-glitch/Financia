@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Newspaper,
   PieChart,
+  RefreshCw,
   ShieldAlert,
   Sunrise,
   ThumbsUp,
@@ -55,7 +56,10 @@ import {
   computeInstrumentWealthSimulation,
   NavDbSchemeSummary,
 } from '../utils/terminalSearchEngine';
-import type { V1UniformFundDossier } from '../services/financiaApiClient';
+import {
+  refreshV1FundNav,
+  type V1UniformFundDossier,
+} from '../services/financiaApiClient';
 import {
   ExposureDonutChart,
   OptionsExpirationBarChart,
@@ -65,6 +69,8 @@ import {
 import { FundDeepAnalyticsPanels } from './FundDeepAnalyticsPanels';
 import { buildExtendedDailySeries, isNavOnlyInstrument } from '../utils/chartDataAdapter';
 import { TechnicalSummaryGauge } from './TechnicalSummaryGauge';
+import { RollingReturnsPanel } from './RollingReturnsPanel';
+import { SebiStressTestCard } from './SebiStressTestCard';
 
 export interface TerminalIndividualAnalysisPanelProps {
   activeStock: StockQuote;
@@ -108,6 +114,8 @@ export const TerminalIndividualAnalysisPanel: React.FC<
   const [showFullAbout, setShowFullAbout] = useState<boolean>(false);
   const [copiedIdKey, setCopiedIdKey] = useState<string | null>(null);
   const [upvotedIds, setUpvotedIds] = useState<Record<string, boolean>>({});
+  const [refreshingNav, setRefreshingNav] = useState<boolean>(false);
+  const [liveNavBanner, setLiveNavBanner] = useState<string | null>(null);
 
   // Interactive SIP + Lumpsum + Fee-Drag + Inflation Simulator State
   const [simLumpsum, setSimLumpsum] = useState<number>(100_000);
@@ -408,6 +416,33 @@ export const TerminalIndividualAnalysisPanel: React.FC<
                 <span>{isPinned ? 'Pinned' : 'Pin'}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              data-testid="individual-refresh-nav-btn"
+              disabled={refreshingNav}
+              onClick={async () => {
+                setRefreshingNav(true);
+                setLiveNavBanner(null);
+                try {
+                  const targetCode = activeFund.amfiCode || activeFund.symbol;
+                  const res = await refreshV1FundNav(targetCode);
+                  if (res?.updated && res.nav) {
+                    setLiveNavBanner(`Live NAV ₹${res.nav.toFixed(4)} (${res.navDate ?? 'updated'})`);
+                  } else if (res?.nav) {
+                    setLiveNavBanner(`SQLite NAV ₹${res.nav.toFixed(4)} (${res.source})`);
+                  } else {
+                    setLiveNavBanner('Using cached SQLite catalog NAV');
+                  }
+                } finally {
+                  setRefreshingNav(false);
+                }
+              }}
+              className="h-8 px-2.5 rounded-[8px] border border-[#cbd5e1] bg-white hover:bg-[#f8fafc] text-xs font-semibold text-[#334155] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#059669] ${refreshingNav ? 'animate-spin' : ''}`} />
+              <span>{liveNavBanner ? liveNavBanner : 'Sync Live NAV'}</span>
+            </button>
 
             <button
               type="button"
@@ -1190,6 +1225,33 @@ export const TerminalIndividualAnalysisPanel: React.FC<
         dataset={technicalDataset}
         currencySymbol={activeFund.currency === 'USD' ? '$' : '₹'}
         onOpenBacktest={onOpenBacktest}
+      />
+
+      {/* WAVE 5: DAILY ROLLING RETURNS & SEBI INFORMATION RATIO ENGINE */}
+      <RollingReturnsPanel
+        symbol={activeFund.symbol}
+        instrumentName={activeFund.name}
+        assetClass={activeFund.category}
+        amfiSchemeCode={activeFund.amfiCode}
+        spotPrice={activeStock.price > 0 ? activeStock.price : activeFund.price}
+        annualReturnPct={expectedAnnualCagr}
+        volatilityPct={Math.max(
+          4,
+          Math.min(28, Math.abs(Number(activeFund.keyStats?.maxDrawdown3YPct ?? 16)) * 0.72)
+        )}
+      />
+
+      {/* WAVE 6: SEBI 2026 TAXONOMY COMPLIANCE & AMFI LIQUIDITY STRESS-TEST */}
+      <SebiStressTestCard
+        schemeCode={activeFund.amfiCode || activeFund.symbol}
+        schemeName={activeFund.name}
+        category={activeFund.subCategory || activeFund.category}
+        amc={activeFund.about?.issuer}
+        observedEquityPct={
+          uniformAllocation
+            .filter((a) => /equity/i.test(a.label))
+            .reduce((acc, a) => acc + a.pct, 0) || null
+        }
       />
 
       {/* ROW 4: 8. OPTIONS VOLUME BY EXPIRATION + 9. OPTIONS OPEN INTEREST BY EXPIRATION */}

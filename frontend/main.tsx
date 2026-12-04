@@ -1,23 +1,8 @@
-import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
-import { QueryClientProvider } from '@tanstack/react-query';
+import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
-import { installThirdPartyExtensionErrorGuard } from './utils/extensionErrorGuard';
-import { financiaQueryClient } from './lib/queryClient';
-import { FirebaseAuthProvider } from './context/FirebaseAuthContext';
-import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
+import {installThirdPartyExtensionErrorGuard} from './utils/extensionErrorGuard';
 
 installThirdPartyExtensionErrorGuard();
 
-createRoot(document.getElementById('root')!).render(
-  <FirebaseErrorBoundary>
-    <QueryClientProvider client={financiaQueryClient}>
-      <BrowserRouter>
-        <FirebaseAuthProvider>
-          <App />
-        </FirebaseAuthProvider>
-      </BrowserRouter>
-    </QueryClientProvider>
-  </FirebaseErrorBoundary>
-);
+createRoot(document.getElementById('root')!).render(<App />);
