@@ -71,6 +71,15 @@ cp .env.example .env
 npm run dev
 
 # Run strict TypeScript check, Firestore rules lint, unit tests, and production build
+
+Copyright (c) 2026 Inbasekaran S. All Rights Reserved.
+
+PROPRIETARY AND CONFIDENTIAL
+
+Unauthorized copying, modification, distribution, publication, or use of this source code, documentation, and associated files, via any medium, is strictly prohibited without the prior written permission of the copyright holder.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 npm run lint
 npm run lint:rules
 npm test
