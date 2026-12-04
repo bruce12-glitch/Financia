@@ -140,48 +140,48 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
       aria-modal="true"
       aria-label={mode === 'signup' ? 'Financia Sign up' : 'Financia Log in'}
       data-testid="auth-page-modal"
-      className="fixed inset-0 z-50 bg-[#f6f9fc] text-[#0d253d] flex flex-col lg:grid lg:grid-cols-2 p-3 gap-3 overflow-y-auto lg:overflow-hidden"
+      className="fixed inset-0 z-50 bg-[#f8fafc] dark:bg-[#050914] text-[#0f172a] dark:text-slate-100 flex flex-col lg:grid lg:grid-cols-[1.08fr_0.92fr] p-3.5 gap-3.5 overflow-y-auto lg:overflow-hidden"
     >
-      {/* Left Split Pane: Signature Astronaut & 3D Sunlit Misty Meadow (AlpineAuthCanvas) */}
-      <div className="hidden lg:block h-full min-h-0 rounded-[12px] overflow-hidden shadow-level-2">
+      {/* Left Split Pane: Photorealistic Sunlit Alpine Horizon & Astronaut */}
+      <div className="hidden lg:block h-full min-h-0 rounded-[14px] overflow-hidden border border-[#e2e8f0] dark:border-slate-800">
         <AlpineAuthCanvas />
       </div>
 
-      {/* Right Split Pane: Crisp White Surface Authentication Panel */}
-      <div className="flex-1 flex flex-col justify-between bg-white border border-[#e3e8ee] rounded-[12px] shadow-level-1 px-6 sm:px-10 py-6 min-h-full lg:overflow-y-auto">
-        {/* Top Row: Centered Brand Wordmark + Close Button */}
+      {/* Right Split Pane: Institutional Minimalist Authentication Panel */}
+      <div className="flex-1 flex flex-col justify-between bg-white dark:bg-[#0b1220] border border-[#e2e8f0] dark:border-slate-800 rounded-[14px] px-6 sm:px-10 py-6 min-h-full lg:overflow-y-auto">
+        {/* Top Row: Brand Wordmark + Close Action */}
         <div className="relative flex items-center justify-center shrink-0 min-h-[36px]">
           <FinanciaLogo variant="dark" />
           <button
             type="button"
             onClick={onClose}
             aria-label="Close authentication page"
-            className="absolute right-0 top-1/2 -translate-y-1/2 p-2 rounded-full text-[#64748d] hover:text-[#0d253d] hover:bg-[#f6f9fc] transition-colors cursor-pointer"
+            className="absolute right-0 top-1/2 -translate-y-1/2 p-2 rounded-[8px] text-[#64748b] hover:text-[#0f172a] dark:hover:text-white hover:bg-[#f1f5f9] dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Mobile Compact Astronaut Meadow Banner */}
+        {/* Mobile Compact Astronaut Banner */}
         <div className="lg:hidden mt-4 shrink-0">
           <AlpineAuthCanvas compact />
         </div>
 
-        {/* Centered Auth Card Column */}
+        {/* Centered Auth Form Column */}
         <div className="w-full max-w-[380px] mx-auto my-auto py-8 sm:py-10">
-          <h1 className="type-display-lg text-[#0d253d] text-center mb-2">
+          <h1 className="font-display font-semibold text-2xl sm:text-[28px] tracking-[-0.02em] text-[#0f172a] dark:text-white text-center [text-wrap:balance] mb-2">
             {mode === 'signup' ? 'Create your Financia account' : 'Sign in to Financia'}
           </h1>
-          <p className="text-[14px] font-light text-[#64748d] text-center mb-7">
+          <p className="text-sm text-[#475569] dark:text-slate-400 text-center mb-7 leading-relaxed">
             {mode === 'signup'
-              ? 'Access live AMFI NAVs, spot gold, Treasury yields & saved alerts.'
-              : 'Welcome back to your Financia market workspace.'}
+              ? 'Access 11,500+ AMFI NAVs, FIFO portfolio analytics, X-Ray & saved alerts.'
+              : 'Welcome back to your Financia research workspace.'}
           </p>
 
           {serverError && (
             <div
               role="alert"
-              className="mb-4 px-3.5 py-2.5 rounded-[6px] bg-[#ea2261]/8 border border-[#ea2261]/30 text-[13px] font-normal text-[#ea2261] leading-relaxed"
+              className="mb-4 px-3.5 py-2.5 rounded-[8px] bg-[#fef2f2] dark:bg-red-950/40 border border-[#fecaca] dark:border-red-900/60 text-xs font-medium text-[#b91c1c] dark:text-red-300 leading-relaxed"
             >
               {serverError}
             </div>
@@ -194,7 +194,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                 type="button"
                 onClick={() => handleProviderSignIn('google')}
                 disabled={submittingProvider !== null}
-                className="w-full min-h-[44px] px-4 rounded-full bg-[#1c1e54] hover:bg-[#2e2b8c] text-white font-normal text-[14px] flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[44px] px-4 rounded-[10px] bg-[#0f172a] dark:bg-white hover:bg-[#1e293b] dark:hover:bg-slate-200 text-white dark:text-[#0f172a] font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
               >
                 <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -227,7 +227,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                   type="button"
                   onClick={() => setMoreOptionsOpen((prev) => !prev)}
                   aria-expanded={moreOptionsOpen}
-                  className="text-[13px] font-normal text-[#533afd] hover:text-[#4434d4] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  className="text-xs font-medium text-[#2563eb] dark:text-[#60a5fa] hover:underline inline-flex items-center gap-1 transition-colors cursor-pointer"
                 >
                   <span>{moreOptionsOpen ? 'Hide extra options' : 'Show more options'}</span>
                   <ChevronDown
@@ -244,7 +244,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                     type="button"
                     onClick={() => handleProviderSignIn('apple')}
                     disabled={submittingProvider !== null}
-                    className="w-full min-h-[40px] rounded-full border border-[#e3e8ee] hover:border-[#a8c3de] bg-[#f6f9fc] text-[#0d253d] text-[13px] font-normal flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full min-h-[40px] rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 hover:border-[#94a3b8] bg-[#f8fafc] dark:bg-slate-900 text-[#0f172a] dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M16.36 1.64c0 1.14-.42 2.2-1.1 3.01-.73.86-1.93 1.52-3.09 1.43-.14-1.11.41-2.26 1.11-3.04.74-.83 2.02-1.45 3.08-1.4zm3.99 15.32c-.57 1.32-.85 1.91-1.59 3.08-1.03 1.62-2.49 3.63-4.29 3.65-1.61.02-2.02-1.04-4.2-1.03-2.18.01-2.64 1.05-4.25 1.03-1.8-.02-3.18-1.83-4.21-3.45-2.89-4.54-3.19-9.86-1.41-12.69 1.26-2 3.25-3.17 5.13-3.17 1.91 0 3.11 1.05 4.69 1.05 1.53 0 2.46-1.06 4.68-1.06 1.67 0 3.44.91 4.7 2.48-4.13 2.26-3.46 8.15.75 10.11z" />
@@ -255,7 +255,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                     type="button"
                     onClick={() => handleProviderSignIn('github')}
                     disabled={submittingProvider !== null}
-                    className="w-full min-h-[40px] rounded-full border border-[#e3e8ee] hover:border-[#a8c3de] bg-[#f6f9fc] text-[#0d253d] text-[13px] font-normal flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full min-h-[40px] rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 hover:border-[#94a3b8] bg-[#f8fafc] dark:bg-slate-900 text-[#0f172a] dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.93c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.26 5.68.42.36.79 1.07.79 2.15v3.19c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
@@ -266,9 +266,9 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                     type="button"
                     onClick={() => handleProviderSignIn('passkey')}
                     disabled={submittingProvider !== null}
-                    className="w-full min-h-[40px] rounded-full border border-[#e3e8ee] hover:border-[#a8c3de] bg-[#f6f9fc] text-[#0d253d] text-[13px] font-normal flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full min-h-[40px] rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 hover:border-[#94a3b8] bg-[#f8fafc] dark:bg-slate-900 text-[#0f172a] dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
-                    <KeyRound className="w-3.5 h-3.5 text-[#533afd]" />
+                    <KeyRound className="w-3.5 h-3.5 text-[#2563eb] dark:text-[#60a5fa]" />
                     <span>Continue with Passkey</span>
                   </button>
                 </div>
@@ -276,12 +276,12 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
 
               {/* Subtle Horizontal "or" Divider */}
               <div className="flex items-center gap-3 my-5">
-                <span className="h-px flex-1 bg-[#e3e8ee]" />
-                <span className="text-[12px] text-[#64748d]">or</span>
-                <span className="h-px flex-1 bg-[#e3e8ee]" />
+                <span className="h-px flex-1 bg-[#e2e8f0] dark:bg-slate-800" />
+                <span className="text-xs text-[#64748b]">or</span>
+                <span className="h-px flex-1 bg-[#e2e8f0] dark:bg-slate-800" />
               </div>
 
-              {/* Secondary Pill Email CTA */}
+              {/* Secondary Email CTA */}
               <button
                 type="button"
                 onClick={() => {
@@ -289,9 +289,9 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                   setFieldErrors({});
                   setEmailFormOpen(true);
                 }}
-                className="btn-secondary-pill w-full min-h-[44px] text-[14px] flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] px-4 rounded-[10px] border border-[#cbd5e1] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-[#f8fafc] dark:hover:bg-slate-800 text-[#0f172a] dark:text-slate-100 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <Mail className="w-4 h-4" />
+                <Mail className="w-4 h-4 text-[#475569] dark:text-slate-400" />
                 <span>Continue with Email</span>
               </button>
             </div>
@@ -304,7 +304,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                   setServerError('');
                   setFieldErrors({});
                 }}
-                className="text-[13px] font-normal text-[#533afd] hover:text-[#4434d4] transition-colors cursor-pointer"
+                className="text-xs font-medium text-[#2563eb] dark:text-[#60a5fa] hover:underline transition-colors cursor-pointer"
               >
                 &larr; Back to sign-in options
               </button>
@@ -313,7 +313,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                 <div>
                   <label
                     htmlFor="financia-auth-name"
-                    className="block text-[13px] font-normal text-[#273951] mb-1.5"
+                    className="block text-xs font-semibold text-[#334155] dark:text-slate-300 mb-1.5"
                   >
                     Full name (optional)
                   </label>
@@ -323,10 +323,10 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Alex Mercer"
-                    className="text-input-stripe w-full min-h-[42px]"
+                    className="w-full h-11 px-3.5 rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-[#0f172a] dark:text-slate-100 placeholder:text-[#94a3b8] focus:outline-none focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/15"
                   />
                   {fieldErrors.name && (
-                    <p className="text-[12px] text-[#ea2261] mt-1">{fieldErrors.name}</p>
+                    <p className="text-xs text-[#dc2626] mt-1">{fieldErrors.name}</p>
                   )}
                 </div>
               )}
@@ -334,7 +334,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
               <div>
                 <label
                   htmlFor="financia-auth-email"
-                  className="block text-[13px] font-normal text-[#273951] mb-1.5"
+                  className="block text-xs font-semibold text-[#334155] dark:text-slate-300 mb-1.5"
                 >
                   Email
                 </label>
@@ -345,17 +345,17 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@domain.com"
-                  className="text-input-stripe w-full min-h-[42px]"
+                  className="w-full h-11 px-3.5 rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-[#0f172a] dark:text-slate-100 placeholder:text-[#94a3b8] focus:outline-none focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/15"
                 />
                 {fieldErrors.email && (
-                  <p className="text-[12px] text-[#ea2261] mt-1">{fieldErrors.email}</p>
+                  <p className="text-xs text-[#dc2626] mt-1">{fieldErrors.email}</p>
                 )}
               </div>
 
               <div>
                 <label
                   htmlFor="financia-auth-password"
-                  className="block text-[13px] font-normal text-[#273951] mb-1.5"
+                  className="block text-xs font-semibold text-[#334155] dark:text-slate-300 mb-1.5"
                 >
                   Password
                 </label>
@@ -366,19 +366,19 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Minimum 8 characters"
-                    className="text-input-stripe w-full min-h-[42px] pr-10"
+                    className="w-full h-11 pl-3.5 pr-10 rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-[#0f172a] dark:text-slate-100 placeholder:text-[#94a3b8] focus:outline-none focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/15"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748d] hover:text-[#0d253d] cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748b] hover:text-[#0f172a] dark:hover:text-white cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
                 {fieldErrors.password && (
-                  <p className="text-[12px] text-[#ea2261] mt-1">{fieldErrors.password}</p>
+                  <p className="text-xs text-[#dc2626] mt-1">{fieldErrors.password}</p>
                 )}
 
                 {mode === 'signup' && password.length > 0 && (
@@ -390,18 +390,18 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                           className={`h-1 rounded-full ${
                             strength.score >= step
                               ? strength.score <= 1
-                                ? 'bg-[#ea2261]'
+                                ? 'bg-[#dc2626]'
                                 : strength.score === 2
-                                ? 'bg-[#9b6829]'
+                                ? 'bg-[#d97706]'
                                 : strength.score === 3
-                                ? 'bg-[#533afd]'
-                                : 'bg-[#0c7a5f]'
-                              : 'bg-[#e3e8ee]'
+                                ? 'bg-[#2563eb]'
+                                : 'bg-[#059669]'
+                              : 'bg-[#e2e8f0] dark:bg-slate-800'
                           }`}
                         />
                       ))}
                     </div>
-                    <span className="text-[11px] text-[#64748d] tabular-nums">
+                    <span className="text-[11px] font-mono text-[#64748b] tabular-nums">
                       {strength.label}
                     </span>
                   </div>
@@ -411,16 +411,16 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
               <button
                 type="submit"
                 disabled={submittingProvider === 'email'}
-                className="btn-primary-pill w-full min-h-[44px] text-[15px] inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[44px] px-4 rounded-[10px] bg-[#0f172a] dark:bg-[#2563eb] hover:bg-[#1e293b] dark:hover:bg-[#1d4ed8] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
               >
                 <span>
                   {submittingProvider === 'email'
                     ? mode === 'signup'
                       ? 'Creating account...'
-                      : 'Logging in...'
+                      : 'Signing in...'
                     : mode === 'signup'
                     ? 'Create free account'
-                    : 'Log in'}
+                    : 'Sign in'}
                 </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
@@ -429,14 +429,14 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
         </div>
 
         {/* Bottom Hairline Footer Mode Switch */}
-        <div className="border-t border-[#e3e8ee] pt-5 pb-1 text-center text-[14px] font-light text-[#64748d] shrink-0">
+        <div className="border-t border-[#e2e8f0] dark:border-slate-800 pt-5 pb-1 text-center text-sm text-[#475569] dark:text-slate-400 shrink-0">
           {mode === 'signup' ? (
             <>
               <span>Already have an account? </span>
               <button
                 type="button"
                 onClick={handleToggleMode}
-                className="text-[#533afd] hover:text-[#4434d4] font-normal cursor-pointer"
+                className="text-[#2563eb] dark:text-[#60a5fa] hover:underline font-semibold cursor-pointer"
               >
                 Log in
               </button>
@@ -447,7 +447,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
               <button
                 type="button"
                 onClick={handleToggleMode}
-                className="text-[#533afd] hover:text-[#4434d4] font-normal cursor-pointer"
+                className="text-[#2563eb] dark:text-[#60a5fa] hover:underline font-semibold cursor-pointer"
               >
                 Sign up
               </button>
