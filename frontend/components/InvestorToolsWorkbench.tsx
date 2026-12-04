@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowUpRight,
+  Briefcase,
   Calculator,
+  Layers,
   LayoutGrid,
   PieChart,
+  Printer,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -25,6 +29,12 @@ import {
   SipInstrumentTypeFilter,
 } from '../utils/sipCalculatorEngine';
 import { HoldingsStructureVisualizer } from './HoldingsStructureVisualizer';
+import { PortfolioLedgerPanel } from './PortfolioLedgerPanel';
+import { PortfolioXrayPanel } from './PortfolioXrayPanel';
+import { MonteCarloGoalPlanner } from './MonteCarloGoalPlanner';
+import { PortfolioAuditPrintView } from './PortfolioAuditPrintView';
+import type { V1PortfolioXrayResponse } from '../services/financiaApiClient';
+import type { MonteCarloConfig, MonteCarloResult } from '../utils/monteCarloEngine';
 
 interface InvestorToolsWorkbenchProps {
   onJumpToAnalysis?: (ticker: string) => void;
@@ -95,7 +105,20 @@ function formatInrCompact(value: number): string {
 export const InvestorToolsWorkbench: React.FC<InvestorToolsWorkbenchProps> = ({
   onJumpToAnalysis,
 }) => {
-  const [activeTab, setActiveTab] = useState<'sip' | 'allocation' | 'holdings'>('sip');
+  const [activeTab, setActiveTab] = useState<
+    'portfolio' | 'xray' | 'montecarlo' | 'sip' | 'allocation' | 'holdings'
+  >('sip');
+  const [latestXrayResponse, setLatestXrayResponse] = useState<V1PortfolioXrayResponse | null>(null);
+  const [latestMonteCarlo, setLatestMonteCarlo] = useState<{
+    result: MonteCarloResult | null;
+    config: MonteCarloConfig | null;
+  }>({ result: null, config: null });
+
+  const handlePrintPortfolioAudit = () => {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
+  };
 
   // Dual-Mode SIP Calculator State:
   // 'custom' = None / Custom Return % (user chooses exact percentage, no particular fund locked)
@@ -306,82 +329,153 @@ export const InvestorToolsWorkbench: React.FC<InvestorToolsWorkbenchProps> = ({
       id="sip-tools-workbench"
       data-testid="investor-tools-workbench"
       aria-label="Investment Calculators and Portfolio Allocation Planner"
-      className="w-full bg-white text-[#0f172a] py-10 border-b border-[#e2e8f0]"
+      className="w-full bg-white dark:bg-[#070d1c] text-[#0f172a] dark:text-slate-100 py-12 border-b border-[#e2e8f0] dark:border-slate-800"
     >
-      <div className="max-w-[1240px] mx-auto px-6">
-        {/* Clean Institutional Section Header */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 mb-5 border-b border-[#e2e8f0]">
-          <div className="min-w-0">
-            <div className="text-xs font-mono uppercase tracking-[0.08em] text-[#2563eb] font-semibold mb-1">
-              Investor Planning Workbench
+      <div className="max-w-[1320px] mx-auto px-4 md:px-6">
+        {/* Clean Institutional Two-Row Section Header (Never Squeezed) */}
+        <div className="flex flex-col gap-5 pb-6 mb-6 border-b border-[#e2e8f0] dark:border-slate-800">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="max-w-3xl">
+              <div className="text-xs font-mono tracking-[0.06em] text-[#2563eb] dark:text-[#60a5fa] font-semibold mb-1.5">
+                Investor Planning Workbench
+              </div>
+              <h2
+                className="font-display font-semibold text-[#0f172a] dark:text-white tracking-tight [text-wrap:balance]"
+                style={{ fontSize: 'clamp(1.45rem, 2.2vw, 1.9rem)' }}
+              >
+                SIP Calculator, Asset Planner &amp; Holdings Structure
+              </h2>
+              <p className="text-sm text-[#475569] dark:text-slate-400 mt-1.5 leading-relaxed">
+                Model Step-Up SIP compounding, balance multi-asset portfolios, run Monte Carlo simulations, or inspect disclosed fund holdings with treemap and sunburst charts.
+              </p>
             </div>
-            <h2
-              className="font-display font-semibold text-[#0f172a] tracking-tight"
-              style={{ fontSize: 'clamp(1.35rem, 2.0vw, 1.75rem)' }}
+
+            <button
+              type="button"
+              data-testid="workbench-export-pdf-audit"
+              onClick={handlePrintPortfolioAudit}
+              className="h-9 px-3.5 rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-[#f8fafc] dark:hover:bg-slate-800 text-xs font-semibold text-[#0f172a] dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+              title="Print or Save Institutional A4 PDF Portfolio Audit"
             >
-              SIP Calculator, Asset Planner &amp; Holdings Structure
-            </h2>
-            <p className="text-sm text-[#475569] mt-1">
-              Model Step-Up SIP compounding, balance multi-asset portfolios, or inspect disclosed fund holdings with D3 treemap and sunburst charts.
-            </p>
+              <Printer className="w-3.5 h-3.5" />
+              <span>Export PDF Audit</span>
+            </button>
           </div>
 
-          {/* Segmented Workbench Mode Switcher */}
-          <div
-            role="tablist"
-            aria-label="Investor planning tools"
-            className="inline-flex flex-wrap items-center p-1 rounded-[10px] bg-[#f1f5f9] border border-[#e2e8f0] shrink-0 self-start lg:self-auto"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'sip'}
-              data-testid="workbench-tab-sip"
-              onClick={() => setActiveTab('sip')}
-              className={`px-3.5 py-2 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'sip'
-                  ? 'bg-[#0f172a] text-white'
-                  : 'text-[#475569] hover:text-[#0f172a]'
-              }`}
+          {/* Dedicated Full-Width Horizontal Tool Tabs */}
+          <div className="overflow-x-auto pb-0.5">
+            <div
+              role="tablist"
+              aria-label="Investor planning tools"
+              className="inline-flex items-center gap-1 p-1 rounded-[10px] bg-[#f1f5f9] dark:bg-slate-900 border border-[#e2e8f0] dark:border-slate-800"
             >
-              <Calculator className="w-3.5 h-3.5" />
-              <span>SIP Calculator</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'allocation'}
-              data-testid="workbench-tab-allocation"
-              onClick={() => setActiveTab('allocation')}
-              className={`px-3.5 py-2 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'allocation'
-                  ? 'bg-[#0f172a] text-white'
-                  : 'text-[#475569] hover:text-[#0f172a]'
-              }`}
-            >
-              <PieChart className="w-3.5 h-3.5" />
-              <span>Asset Allocation Planner</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'holdings'}
-              data-testid="workbench-tab-holdings"
-              onClick={() => setActiveTab('holdings')}
-              className={`px-3.5 py-2 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'holdings'
-                  ? 'bg-[#0f172a] text-white'
-                  : 'text-[#475569] hover:text-[#0f172a]'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Holdings Treemap &amp; Sunburst</span>
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'portfolio'}
+                data-testid="workbench-tab-portfolio"
+                onClick={() => setActiveTab('portfolio')}
+                className={`px-3.5 py-2 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === 'portfolio'
+                    ? 'bg-[#0f172a] dark:bg-[#2563eb] text-white'
+                    : 'text-[#475569] dark:text-slate-300 hover:text-[#0f172a] dark:hover:text-white'
+                }`}
+              >
+                <Briefcase className="w-3.5 h-3.5" />
+                <span>Portfolio Ledger</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'xray'}
+                data-testid="workbench-tab-xray"
+                onClick={() => setActiveTab('xray')}
+                className={`px-3.5 py-2 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === 'xray'
+                    ? 'bg-[#0f172a] dark:bg-[#2563eb] text-white'
+                    : 'text-[#475569] dark:text-slate-300 hover:text-[#0f172a] dark:hover:text-white'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Portfolio X-Ray</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'montecarlo'}
+                data-testid="workbench-tab-montecarlo"
+                onClick={() => setActiveTab('montecarlo')}
+                className={`px-3.5 py-2 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === 'montecarlo'
+                    ? 'bg-[#0f172a] dark:bg-[#2563eb] text-white'
+                    : 'text-[#475569] dark:text-slate-300 hover:text-[#0f172a] dark:hover:text-white'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span>Monte Carlo &amp; SWP</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'sip'}
+                data-testid="workbench-tab-sip"
+                onClick={() => setActiveTab('sip')}
+                className={`px-3.5 py-2 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === 'sip'
+                    ? 'bg-[#0f172a] dark:bg-[#2563eb] text-white'
+                    : 'text-[#475569] dark:text-slate-300 hover:text-[#0f172a] dark:hover:text-white'
+                }`}
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span>SIP Calculator</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'allocation'}
+                data-testid="workbench-tab-allocation"
+                onClick={() => setActiveTab('allocation')}
+                className={`px-3.5 py-2 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === 'allocation'
+                    ? 'bg-[#0f172a] dark:bg-[#2563eb] text-white'
+                    : 'text-[#475569] dark:text-slate-300 hover:text-[#0f172a] dark:hover:text-white'
+                }`}
+              >
+                <PieChart className="w-3.5 h-3.5" />
+                <span>Asset Planner</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'holdings'}
+                data-testid="workbench-tab-holdings"
+                onClick={() => setActiveTab('holdings')}
+                className={`px-3.5 py-2 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === 'holdings'
+                    ? 'bg-[#0f172a] dark:bg-[#2563eb] text-white'
+                    : 'text-[#475569] dark:text-slate-300 hover:text-[#0f172a] dark:hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Holdings Treemap</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* TAB 1: DUAL-MODE STEP-UP SIP CALCULATOR (CUSTOM % OR ALL 20 MFs & ETFs) */}
-        {activeTab === 'sip' ? (
+        {/* TAB 0: PORTFOLIO LEDGER, XIRR & REBALANCE INTELLIGENCE */}
+        {activeTab === 'portfolio' ? (
+          <PortfolioLedgerPanel
+            onJumpToAnalysis={onJumpToAnalysis}
+            onOpenHoldingsVisualizer={() => setActiveTab('holdings')}
+          />
+        ) : activeTab === 'xray' ? (
+          <PortfolioXrayPanel onXrayUpdate={setLatestXrayResponse} />
+        ) : activeTab === 'montecarlo' ? (
+          <MonteCarloGoalPlanner
+            onResultUpdate={(res, cfg) => setLatestMonteCarlo({ result: res, config: cfg })}
+          />
+        ) : activeTab === 'sip' ? (
           <div data-testid="sip-calculator-panel" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left 5 Columns: Mode Choice (Custom % vs All 20 MFs & ETFs) & Inputs */}
             <div className="lg:col-span-5 rounded-[12px] bg-[#f8fafc] border border-[#e2e8f0] p-5 flex flex-col justify-between gap-5">
@@ -1180,6 +1274,13 @@ export const InvestorToolsWorkbench: React.FC<InvestorToolsWorkbenchProps> = ({
           </div>
         )}
       </div>
+
+      {/* WAVE 6: Native @media print A4 Institutional Portfolio Audit View */}
+      <PortfolioAuditPrintView
+        xrayResponse={latestXrayResponse}
+        monteCarloResult={latestMonteCarlo.result}
+        monteCarloConfig={latestMonteCarlo.config}
+      />
     </section>
   );
 };
