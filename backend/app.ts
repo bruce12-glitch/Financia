@@ -10,7 +10,6 @@ import { createMarketsRouter } from './routes/marketsRoutes.ts';
 import { createWorkspaceRouter } from './routes/workspaceRoutes.ts';
 import { createAiRouter } from './routes/aiRoutes.ts';
 import { createScreenerRouter } from './routes/screenerRoutes.ts';
-import { createCasParserRouter } from './routes/casParserRoutes.ts';
 import {
   apiErrorHandler,
   applySecurityHeaders,
@@ -20,15 +19,15 @@ import {
 import { securityAuditLog } from './services/auditLogService.ts';
 import { financiaStore, PersistenceStore } from './services/persistenceService.ts';
 import { initNavDatabase, NavDatabaseService } from './services/navDatabaseService.ts';
-import { FinanciaMutualFundDatabase } from './catalog/database.ts';
-import { DatasetSyncService } from './catalog/syncService.ts';
-import { FinnhubService } from './catalog/finnhubService.ts';
 import {
   createDatabaseRouter,
   createGlobalExchangeRouter,
+  createV1Router,
+  DatasetSyncService,
+  FinanciaMutualFundDatabase,
+  FinnhubService,
   loadDefaultTerminalCatalogIfPresent,
-} from './catalog/routes.ts';
-import { createV1Router } from './catalog/v1Routes.ts';
+} from './catalogAdapter.ts';
 
 dotenv.config();
 
@@ -63,7 +62,7 @@ function getOrInitMfEngine(skipWarmup = false): {
   if (!sharedSyncService) {
     sharedSyncService = new DatasetSyncService(sharedMfDb);
     if (!skipWarmup) {
-      sharedSyncService.warmupEmptyDatasets().catch((err) => {
+      sharedSyncService.warmupEmptyDatasets().catch((err: unknown) => {
         console.warn('[Financia DB] Background warmup error:', err instanceof Error ? err.message : err);
       });
     }
@@ -105,6 +104,7 @@ export interface BackendAppOptions {
   store?: PersistenceStore;
   navDb?: NavDatabaseService;
   mfDb?: FinanciaMutualFundDatabase;
+  adminEmails?: string[];
   skipVite?: boolean;
 }
 
@@ -160,6 +160,7 @@ export async function createBackendApp(
     '/api/db',
     createDatabaseRouter(engine.mfDb, engine.syncService, ROOT_DIR, {
       autoWarmupHoldings: !options.skipVite,
+      adminEmails: options.adminEmails,
     })
   );
   app.use('/api/v1', createV1Router(engine.mfDb, navDb));
@@ -167,7 +168,6 @@ export async function createBackendApp(
   app.use('/api', createScreenerRouter());
   app.use('/api', createStocksRouter(navDb, engine.mfDb));
   app.use('/api', createMarketsRouter());
-  app.use('/api/portfolio/cas', createCasParserRouter(engine.mfDb));
   app.use('/api', createWorkspaceRouter(store));
   app.use('/api', createAiRouter());
 
@@ -263,5 +263,31 @@ export async function startBackendServer(): Promise<void> {
   });
 
   await appPromise;
+
+  let shuttingDown = false;
+  const gracefulShutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Financia] Received ${signal} — checkpointing SQLite WAL and closing handles...`);
+    try {
+      financiaStore.checkpointWal('RESTART');
+      financiaStore.close();
+    } catch (err) {
+      console.warn('[Financia] Workspace DB shutdown warning:', err instanceof Error ? err.message : err);
+    }
+    try {
+      sharedMfDb?.checkpointWal('RESTART');
+      sharedMfDb?.close();
+    } catch {
+      // ignore
+    }
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 2500).unref();
+  };
+
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
 }
 

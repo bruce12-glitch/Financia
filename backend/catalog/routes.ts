@@ -5,9 +5,57 @@ import {
 } from '../../server/sqlAstCompiler.ts';
 import { marketApiGateway } from '../services/apiGatewayCache.ts';
 import { getAuthenticatedUser } from '../services/authService.ts';
+import { securityAuditLog } from '../services/auditLogService.ts';
 import { FinanciaMutualFundDatabase } from './database.ts';
 import { FinnhubService } from './finnhubService.ts';
 import { AmfiSyncAudit, DatasetSyncService } from './syncService.ts';
+
+export const SQL_INSPECTOR_MAX_ROWS = 200;
+const SQL_INSPECTOR_MAX_LENGTH = 2000;
+
+const FORBIDDEN_SQL_KEYWORDS =
+  /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|ANALYZE|LOAD_EXTENSION)\b/i;
+
+export interface SqlInspectorValidationResult {
+  valid: boolean;
+  sql?: string;
+  error?: string;
+}
+
+export function validateReadOnlySelectSql(rawSql: unknown): SqlInspectorValidationResult {
+  if (typeof rawSql !== 'string') {
+    return { valid: false, error: 'SQL query must be a non-empty string.' };
+  }
+  const trimmed = rawSql.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'SQL query cannot be empty.' };
+  }
+  if (trimmed.length > SQL_INSPECTOR_MAX_LENGTH) {
+    return { valid: false, error: `SQL query exceeds maximum length of ${SQL_INSPECTOR_MAX_LENGTH} characters.` };
+  }
+  if (trimmed.includes(';')) {
+    return { valid: false, error: 'Multi-statement queries and semicolons are prohibited.' };
+  }
+  if (trimmed.includes('--') || trimmed.includes('/*') || trimmed.includes('*/')) {
+    return { valid: false, error: 'SQL comments are prohibited in the inspector.' };
+  }
+  if (!/^SELECT\b/i.test(trimmed)) {
+    return { valid: false, error: 'Only single-statement read-only SELECT queries are permitted.' };
+  }
+  if (FORBIDDEN_SQL_KEYWORDS.test(trimmed)) {
+    return { valid: false, error: 'Statement contains a forbidden SQL keyword.' };
+  }
+  return { valid: true, sql: trimmed };
+}
+
+function getAllowedAdminEmails(extraAdmins?: string[]): Set<string> {
+  const fromEnv = String(process.env.FINANCIA_ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  const fromOpt = (extraAdmins || []).map((e) => e.trim().toLowerCase()).filter(Boolean);
+  return new Set([...fromEnv, ...fromOpt]);
+}
 
 export function loadDefaultTerminalCatalogIfPresent(
   mfDb: FinanciaMutualFundDatabase,
@@ -32,13 +80,78 @@ export function createDatabaseRouter(
   mfDb: FinanciaMutualFundDatabase,
   syncService: DatasetSyncService,
   _rootDir: string,
-  options: { autoWarmupHoldings?: boolean } = {}
+  options: { autoWarmupHoldings?: boolean; adminEmails?: string[] } = {}
 ): Router {
   const router = Router();
   const autoWarmupHoldings = options.autoWarmupHoldings !== false;
 
   router.get('/terminal/stats', (_req, res) => {
     res.json(mfDb.getTerminalStats());
+  });
+
+  // Hardened Read-Only Admin SQL Inspector (auth + explicit admin allowlist + readonly handle + SELECT-only AST guard)
+  router.post('/query', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      securityAuditLog.record({
+        event: 'db_inspector.denied',
+        rawIp: req.ip,
+        detail: 'Unauthenticated access attempt to /api/db/query',
+        severity: 'warning',
+      });
+      res.status(401).json({ error: 'Authentication required for SQL inspector.' });
+      return;
+    }
+
+    const adminEmails = getAllowedAdminEmails(options.adminEmails);
+    if (!adminEmails.has(user.email.trim().toLowerCase())) {
+      securityAuditLog.record({
+        event: 'db_inspector.denied',
+        userId: user.id,
+        rawIp: req.ip,
+        detail: 'Non-admin user denied access to /api/db/query',
+        severity: 'warning',
+      });
+      res.status(403).json({ error: 'Admin or operator authorization required for SQL inspector.' });
+      return;
+    }
+
+    const body = (req.body || {}) as { sql?: unknown };
+    const validation = validateReadOnlySelectSql(body.sql);
+    if (!validation.valid || !validation.sql) {
+      securityAuditLog.record({
+        event: 'db_inspector.denied',
+        userId: user.id,
+        rawIp: req.ip,
+        detail: `Rejected SQL inspector statement: ${validation.error}`,
+        severity: 'warning',
+      });
+      res.status(400).json({ error: validation.error || 'Invalid read-only SQL query.' });
+      return;
+    }
+
+    const startMs = Date.now();
+    try {
+      const result = mfDb.executeReadOnlyInspectorQuery(validation.sql, SQL_INSPECTOR_MAX_ROWS);
+      securityAuditLog.record({
+        event: 'db_inspector.query',
+        userId: user.id,
+        rawIp: req.ip,
+        detail: `Executed read-only SELECT returning ${result.rowCount} row(s)`,
+        severity: 'info',
+      });
+      res.json({
+        rows: result.rows,
+        rowCount: result.rowCount,
+        maxRows: SQL_INSPECTOR_MAX_ROWS,
+        truncated: result.truncated,
+        queryTimeMs: Date.now() - startMs,
+      });
+    } catch {
+      // Strictly sanitize SQLite errors so zero schema/internal stack details leak
+      res.status(400).json({ error: 'Unable to execute read-only SELECT statement.' });
+    }
   });
 
   // Composable AST Screener Query (strictly parameterized SQLite compilation)
