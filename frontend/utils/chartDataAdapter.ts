@@ -95,10 +95,47 @@ export function normalizeBarDate(raw: unknown): string | null {
     return null;
   }
 
-  // Fallback for strings like "2026-01-05T00:00:00Z" or "Jan 05, 2026"
-  const parsed = Date.parse(text);
-  if (!Number.isNaN(parsed)) {
-    return new Date(parsed).toISOString().slice(0, 10);
+  // Year-less short display dates (e.g. "Nov 23", "Dec 02", "23 Nov") — resolve relative to current year, never 2001
+  const MONTHS: Record<string, number> = {
+    jan: 0, january: 0,
+    feb: 1, february: 1,
+    mar: 2, march: 2,
+    apr: 3, april: 3,
+    may: 4,
+    jun: 5, june: 5,
+    jul: 6, july: 6,
+    aug: 7, august: 7,
+    sep: 8, sept: 8, september: 8,
+    oct: 9, october: 9,
+    nov: 10, november: 10,
+    dec: 11, december: 11,
+  };
+  const mdyShort = /^([A-Za-z]{3,9})\s+(\d{1,2})$/.exec(text);
+  const dmyShort = /^(\d{1,2})\s+([A-Za-z]{3,9})$/.exec(text);
+  if (mdyShort || dmyShort) {
+    const monKey = (mdyShort ? mdyShort[1] : dmyShort![2]).toLowerCase();
+    const dayNum = Number(mdyShort ? mdyShort[2] : dmyShort![1]);
+    const monIdx = MONTHS[monKey];
+    if (monIdx !== undefined && dayNum >= 1 && dayNum <= 31) {
+      const now = new Date();
+      let year = now.getUTCFullYear();
+      let dt = new Date(Date.UTC(year, monIdx, dayNum));
+      if (dt.getTime() > now.getTime() + 7 * 86_400_000) {
+        year -= 1;
+        dt = new Date(Date.UTC(year, monIdx, dayNum));
+      }
+      if (!Number.isNaN(dt.getTime()) && dt.getUTCMonth() === monIdx && dt.getUTCDate() === dayNum) {
+        return dt.toISOString().slice(0, 10);
+      }
+    }
+  }
+
+  // Fallback for strings with an explicit 4-digit year like "2026-01-05T00:00:00Z" or "Jan 05, 2026"
+  if (/\b(19|20)\d{2}\b/.test(text)) {
+    const parsed = Date.parse(text);
+    if (!Number.isNaN(parsed)) {
+      return new Date(parsed).toISOString().slice(0, 10);
+    }
   }
 
   return null;

@@ -524,3 +524,102 @@ export async function fetchFundStressTest(
   );
 }
 
+export interface V1FundAnalyticsResponse {
+  schemeCode: string;
+  schemeName: string;
+  amc: string;
+  isin: string | null;
+  instrumentType: string;
+  assetClass: string;
+  subCategory: string;
+  planType: string;
+  optionType: string;
+  latestNav: number;
+  latestNavDate: string;
+  dayChange: number | null;
+  dayChangePct: number | null;
+  historySource: 'mfapi_live' | 'sqlite_nav_master' | 'catalog_snapshot';
+  navHistory: Array<{ date: string; nav: number }>;
+  trailingReturns: {
+    d1Pct: number | null;
+    w1Pct: number | null;
+    m1Pct: number | null;
+    m3Pct: number | null;
+    m6Pct: number | null;
+    ytdPct: number | null;
+    y1Pct: number | null;
+    y3CagrPct: number | null;
+    y5CagrPct: number | null;
+    inceptionCagrPct: number | null;
+  };
+  riskMetrics: {
+    annualizedVolatilityPct: number | null;
+    sharpeRatio: number | null;
+    sortinoRatio: number | null;
+    maxDrawdownPct: number | null;
+    maxDrawdownPeakDate: string | null;
+    maxDrawdownTroughDate: string | null;
+    calmarRatio: number | null;
+    var95MonthlyPct: number | null;
+    positiveDaysPct: number | null;
+    observationCount: number;
+    startDate: string | null;
+    endDate: string | null;
+    riskFreeRatePct: number;
+  };
+  costAnalysis: {
+    terDirectPct: number | null;
+    terRegularPct: number | null;
+    spreadBps: number | null;
+    estimated10YrFeeDiffOn10LInr: number | null;
+  };
+  peerBenchmark: {
+    subCategory: string;
+    cohortSize: number;
+    medianTerPct: number | null;
+    median1yPct: number | null;
+    median3yPct: number | null;
+    median5yPct: number | null;
+    medianSharpe: number | null;
+    medianMaxDrawdownPct: number | null;
+    terCostPercentile: number | null;
+    cagr3yPercentile: number | null;
+    sharpePercentile: number | null;
+    peers: Array<{
+      schemeCode: string;
+      schemeName: string;
+      amc: string;
+      planType: string;
+      nav: number;
+      navDate: string;
+      aumCr: number | null;
+      terPct: number | null;
+      cagr1y: number | null;
+      cagr3y: number | null;
+      cagr5y: number | null;
+      sharpe: number | null;
+      maxDrawdown: number | null;
+    }>;
+  };
+  sebi2026: import('../utils/sebiTaxonomyEngine').Sebi2026TaxonomyResult;
+  hygiene: {
+    status: CatalogHygieneStatus;
+    reason: string;
+    latestNavDate: string;
+    businessDaysStale: number;
+  };
+  cacheStatus?: string;
+  updatedAtUtc?: string;
+}
+
+export async function fetchV1FundAnalytics(
+  schemeCode: string
+): Promise<V1FundAnalyticsResponse | null> {
+  const clean = schemeCode.trim();
+  if (!clean) return null;
+  return fetchWithLocalFallback<V1FundAnalyticsResponse>(
+    `/v1/funds/${encodeURIComponent(clean)}/analytics`
+  );
+}
+
+

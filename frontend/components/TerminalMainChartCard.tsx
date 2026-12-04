@@ -29,6 +29,14 @@ interface TerminalMainChartCardProps {
   onComparisonTickersChange?: (nextTickers: string[]) => void;
   onOpenSetAlert?: (stock: StockQuote) => void;
   amfiSchemeCode?: string;
+  analyticsNavHistory?: Array<{ date: string; nav: number }> | null;
+  liveNavOverride?: {
+    nav: number;
+    changeAbs?: number | null;
+    changePct?: number | null;
+    navDate?: string | null;
+  } | null;
+  compactHeader?: boolean;
   averageCostLine?: {
     price: number;
     label?: string;
@@ -76,6 +84,9 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
   onComparisonTickersChange,
   onOpenSetAlert,
   amfiSchemeCode,
+  analyticsNavHistory = null,
+  liveNavOverride = null,
+  compactHeader = false,
   averageCostLine,
   transactionMarkers,
 }) => {
@@ -83,7 +94,7 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
   const [overlayCompareActive, setOverlayCompareActive] = useState<boolean>(false);
   const [compareInput, setCompareInput] = useState<string>('');
   const [compareError, setCompareError] = useState<string | null>(null);
-  const [liveDataset, setLiveDataset] = useState<NormalizedChartDataset | null>(null);
+  const [fetchedLiveDataset, setFetchedLiveDataset] = useState<NormalizedChartDataset | null>(null);
 
   const screenerMatch = useMemo(() => {
     const up = activeStock.ticker.trim().toUpperCase();
@@ -134,22 +145,35 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
     });
   }, [comparisonTickers, stocks]);
 
-  // Attempt live NAV history or Gold klines hydration; gracefully falls back to deterministic baseline
+  // Direct live dataset from parent analytics payload when already fetched (zero extra round-trip)
+  const analyticsDataset = useMemo<NormalizedChartDataset | null>(() => {
+    if (!analyticsNavHistory || analyticsNavHistory.length < 10) return null;
+    const adapted = adaptNavHistoryPayload({ history: analyticsNavHistory });
+    return adapted.bars.length >= 10 ? adapted : null;
+  }, [analyticsNavHistory]);
+
+  // Attempt live NAV history (via /api/v1/funds/:code/analytics) or Gold klines when not supplied by parent
   useEffect(() => {
     let cancelled = false;
-    setLiveDataset(null);
+    setFetchedLiveDataset(null);
+
+    if (analyticsDataset) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const symUpper = activeStock.ticker.trim().toUpperCase();
     const isGoldAsset = symUpper === 'GOLDBEES' || symUpper === 'GLD' || symUpper === 'XAUUSD';
 
     if (resolvedAmfiCode) {
-      fetch(`/api/v1/nav/history/${encodeURIComponent(resolvedAmfiCode)}`)
+      fetch(`/api/v1/funds/${encodeURIComponent(resolvedAmfiCode)}/analytics`)
         .then((res) => (res.ok ? res.json() : null))
         .then((payload) => {
           if (cancelled || !payload) return;
-          const adapted = adaptNavHistoryPayload(payload);
-          if (adapted.bars.length >= 20) {
-            setLiveDataset(adapted);
+          const adapted = adaptNavHistoryPayload({ history: payload.navHistory });
+          if (adapted.bars.length >= 10) {
+            setFetchedLiveDataset(adapted);
           }
         })
         .catch(() => {
@@ -162,7 +186,7 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
           if (cancelled || !payload) return;
           const adapted = adaptKlinesPayload(payload);
           if (adapted.bars.length >= 30) {
-            setLiveDataset(adapted);
+            setFetchedLiveDataset(adapted);
           }
         })
         .catch(() => {
@@ -173,7 +197,9 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeStock.ticker, resolvedAmfiCode]);
+  }, [activeStock.ticker, resolvedAmfiCode, analyticsDataset]);
+
+  const liveDataset = analyticsDataset ?? fetchedLiveDataset;
 
   const activeSecondaryStocks = useMemo(() => {
     const primaryUpper = activeStock.ticker.toUpperCase();
@@ -281,7 +307,28 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
 
   const currency: 'USD' | 'INR' = activeStock.currencyUnit || 'INR';
   const currencySymbol = currency === 'INR' ? '₹' : '$';
-  const isPositive = activeStock.changePercent >= 0;
+  const latestLiveBar =
+    liveDataset && liveDataset.bars.length > 0
+      ? liveDataset.bars[liveDataset.bars.length - 1]
+      : null;
+  const prevLiveBar =
+    liveDataset && liveDataset.bars.length > 1
+      ? liveDataset.bars[liveDataset.bars.length - 2]
+      : null;
+  const displayPrice =
+    liveNavOverride?.nav ??
+    (latestLiveBar ? latestLiveBar.close : activeStock.price);
+  const displayChange =
+    liveNavOverride?.changeAbs ??
+    (latestLiveBar && prevLiveBar
+      ? Number((latestLiveBar.close - prevLiveBar.close).toFixed(4))
+      : activeStock.change);
+  const displayChangePct =
+    liveNavOverride?.changePct ??
+    (latestLiveBar && prevLiveBar && prevLiveBar.close > 0
+      ? Number((((latestLiveBar.close - prevLiveBar.close) / prevLiveBar.close) * 100).toFixed(2))
+      : activeStock.changePercent);
+  const isPositive = displayChangePct >= 0;
   const symbolAlertCount = alerts.filter(
     (a) => a.ticker.toUpperCase() === activeStock.ticker.toUpperCase() && a.notificationsEnabled !== false
   ).length;
@@ -289,67 +336,120 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
   return (
     <div
       data-testid="terminal-main-chart-card"
-      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1220] p-4 sm:p-5 space-y-4"
+      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1220] p-4 sm:p-5 space-y-3.5"
     >
       {/* Institutional Instrument Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-              {activeStock.ticker}
-            </h2>
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate max-w-[280px]">
-              {activeStock.name}
+      {compactHeader ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-display font-semibold text-slate-900 dark:text-slate-100">
+              Interactive {isNavOnly ? 'NAV' : 'Price'} History
             </span>
-            <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
-              {isNavOnly ? 'Mutual Fund · Daily NAV' : `${screenerMatch?.exchange || activeStock.assetClass || 'NSE/US'} · OHLCV`}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-baseline gap-3 mt-1 tabular-nums">
-            <span
-              data-testid="terminal-chart-spot-price"
-              className="text-2xl font-mono font-bold text-slate-900 dark:text-white"
-            >
-              {formatCurrency(activeStock.price, 2, currency)}
-            </span>
-            <span
-              className={`text-xs font-mono font-semibold ${
-                isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
-              }`}
-            >
-              {isPositive ? '+' : ''}
-              {activeStock.change.toFixed(2)} ({isPositive ? '+' : ''}
-              {activeStock.changePercent.toFixed(2)}%)
+            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {isNavOnly ? 'Daily AMFI NAV' : `${screenerMatch?.exchange || activeStock.assetClass || 'NSE/US'} · OHLCV`}
             </span>
             {liveDataset && (
-              <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
-                Live History ({liveDataset.bars.length} sessions)
-              </span>
+              <>
+                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+                <span
+                  data-testid="terminal-chart-live-sessions"
+                  className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 tabular-nums"
+                >
+                  Live History ({liveDataset.bars.length.toLocaleString('en-IN')} sessions
+                  {liveDataset.endDate ? ` · through ${liveDataset.endDate}` : ''})
+                </span>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              data-testid="terminal-chart-spot-price"
+              className="text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums"
+            >
+              {formatCurrency(displayPrice, 2, currency)}
+            </span>
+            {onOpenSetAlert && (
+              <button
+                type="button"
+                data-testid="terminal-chart-alert-cta"
+                onClick={() => onOpenSetAlert({ ...activeStock, price: displayPrice })}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-amber-500/50 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Bell className="w-3.5 h-3.5 text-amber-500" />
+                <span>Set Alert</span>
+                {symbolAlertCount > 0 && (
+                  <span className="tabular-nums font-mono text-[10.5px] text-amber-600 dark:text-amber-400">
+                    ({symbolAlertCount})
+                  </span>
+                )}
+              </button>
             )}
           </div>
         </div>
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+                {activeStock.ticker}
+              </h2>
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate max-w-[320px]">
+                {activeStock.name}
+              </span>
+              <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
+                {isNavOnly ? 'Mutual Fund · Daily NAV' : `${screenerMatch?.exchange || activeStock.assetClass || 'NSE/US'} · OHLCV`}
+              </span>
+            </div>
 
-        {/* Right Quick Action: Price/NAV Alert */}
-        <div className="flex items-center gap-2 shrink-0">
-          {onOpenSetAlert && (
-            <button
-              type="button"
-              data-testid="terminal-chart-alert-cta"
-              onClick={() => onOpenSetAlert(activeStock)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-amber-500/50 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Bell className="w-3.5 h-3.5 text-amber-500" />
-              <span>Set Price Alert</span>
-              {symbolAlertCount > 0 && (
-                <span className="tabular-nums font-mono text-[11px] text-amber-600 dark:text-amber-400">
-                  ({symbolAlertCount})
+            <div className="flex flex-wrap items-baseline gap-3 mt-1 tabular-nums">
+              <span
+                data-testid="terminal-chart-spot-price"
+                className="text-2xl font-mono font-bold text-slate-900 dark:text-white"
+              >
+                {formatCurrency(displayPrice, 2, currency)}
+              </span>
+              <span
+                className={`text-xs font-mono font-semibold ${
+                  isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {isPositive ? '+' : ''}
+                {displayChange.toFixed(2)} ({isPositive ? '+' : ''}
+                {displayChangePct.toFixed(2)}%)
+              </span>
+              {liveDataset && (
+                <span
+                  data-testid="terminal-chart-live-sessions"
+                  className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400"
+                >
+                  Live History ({liveDataset.bars.length.toLocaleString('en-IN')} sessions)
                 </span>
               )}
-            </button>
-          )}
+            </div>
+          </div>
+
+          {/* Right Quick Action: Price/NAV Alert */}
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenSetAlert && (
+              <button
+                type="button"
+                data-testid="terminal-chart-alert-cta"
+                onClick={() => onOpenSetAlert({ ...activeStock, price: displayPrice })}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-amber-500/50 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Bell className="w-3.5 h-3.5 text-amber-500" />
+                <span>Set Price Alert</span>
+                {symbolAlertCount > 0 && (
+                  <span className="tabular-nums font-mono text-[11px] text-amber-600 dark:text-amber-400">
+                    ({symbolAlertCount})
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Lightweight Charts v5 Canvas Workstation */}
       <FinanciaProChart

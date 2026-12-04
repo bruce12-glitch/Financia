@@ -1,29 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
-  ArrowUpRight,
-  Bookmark,
-  BookmarkCheck,
   Building2,
   Calculator,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
-  Database,
   Download,
   ExternalLink,
-  GitCompare,
   Globe2,
-  MessageSquare,
   Newspaper,
   PieChart,
-  RefreshCw,
+  Scale,
   ShieldAlert,
-  Sunrise,
-  ThumbsUp,
-  TrendingDown,
-  TrendingUp,
 } from 'lucide-react';
 import {
   Area,
@@ -40,29 +30,24 @@ import {
   computeRangeMarkerPct,
   SCREENER_FUNDS,
   ScreenerFundRecord,
-  ScreenerInstrumentType,
 } from '../utils/screenerEngine';
 import {
   evaluateRiskAdjustedRatios,
   getFundIntelligence,
 } from '../utils/fundIntelligenceEngine';
 import { computeInstrumentRiskProfile } from '../utils/riskAnalyticsEngine';
-import {
-  buildInstrumentCommunityPosts,
-  synthesizeScreenerFundFromQuote,
-} from '../utils/rebalanceEngine';
+import { synthesizeScreenerFundFromQuote } from '../utils/rebalanceEngine';
 import {
   buildUniformTop10HoldingsForFund,
   computeInstrumentWealthSimulation,
   NavDbSchemeSummary,
 } from '../utils/terminalSearchEngine';
-import {
-  refreshV1FundNav,
-  type V1UniformFundDossier,
+import type {
+  V1FundAnalyticsResponse,
+  V1UniformFundDossier,
 } from '../services/financiaApiClient';
 import {
   ExposureDonutChart,
-  OptionsExpirationBarChart,
   SeasonalsOverlayChart,
   TechnicalsGauge,
 } from './FundDossierCharts';
@@ -71,17 +56,24 @@ import { buildExtendedDailySeries, isNavOnlyInstrument } from '../utils/chartDat
 import { TechnicalSummaryGauge } from './TechnicalSummaryGauge';
 import { RollingReturnsPanel } from './RollingReturnsPanel';
 import { SebiStressTestCard } from './SebiStressTestCard';
+import { TerminalPeerAndPerformancePanel } from './TerminalPeerAndPerformancePanel';
+
+export type IndividualSubTabId = 'overview' | 'peers' | 'risk' | 'factsheet';
 
 export interface TerminalIndividualAnalysisPanelProps {
   activeStock: StockQuote;
   hydratedFund?: ScreenerFundRecord | null;
   hydratedDossier?: V1UniformFundDossier | null;
+  analytics?: V1FundAnalyticsResponse | null;
+  analyticsLoading?: boolean;
   navDbSchemes?: NavDbSchemeSummary[];
   isPinned?: boolean;
   onTogglePin?: (symbol: string) => void;
   onSelectInstrument: (symbol: string) => void;
   onCompareWithFund?: (symbolA: string) => void;
+  onComparePeer?: (peerCode: string) => void;
   onOpenBacktest?: () => void;
+  embeddedChart?: React.ReactNode;
 }
 
 const SECTOR_BAR_COLORS = [
@@ -101,33 +93,25 @@ export const TerminalIndividualAnalysisPanel: React.FC<
   activeStock,
   hydratedFund,
   hydratedDossier = null,
-  navDbSchemes = [],
-  isPinned = false,
-  onTogglePin,
+  analytics = null,
+  analyticsLoading = false,
   onSelectInstrument,
   onCompareWithFund,
+  onComparePeer,
   onOpenBacktest,
+  embeddedChart,
 }) => {
-  const [typeFilter, setTypeFilter] = useState<'ALL' | ScreenerInstrumentType | 'SQLITE_DB'>('ALL');
+  const [subTab, setSubTab] = useState<IndividualSubTabId>('overview');
   const [returnsMode, setReturnsMode] = useState<'total' | 'price'>('total');
   const [showAllNews, setShowAllNews] = useState<boolean>(true);
   const [showFullAbout, setShowFullAbout] = useState<boolean>(false);
   const [copiedIdKey, setCopiedIdKey] = useState<string | null>(null);
-  const [upvotedIds, setUpvotedIds] = useState<Record<string, boolean>>({});
-  const [refreshingNav, setRefreshingNav] = useState<boolean>(false);
-  const [liveNavBanner, setLiveNavBanner] = useState<string | null>(null);
 
   // Interactive SIP + Lumpsum + Fee-Drag + Inflation Simulator State
   const [simLumpsum, setSimLumpsum] = useState<number>(100_000);
   const [simMonthlySip, setSimMonthlySip] = useState<number>(10_000);
   const [simYears, setSimYears] = useState<number>(10);
   const [simInflationPct, setSimInflationPct] = useState<number>(5.5);
-
-  const filteredPickerFunds = useMemo(() => {
-    if (typeFilter === 'SQLITE_DB') return [];
-    if (typeFilter === 'ALL') return SCREENER_FUNDS;
-    return SCREENER_FUNDS.filter((f) => f.instrumentType === typeFilter);
-  }, [typeFilter]);
 
   // Guaranteed complete ScreenerFundRecord for every single MF, ETF, Gold, Debt, SQLite 14k AMFI scheme, or custom ticker
   const activeFund: ScreenerFundRecord = useMemo(() => {
@@ -189,10 +173,6 @@ export const TerminalIndividualAnalysisPanel: React.FC<
     () => evaluateRiskAdjustedRatios(activeFund, intel),
     [activeFund, intel]
   );
-  const communityPosts = useMemo(
-    () => buildInstrumentCommunityPosts(activeFund),
-    [activeFund]
-  );
 
   const expectedAnnualCagr = useMemo(() => {
     const r3 = activeFund.returnsTotal['3Y'];
@@ -249,17 +229,6 @@ export const TerminalIndividualAnalysisPanel: React.FC<
     activeFund.week52Low,
     activeFund.week52High
   );
-
-  const volMax = Math.max(activeFund.volumeNumeric, activeFund.avgVolume30dNumeric, 0.1);
-  const volBarPct = Math.min(100, Math.max(8, Math.round((activeFund.volumeNumeric / volMax) * 100)));
-  const avgVolBarPct = Math.min(
-    100,
-    Math.max(8, Math.round((activeFund.avgVolume30dNumeric / volMax) * 100))
-  );
-
-  const isSqliteOrigin =
-    activeFund.exchange.toLowerCase().includes('sqlite') ||
-    (activeStock.dataSource || '').toLowerCase().includes('sqlite');
 
   const handleCopyIdentifier = (key: string, value: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
@@ -324,336 +293,106 @@ export const TerminalIndividualAnalysisPanel: React.FC<
     return `$${Math.round(val)}`;
   };
 
-  const jumpSections = [
-    { id: 'ind-profile-top10', label: 'Profile & Top 10 Holdings' },
-    { id: 'ind-news', label: 'News' },
-    { id: 'ind-keystats', label: 'Key Stats' },
-    { id: 'ind-risk', label: 'Risk Ratios' },
-    { id: 'ind-returns', label: 'Returns & Seasonals' },
-    { id: 'ind-exposure', label: 'Exposure & Tech' },
-    { id: 'ind-options', label: 'Options Vol & OI' },
-    { id: 'ind-simulator', label: 'SIP Simulator' },
-    { id: 'ind-community', label: 'Community & Sectors' },
-    { id: 'ind-about', label: 'About & ISIN' },
-    { id: 'ind-deep', label: 'Manager · Heatmap · Bull/Bear' },
+  const subTabs: Array<{
+    id: IndividualSubTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'overview', label: 'Overview & Holdings', icon: PieChart },
+    { id: 'peers', label: 'Category Peers & Costs', icon: Scale },
+    { id: 'risk', label: 'Risk, Rolling & SEBI 2026', icon: ShieldAlert },
+    { id: 'factsheet', label: 'Factsheet & Filings', icon: Building2 },
   ];
 
+  const handlePeerCompareClick = (peerCode: string) => {
+    if (onComparePeer) {
+      onComparePeer(peerCode);
+    } else if (onCompareWithFund) {
+      onCompareWithFund(peerCode);
+    }
+  };
+
   return (
-    <div data-testid="terminal-individual-analysis" className="space-y-6">
-      {/* Top Instrument Selector & Full Institutional Quote Header */}
-      <div className="rounded-[14px] bg-white border border-[#e2e8f0] p-4 sm:p-5 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono uppercase tracking-[0.06em] text-[#2563eb] font-semibold">
-              <span>Full Instrument Dossier · All 16 Reference Modules</span>
-              {isSqliteOrigin && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#ecfdf5] border border-[#a7f3d0] text-[#047857] normal-case tracking-normal">
-                  <Database className="w-3 h-3" />
-                  SQLite nav_master Verified
-                </span>
-              )}
-            </div>
-            <h2 className="text-lg sm:text-xl font-display font-bold text-[#0f172a] mt-1 leading-snug">
-              {activeFund.name}{' '}
-              <span className="font-mono text-sm font-semibold text-[#2563eb]">
-                ({activeFund.symbol})
-              </span>
-            </h2>
-            <div className="text-xs text-[#64748b] mt-0.5">
-              {activeFund.exchange} · {activeFund.instrumentType} · {activeFund.category} ·{' '}
-              {activeFund.subCategory} · {activeFund.lastUpdateLabel}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div
-              role="group"
-              aria-label="Filter instrument picker by type"
-              className="inline-flex items-center p-0.5 rounded-[8px] bg-[#f1f5f9] border border-[#e2e8f0]"
-            >
-              {(
-                [
-                  { id: 'ALL', label: `Core (${SCREENER_FUNDS.length})` },
-                  { id: 'ETF', label: 'ETFs' },
-                  { id: 'Mutual Fund', label: 'MFs' },
-                  ...(navDbSchemes.length > 0
-                    ? [{ id: 'SQLITE_DB' as const, label: `SQLite DB (${navDbSchemes.length})` }]
-                    : []),
-                ] as const
-              ).map((tp) => (
-                <button
-                  key={tp.id}
-                  type="button"
-                  data-testid={`individual-filter-${tp.id.toLowerCase().replace(/\s+/g, '-')}`}
-                  onClick={() => setTypeFilter(tp.id)}
-                  className={`px-2.5 py-1 rounded-[6px] text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                    typeFilter === tp.id
-                      ? 'bg-[#0f172a] text-white'
-                      : 'text-[#475569] hover:text-[#0f172a]'
-                  }`}
-                >
-                  {tp.label}
-                </button>
-              ))}
-            </div>
-
-            {onTogglePin && (
-              <button
-                type="button"
-                data-testid="individual-pin-btn"
-                onClick={() => onTogglePin(activeFund.symbol)}
-                className={`h-8 px-2.5 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                  isPinned
-                    ? 'bg-[#eff6ff] border-[#93c5fd] text-[#1d4ed8]'
-                    : 'bg-white border-[#cbd5e1] text-[#334155] hover:border-[#2563eb]'
-                }`}
-              >
-                {isPinned ? (
-                  <BookmarkCheck className="w-3.5 h-3.5 text-[#2563eb]" />
-                ) : (
-                  <Bookmark className="w-3.5 h-3.5 text-[#64748b]" />
-                )}
-                <span>{isPinned ? 'Pinned' : 'Pin'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              data-testid="individual-refresh-nav-btn"
-              disabled={refreshingNav}
-              onClick={async () => {
-                setRefreshingNav(true);
-                setLiveNavBanner(null);
-                try {
-                  const targetCode = activeFund.amfiCode || activeFund.symbol;
-                  const res = await refreshV1FundNav(targetCode);
-                  if (res?.updated && res.nav) {
-                    setLiveNavBanner(`Live NAV ₹${res.nav.toFixed(4)} (${res.navDate ?? 'updated'})`);
-                  } else if (res?.nav) {
-                    setLiveNavBanner(`SQLite NAV ₹${res.nav.toFixed(4)} (${res.source})`);
-                  } else {
-                    setLiveNavBanner('Using cached SQLite catalog NAV');
-                  }
-                } finally {
-                  setRefreshingNav(false);
-                }
-              }}
-              className="h-8 px-2.5 rounded-[8px] border border-[#cbd5e1] bg-white hover:bg-[#f8fafc] text-xs font-semibold text-[#334155] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#059669] ${refreshingNav ? 'animate-spin' : ''}`} />
-              <span>{liveNavBanner ? liveNavBanner : 'Sync Live NAV'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="individual-export-dossier-btn"
-              onClick={handleExportDossierJson}
-              className="h-8 px-2.5 rounded-[8px] border border-[#cbd5e1] bg-white hover:bg-[#f8fafc] text-xs font-semibold text-[#334155] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5 text-[#2563eb]" />
-              <span>Export JSON</span>
-            </button>
-
-            {onCompareWithFund && (
-              <button
-                type="button"
-                data-testid="individual-compare-cta"
-                onClick={() => onCompareWithFund(activeFund.symbol)}
-                className="h-8 px-3 rounded-[8px] bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <GitCompare className="w-3.5 h-3.5" />
-                <span>Compare {activeFund.symbol}</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Scrollable Quick Instrument Strip across Catalog & SQLite nav_master */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          {typeFilter === 'SQLITE_DB'
-            ? navDbSchemes.map((row) => {
-                const sym = String(row.scheme_code);
-                const isSel = sym === activeFund.symbol;
-                return (
-                  <button
-                    key={sym}
-                    type="button"
-                    data-testid={`individual-pick-db-${sym}`}
-                    onClick={() => onSelectInstrument(sym)}
-                    className={`px-2.5 py-1.5 rounded-[7px] border text-xs font-mono shrink-0 transition-colors cursor-pointer ${
-                      isSel
-                        ? 'bg-[#047857] text-white border-[#047857] font-bold'
-                        : 'bg-[#f8fafc] text-[#334155] border-[#e2e8f0] hover:border-[#059669] hover:text-[#0f172a]'
-                    }`}
-                  >
-                    #{sym}{' '}
-                    <span className={isSel ? 'text-[#d1fae5]' : 'text-[#64748b]'}>
-                      · {row.scheme_name.slice(0, 26)}
-                      {row.scheme_name.length > 26 ? '…' : ''}
-                    </span>
-                  </button>
-                );
-              })
-            : filteredPickerFunds.map((f) => {
-                const isSel = f.symbol === activeFund.symbol;
-                return (
-                  <button
-                    key={f.symbol}
-                    type="button"
-                    data-testid={`individual-pick-${f.symbol}`}
-                    onClick={() => onSelectInstrument(f.symbol)}
-                    className={`px-2.5 py-1.5 rounded-[7px] border text-xs font-mono shrink-0 transition-colors cursor-pointer ${
-                      isSel
-                        ? 'bg-[#0f172a] text-white border-[#0f172a] font-bold'
-                        : 'bg-[#f8fafc] text-[#334155] border-[#e2e8f0] hover:border-[#2563eb] hover:text-[#0f172a]'
-                    }`}
-                  >
-                    {f.symbol}{' '}
-                    <span className={isSel ? 'text-[#38bdf8]' : 'text-[#64748b]'}>
-                      · {f.instrumentType === 'Mutual Fund' ? 'MF' : 'ETF'}
-                    </span>
-                  </button>
-                );
-              })}
-        </div>
-
-        {/* Institutional Quote Tape: Spot + Pre-Market/iNAV + Bid/Ask + Volume vs 30D Avg */}
+    <div data-testid="terminal-individual-analysis" className="space-y-5">
+      {/* Crisp 4-Section Dossier Sub-Navigation Bar (Zero Duplicate Instrument Pickers) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2">
         <div
-          data-testid="individual-quote-tape"
-          className="pt-3.5 border-t border-[#f1f5f9] grid grid-cols-1 lg:grid-cols-12 gap-4 items-center"
+          role="tablist"
+          aria-label="Scheme dossier views"
+          className="flex flex-wrap items-center gap-1"
         >
-          {/* Spot & Extended/iNAV Quote */}
-          <div className="lg:col-span-5 flex flex-wrap items-center gap-x-5 gap-y-2">
-            <div>
-              <div className="flex items-baseline gap-2">
-                <span
-                  data-testid="individual-active-price"
-                  className="text-3xl font-display font-bold text-[#0f172a] tabular-nums"
-                >
-                  {currencyPrefix}
-                  {activeFund.price.toFixed(2)}
-                </span>
-                <span className="text-xs font-mono text-[#64748b]">{activeFund.currency}</span>
-              </div>
-              <div
-                className={`inline-flex items-center gap-1 font-mono text-sm font-semibold tabular-nums mt-0.5 ${
-                  activeFund.changePct >= 0 ? 'text-[#059669]' : 'text-[#dc2626]'
+          {subTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`dossier-subtab-${tab.id}`}
+                onClick={() => setSubTab(tab.id)}
+                className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                {activeFund.changePct >= 0 ? (
-                  <TrendingUp className="w-4 h-4" />
-                ) : (
-                  <TrendingDown className="w-4 h-4" />
-                )}
-                {activeFund.change >= 0 ? '+' : ''}
-                {activeFund.change.toFixed(2)} ({activeFund.changePct >= 0 ? '+' : ''}
-                {activeFund.changePct.toFixed(2)}%)
-              </div>
-            </div>
-
-            <div className="pl-4 border-l border-[#e2e8f0]">
-              <div className="inline-flex items-center gap-1 text-[10.5px] font-mono uppercase text-[#d97706] font-semibold">
-                <Sunrise className="w-3.5 h-3.5" />
-                <span>{activeFund.extendedLabel}</span>
-              </div>
-              <div className="flex items-baseline gap-2 font-mono tabular-nums mt-0.5">
-                <span className="text-base font-bold text-[#0f172a]">
-                  {currencyPrefix}
-                  {activeFund.extendedPrice.toFixed(2)}
-                </span>
-                <span
-                  className={`text-xs font-semibold ${
-                    activeFund.extendedChangePct >= 0 ? 'text-[#059669]' : 'text-[#dc2626]'
-                  }`}
-                >
-                  {activeFund.extendedChangePct >= 0 ? '+' : ''}
-                  {activeFund.extendedChangePct.toFixed(2)}%
-                </span>
-              </div>
-              <div className="text-[10.5px] text-[#64748b]">{activeFund.extendedUpdateLabel}</div>
-            </div>
-          </div>
-
-          {/* Bid/Ask Spread + Volume vs 30D Avg Proportional Bar */}
-          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc] px-3.5 py-2.5 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-[10px] font-mono uppercase text-[#64748b]">Bid / Entry</div>
-                <div className="text-xs font-mono font-bold text-[#059669] tabular-nums mt-0.5">
-                  {activeFund.bidLabel}
-                </div>
-              </div>
-              <div className="h-6 w-px bg-[#e2e8f0]" />
-              <div className="text-right">
-                <div className="text-[10px] font-mono uppercase text-[#64748b]">Ask / Fee Tier</div>
-                <div className="text-xs font-mono font-bold text-[#1d4ed8] tabular-nums mt-0.5">
-                  {activeFund.askLabel}
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc] px-3.5 py-2.5 space-y-1.5">
-              <div className="flex items-center justify-between text-[10.5px] font-mono">
-                <span className="text-[#64748b]">
-                  Vol: <strong className="text-[#0f172a]">{activeFund.volumeLabel}</strong>
-                </span>
-                <span className="text-[#64748b]">
-                  30D Avg: <strong className="text-[#0f172a]">{activeFund.avgVolume30dLabel}</strong>
-                </span>
-              </div>
-              <div className="space-y-1">
-                <div className="h-1.5 w-full rounded-full bg-[#e2e8f0] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[#2563eb]"
-                    style={{ width: `${volBarPct}%` }}
-                  />
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-[#e2e8f0] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[#94a3b8]"
-                    style={{ width: `${avgVolBarPct}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Section Quick Jump Anchors */}
-        <div className="pt-2.5 border-t border-[#f1f5f9] flex flex-wrap items-center gap-1.5">
-          {jumpSections.map((sec) => (
-            <a
-              key={sec.id}
-              href={`#${sec.id}`}
-              className="px-2.5 py-1 rounded-[6px] bg-[#f8fafc] hover:bg-[#eff6ff] border border-[#e2e8f0] text-[11px] font-medium text-[#475569] hover:text-[#1d4ed8] transition-colors whitespace-nowrap"
-            >
-              {sec.label}
-            </a>
-          ))}
-        </div>
+        <button
+          type="button"
+          data-testid="individual-export-dossier-btn"
+          onClick={handleExportDossierJson}
+          className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-blue-500 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+        >
+          <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <span>Export Dossier JSON</span>
+        </button>
       </div>
+
+      {/* SUB-TAB 1: OVERVIEW & HOLDINGS (Live Chart + Real Trailing Returns + Profile + Top 10 Holdings) */}
+      {subTab === 'overview' && (
+        <div className="space-y-5">
+          {embeddedChart && (
+            <div data-testid="overview-embedded-chart">{embeddedChart}</div>
+          )}
+
+          <TerminalPeerAndPerformancePanel
+            analytics={analytics}
+            loading={analyticsLoading}
+            activeSymbol={activeFund.symbol}
+            currencyPrefix={currencyPrefix}
+            mode="performance"
+            onInspectPeer={onSelectInstrument}
+            onComparePeer={handlePeerCompareClick}
+          />
 
       {/* UNIFORM COMPREHENSIVE INSTRUMENT PROFILE: INCEPTION DATE, EXPENSE RATIO, ASSET ALLOCATION & TOP 10 HOLDINGS */}
       <section
         id="ind-profile-top10"
         data-testid="individual-section-uniform-profile"
-        className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs space-y-5"
+        className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[#e2e8f0]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-200 dark:border-slate-800">
           <div>
-            <h3 className="text-[15px] font-display font-bold text-[#0f172a] flex items-center gap-2">
-              <PieChart className="w-4 h-4 text-[#2563eb]" />
+            <h3 className="text-[15px] font-display font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <PieChart className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               <span>
-                Comprehensive Instrument Profile &amp; Top {uniformTop10Holdings.length} Holdings —{' '}
+                Portfolio Mandate &amp; Top {uniformTop10Holdings.length} Disclosed Holdings —{' '}
                 {activeFund.symbol}
               </span>
             </h3>
-            <p className="text-xs text-[#64748b] mt-0.5">
-              Uniform institutional profile (Inception Date, Expense Ratio, Asset Allocation Breakdown &amp; Leading Constituents) populated for every searchable ETF &amp; Mutual Fund
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Inception Date, Direct vs Regular Expense Ratio, Asset Allocation Split &amp; Leading Constituents
             </p>
           </div>
-          <span className="text-[11px] font-mono font-semibold text-[#1d4ed8] bg-[#eff6ff] border border-[#bfdbfe] px-2.5 py-1 rounded-[7px]">
+          <span className="text-[11px] font-mono font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 px-2.5 py-1 rounded-md tabular-nums">
             Top-{uniformTop10Holdings.length} Weight:{' '}
             {uniformTop10Holdings.reduce((acc, h) => acc + h.weightPct, 0).toFixed(1)}%
           </span>
@@ -676,7 +415,7 @@ export const TerminalIndividualAnalysisPanel: React.FC<
                 hydratedDossier?.ter_regular !== null &&
                 hydratedDossier?.ter_regular !== undefined
                   ? `Dir ${hydratedDossier.ter_direct.toFixed(2)}% · Reg ${hydratedDossier.ter_regular.toFixed(2)}%`
-                  : activeFund.askLabel,
+                  : 'Annual net expense ratio',
             },
             {
               label: 'Assets Under Mgmt',
@@ -837,8 +576,11 @@ export const TerminalIndividualAnalysisPanel: React.FC<
           </div>
         </div>
       </section>
+        </div>
+      )}
 
-      {/* ROW 1: 1. NEWS + 2. KEY STATS */}
+      {/* SUB-TAB 4 (Part A): FACTSHEET NEWS & KEY STATS */}
+      {subTab === 'factsheet' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* 1. News */}
         <section
@@ -1018,12 +760,43 @@ export const TerminalIndividualAnalysisPanel: React.FC<
           </div>
         </section>
       </div>
+      )}
+
+      {/* SUB-TAB 3: RISK, ROLLING RETURNS & SEBI 2026 STRESS TEST */}
+      {subTab === 'risk' && (
+        <div className="space-y-5">
+          {/* WAVE 6: SEBI 2026 TAXONOMY COMPLIANCE & AMFI LIQUIDITY STRESS-TEST */}
+          <SebiStressTestCard
+            schemeCode={activeFund.amfiCode || activeFund.symbol}
+            schemeName={activeFund.name}
+            category={activeFund.subCategory || activeFund.category}
+            amc={activeFund.about?.issuer}
+            observedEquityPct={
+              uniformAllocation
+                .filter((a) => /equity/i.test(a.label))
+                .reduce((acc, a) => acc + a.pct, 0) || null
+            }
+          />
+
+          {/* WAVE 5: DAILY ROLLING RETURNS & SEBI INFORMATION RATIO ENGINE */}
+          <RollingReturnsPanel
+            symbol={activeFund.symbol}
+            instrumentName={activeFund.name}
+            assetClass={activeFund.category}
+            amfiSchemeCode={activeFund.amfiCode}
+            spotPrice={activeStock.price > 0 ? activeStock.price : activeFund.price}
+            annualReturnPct={expectedAnnualCagr}
+            volatilityPct={Math.max(
+              4,
+              Math.min(28, Math.abs(Number(activeFund.keyStats?.maxDrawdown3YPct ?? 16)) * 0.72)
+            )}
+          />
 
       {/* ROW 2: 3. RISK-ADJUSTED VALIDATION RATIOS */}
       <section
         id="ind-risk"
         data-testid="individual-section-risk-ratios"
-        className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs"
+        className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-[#e2e8f0]">
           <div>
@@ -1226,63 +999,27 @@ export const TerminalIndividualAnalysisPanel: React.FC<
         currencySymbol={activeFund.currency === 'USD' ? '$' : '₹'}
         onOpenBacktest={onOpenBacktest}
       />
+        </div>
+      )}
 
-      {/* WAVE 5: DAILY ROLLING RETURNS & SEBI INFORMATION RATIO ENGINE */}
-      <RollingReturnsPanel
-        symbol={activeFund.symbol}
-        instrumentName={activeFund.name}
-        assetClass={activeFund.category}
-        amfiSchemeCode={activeFund.amfiCode}
-        spotPrice={activeStock.price > 0 ? activeStock.price : activeFund.price}
-        annualReturnPct={expectedAnnualCagr}
-        volatilityPct={Math.max(
-          4,
-          Math.min(28, Math.abs(Number(activeFund.keyStats?.maxDrawdown3YPct ?? 16)) * 0.72)
-        )}
-      />
-
-      {/* WAVE 6: SEBI 2026 TAXONOMY COMPLIANCE & AMFI LIQUIDITY STRESS-TEST */}
-      <SebiStressTestCard
-        schemeCode={activeFund.amfiCode || activeFund.symbol}
-        schemeName={activeFund.name}
-        category={activeFund.subCategory || activeFund.category}
-        amc={activeFund.about?.issuer}
-        observedEquityPct={
-          uniformAllocation
-            .filter((a) => /equity/i.test(a.label))
-            .reduce((acc, a) => acc + a.pct, 0) || null
-        }
-      />
-
-      {/* ROW 4: 8. OPTIONS VOLUME BY EXPIRATION + 9. OPTIONS OPEN INTEREST BY EXPIRATION */}
-      <div
-        id="ind-options"
-        data-testid="individual-section-options"
-        className="grid grid-cols-1 lg:grid-cols-2 gap-5"
-      >
-        <section className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs">
-          <OptionsExpirationBarChart
-            title={`Options Volume by Expiration — ${activeFund.symbol}`}
-            data={activeFund.optionsVolume}
-            note={activeFund.optionsNote}
-            testId="individual-options-volume-chart"
+      {/* SUB-TAB 2: CATEGORY PEERS, COST BENCHMARKING & SIP FEE-DRAG SIMULATOR */}
+      {subTab === 'peers' && (
+        <div className="space-y-5">
+          <TerminalPeerAndPerformancePanel
+            analytics={analytics}
+            loading={analyticsLoading}
+            activeSymbol={activeFund.symbol}
+            currencyPrefix={currencyPrefix}
+            mode="peers"
+            onInspectPeer={onSelectInstrument}
+            onComparePeer={handlePeerCompareClick}
           />
-        </section>
-        <section className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs">
-          <OptionsExpirationBarChart
-            title={`Options Open Interest by Expiration — ${activeFund.symbol}`}
-            data={activeFund.optionsOpenInterest}
-            note={activeFund.optionsNote}
-            testId="individual-options-oi-chart"
-          />
-        </section>
-      </div>
 
-      {/* ROW 5: 10. INTERACTIVE SIP + LUMPSUM + TER FEE-DRAG + REAL INFLATION WEALTH SIMULATOR */}
+      {/* INTERACTIVE SIP + LUMPSUM + TER FEE-DRAG + REAL INFLATION WEALTH SIMULATOR */}
       <section
         id="ind-simulator"
         data-testid="individual-section-wealth-simulator"
-        className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs space-y-5"
+        className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[#e2e8f0]">
           <div>
@@ -1493,85 +1230,16 @@ export const TerminalIndividualAnalysisPanel: React.FC<
           </div>
         </div>
       </section>
+        </div>
+      )}
 
-      {/* ROW 6: 11. COMMUNITY POSTS + 12. SECTOR DISTRIBUTION */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section
-          id="ind-community"
-          data-testid="individual-section-community"
-          className="lg:col-span-7 rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs"
-        >
-          <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[#e2e8f0]">
-            <div>
-              <h3 className="text-[15px] font-display font-bold text-[#0f172a] flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-[#2563eb]" />
-                <span>Community Posts — {activeFund.symbol}</span>
-              </h3>
-              <p className="text-xs text-[#64748b] mt-0.5">
-                Peer analyst commentary, tail-risk discussions, and quarterly mandate checks
-              </p>
-            </div>
-            <span className="text-[11px] font-mono text-[#64748b]">
-              {communityPosts.length} verified notes
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            {communityPosts.map((post) => {
-              const voted = Boolean(upvotedIds[post.id]);
-              return (
-                <article
-                  key={post.id}
-                  className="rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc] p-3.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-semibold text-[#0f172a]">{post.author}</span>
-                      <span className="text-[#64748b]">· {post.role}</span>
-                      <span className="text-[10.5px] font-mono text-[#94a3b8]">
-                        {post.timestamp}
-                      </span>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-semibold ${
-                        post.stance === 'Bullish'
-                          ? 'bg-[#ecfdf5] text-[#047857]'
-                          : post.stance === 'Cautious'
-                            ? 'bg-[#fef2f2] text-[#b91c1c]'
-                            : 'bg-[#f1f5f9] text-[#475569]'
-                      }`}
-                    >
-                      {post.stance}
-                    </span>
-                  </div>
-                  <h4 className="text-sm font-semibold text-[#0f172a] mb-1">{post.title}</h4>
-                  <p className="text-xs text-[#475569] leading-relaxed">{post.body}</p>
-                  <div className="mt-2.5 flex items-center justify-end">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setUpvotedIds((prev) => ({ ...prev, [post.id]: !prev[post.id] }))
-                      }
-                      className={`px-2.5 py-1 rounded-[6px] border text-[11px] font-mono inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                        voted
-                          ? 'bg-[#eff6ff] border-[#93c5fd] text-[#1d4ed8] font-bold'
-                          : 'bg-white border-[#e2e8f0] text-[#475569] hover:border-[#cbd5e1]'
-                      }`}
-                    >
-                      <ThumbsUp className="w-3 h-3" />
-                      <span>{post.upvotes + (voted ? 1 : 0)}</span>
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-
+      {/* SUB-TAB 4 (Part B): SECTOR DISTRIBUTION, ABOUT/ISIN & DEEP ANALYTICS */}
+      {subTab === 'factsheet' && (
+        <div className="space-y-5">
         <section
           id="ind-sectors"
           data-testid="individual-section-sectors"
-          className="lg:col-span-5 rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs flex flex-col justify-between"
+          className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between"
         >
           <div>
             <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[#e2e8f0]">
@@ -1644,16 +1312,15 @@ export const TerminalIndividualAnalysisPanel: React.FC<
             </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-[#f1f5f9] flex items-center justify-between text-[11px] font-mono text-[#64748b]">
+          <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
             <span>Top Sector: {intel.sectorHeatmap[0]?.sector || activeFund.category}</span>
-            <span className="font-bold text-[#0f172a]">
+            <span className="font-bold text-slate-900 dark:text-slate-100">
               {intel.sectorHeatmap[0]?.weightPct.toFixed(1) ?? '100.0'}% weight
             </span>
           </div>
         </section>
-      </div>
 
-      {/* ROW 7: 13. ABOUT & INSTITUTIONAL METADATA (ISIN, CUSIP/AMFI, FIGI, CFI, Issuer, Mandate) */}
+      {/* ROW 7: ABOUT & INSTITUTIONAL METADATA (ISIN, AMFI, FIGI, CFI, Issuer, Mandate) */}
       <section
         id="ind-about"
         data-testid="individual-section-about"
@@ -1765,14 +1432,16 @@ export const TerminalIndividualAnalysisPanel: React.FC<
         </div>
       </section>
 
-      {/* ROW 8: 14-16. FUND MANAGER + VALIDATION RATIOS & RETURN ON AVERAGE + HEAT MAP + BULL & BEAR CASE */}
+      {/* ROW 8: FUND MANAGER + VALIDATION RATIOS & HEAT MAP */}
       <div
         id="ind-deep"
         data-testid="individual-section-deep-analytics"
-        className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs"
+        className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"
       >
         <FundDeepAnalyticsPanels fund={activeFund} />
       </div>
+        </div>
+      )}
     </div>
   );
 };
