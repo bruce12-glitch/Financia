@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Pause, Play } from 'lucide-react';
+import { MeadowGrass3D } from './MeadowGrass3D';
 
 interface AlpineAuthCanvasProps {
   compact?: boolean;
@@ -45,32 +46,41 @@ export const AlpineAuthCanvas: React.FC<AlpineAuthCanvasProps> = ({ compact = fa
     <div
       data-testid="alpine-auth-canvas"
       data-animation-paused={paused ? 'true' : 'false'}
-      className="relative w-full h-full rounded-[14px] overflow-hidden select-none bg-[#0A3D78]"
+      className="relative w-full h-full rounded-[14px] overflow-hidden select-none bg-gradient-to-b from-[#0A53A4] via-[#4691CF] to-[#2B5320]"
     >
-      {/* Pure Unobstructed Photorealistic Sunlit Alpine Astronaut Scene */}
+      {/* 1. Photorealistic Sunlit Alpine Astronaut Scene */}
       {!imgFailed && (
         <img
           src={astronautSrc}
           alt="Astronaut sitting peacefully in a sunlit daisy meadow gazing out over alpine peaks"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
-          className={`absolute inset-0 w-full h-full object-cover object-[42%_52%] transition-transform duration-1000 ease-out will-change-transform ${
+          className={`absolute inset-0 w-full h-full object-cover object-[42%_48%] transition-transform duration-1000 ease-out will-change-transform ${
             paused ? 'scale-100' : 'animate-meadow-breathe'
           }`}
         />
       )}
 
-      {/* Measured Editorial Contrast Scrim — Top Sky Legibility & Soft Bottom Grounding */}
+      {/* 2. Measured Editorial Contrast Scrim — Top Sky Legibility & Warm Sunlit Sheen */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-[2]"
         style={{
           background:
-            'linear-gradient(180deg, rgba(6, 28, 62, 0.42) 0%, rgba(6, 28, 62, 0.12) 26%, transparent 56%, rgba(8, 20, 12, 0.45) 100%)',
+            'radial-gradient(ellipse 64% 52% at 90% 14%, rgba(255, 248, 224, 0.22) 0%, transparent 70%), linear-gradient(180deg, rgba(6, 28, 62, 0.42) 0%, rgba(6, 28, 62, 0.10) 26%, transparent 58%, rgba(12, 28, 12, 0.34) 100%)',
         }}
       />
 
-      {/* Top Editorial Signature Headline */}
+      {/* 3. Real-Time Three.js 3D Swaying Foreground Meadow Grass, Daisies & Golden Pollen */}
+      <MeadowGrass3D paused={paused} />
+
+      {/* 4. Subtle Lower-Edge Grounding for Bottom Caption Legibility */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-20 z-[5] bg-gradient-to-t from-[#0D1E0B]/60 via-[#132910]/18 to-transparent"
+      />
+
+      {/* 5. Top Editorial Signature Headline */}
       <div className="relative z-10 pt-10 md:pt-12 px-8 text-center pointer-events-none">
         <h2
           className="font-display font-bold text-white tracking-[-0.025em] [text-wrap:balance] drop-shadow-[0_2px_16px_rgba(6,28,62,0.48)]"
@@ -83,18 +93,18 @@ export const AlpineAuthCanvas: React.FC<AlpineAuthCanvasProps> = ({ compact = fa
         </p>
       </div>
 
-      {/* Subtle Bottom-Left Caption + Bottom-Right Motion Toggle */}
+      {/* 6. Subtle Bottom-Left Caption + Bottom-Right 3D Motion Toggle */}
       <div className="absolute inset-x-0 bottom-0 z-20 px-6 pb-5 flex items-end justify-between gap-4">
-        <div className="text-[11.5px] font-mono text-white/80 tracking-wide pointer-events-none drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]">
+        <div className="text-[11.5px] font-mono text-white/85 tracking-wide pointer-events-none drop-shadow-[0_1px_6px_rgba(0,0,0,0.75)]">
           11,500+ AMFI Schemes · Strictly Non-Advisory Analytics
         </div>
 
         <button
           type="button"
           onClick={() => setPaused((prev) => !prev)}
-          aria-label={paused ? 'Play subtle motion' : 'Pause subtle motion'}
+          aria-label={paused ? 'Play 3D meadow grass animation' : 'Pause 3D meadow grass animation'}
           aria-pressed={paused}
-          className="w-8 h-8 rounded-[8px] bg-[#0B1726]/75 hover:bg-[#0B1726]/95 border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="w-8 h-8 rounded-[8px] bg-[#0B1726]/80 hover:bg-[#0B1726]/95 border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
         >
           {paused ? <Play className="w-3.5 h-3.5 fill-white" /> : <Pause className="w-3.5 h-3.5" />}
         </button>
