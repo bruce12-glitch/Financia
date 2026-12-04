@@ -15,6 +15,13 @@ import {
   syncCatalogFromAmfiNavAll,
 } from '../services/liveNavSyncService.ts';
 import { NavDatabaseService } from '../services/navDatabaseService.ts';
+import {
+  computeCostAnalysis,
+  computePeerCohortBenchmark,
+  computeRiskMetricsFromNav,
+  computeTrailingReturns,
+  fetchLiveNavHistory,
+} from '../services/terminalAnalyticsService.ts';
 import { FinanciaMutualFundDatabase, TerminalSchemeRecord } from './database.ts';
 
 export interface UniformFundHolding {
@@ -186,7 +193,7 @@ function estimateObservedEquityPct(raw: TerminalSchemeRecord | null): number | n
 
 export function createV1Router(
   mfDb: FinanciaMutualFundDatabase,
-  _navDb?: NavDatabaseService | null
+  navDb?: NavDatabaseService | null
 ): Router {
   const router = Router();
 
@@ -250,6 +257,110 @@ export function createV1Router(
   router.post('/catalog/sync-amfi', async (_req, res) => {
     const result = await syncCatalogFromAmfiNavAll(mfDb);
     res.json(result);
+  });
+
+  router.get('/funds/:code/analytics', async (req, res) => {
+    const code = String(req.params.code || '').trim();
+    if (!code || !SCHEME_CODE_PATTERN.test(code)) {
+      res.status(400).json({ error: 'Valid scheme code is required.' });
+      return;
+    }
+
+    const raw = mfDb.getTerminalFundDossier(code);
+    if (!raw) {
+      res.status(404).json({ error: 'Instrument not found in terminal catalog.' });
+      return;
+    }
+
+    const cacheKey = `amfi:analytics:${raw.scheme_code.toUpperCase()}`;
+    const result = await marketApiGateway.getOrFetch({
+      key: cacheKey,
+      provider: 'terminal-analytics-engine',
+      softTtlMs: 60_000,
+      hardTtlMs: 600_000,
+      fetcher: async () => {
+        const history = await fetchLiveNavHistory(raw.scheme_code, navDb ?? null, {
+          catalogFallback: { nav: raw.nav, navDate: raw.nav_date },
+        });
+
+        const trailingReturns = computeTrailingReturns(history.fullSeries, {
+          cagr1y: raw.cagr_1y ?? null,
+          cagr3y: raw.cagr_3y ?? null,
+          cagr5y: raw.cagr_5y ?? null,
+        });
+
+        const riskMetrics = computeRiskMetricsFromNav(history.fullSeries, {
+          fallbackSharpe: raw.sharpe ?? null,
+          fallbackMaxDrawdown: raw.max_drawdown ?? null,
+        });
+
+        const costAnalysis = computeCostAnalysis(raw.ter_direct, raw.ter_regular);
+
+        const cohort = mfDb.getCategoryPeerCohort(raw, 8);
+        const peerBenchmark = computePeerCohortBenchmark(
+          raw,
+          cohort,
+          trailingReturns.y3CagrPct,
+          riskMetrics.sharpeRatio
+        );
+
+        const sebi2026 = classifySebi2026Scheme({
+          schemeName: raw.scheme_name,
+          category: raw.sebi_2026_category ?? raw.sub_category ?? raw.asset_class,
+          amc: raw.amc,
+          observedEquityPct: estimateObservedEquityPct(raw),
+          lifecycleMaturityYear: raw.lifecycle_maturity_year ?? null,
+        });
+
+        const latestPt =
+          history.fullSeries.length > 0
+            ? history.fullSeries[history.fullSeries.length - 1]
+            : null;
+        const prevPt =
+          history.fullSeries.length >= 2
+            ? history.fullSeries[history.fullSeries.length - 2]
+            : null;
+        const latestNav = latestPt?.nav ?? raw.nav;
+        const latestNavDate = latestPt?.date ?? raw.nav_date;
+        const dayChange =
+          latestPt && prevPt ? Number((latestPt.nav - prevPt.nav).toFixed(4)) : null;
+
+        return {
+          schemeCode: raw.scheme_code,
+          schemeName: raw.scheme_name,
+          amc: raw.amc,
+          isin: raw.isin,
+          instrumentType: raw.instrument_type,
+          assetClass: raw.asset_class,
+          subCategory: raw.sub_category,
+          planType: raw.plan_type,
+          optionType: raw.option_type,
+          latestNav,
+          latestNavDate,
+          dayChange,
+          dayChangePct: trailingReturns.d1Pct,
+          historySource: history.source,
+          navHistory: history.chartSeries,
+          trailingReturns,
+          riskMetrics,
+          costAnalysis,
+          peerBenchmark,
+          sebi2026,
+          hygiene: {
+            status: raw.hygiene_status ?? 'verified_live',
+            reason: raw.hygiene_reason ?? 'Active NAV verified against latest AMFI feed',
+            latestNavDate: raw.latest_nav_date ?? latestNavDate,
+            businessDaysStale: raw.business_days_stale ?? 0,
+          },
+        };
+      },
+    });
+
+    res.json({
+      ...result.data,
+      cacheStatus: result.cacheStatus,
+      updatedAtUtc: result.updatedAtUtc,
+    });
   });
 
   router.get('/funds/:code/stress-test', (req, res) => {

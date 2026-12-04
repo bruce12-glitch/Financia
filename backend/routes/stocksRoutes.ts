@@ -66,7 +66,6 @@ export function createStocksRouter(
       twelveData: Boolean(process.env.TWELVE_DATA_API_KEY),
       marketstack: Boolean(process.env.MARKETSTACK_API_KEY),
       finnhub: Boolean(process.env.FINNHUB_API_KEY),
-      alpaca: Boolean(process.env.ALPACA_KEY_ID && process.env.ALPACA_SECRET_KEY),
       alphaVantage: Boolean(process.env.ALPHA_VANTAGE_API_KEY),
       apiNinjas: Boolean(process.env.API_NINJAS_KEY),
       fmp: Boolean(process.env.FMP_API_KEY),
@@ -93,7 +92,7 @@ export function createStocksRouter(
       mode: Object.values(configuredKeys).some(Boolean)
         ? 'live-upstream-configured'
         : 'plug-and-play-public-feeds',
-      persistence: 'file-backed-json',
+      persistence: 'sqlite-wal',
       navDatabase: navDbStatus
         ? {
             connected: navDbStatus.connected,
@@ -129,31 +128,6 @@ export function createStocksRouter(
           const data = (await fhRes.json()) as { c?: number };
           if (typeof data.c === 'number' && data.c > 0) {
             res.json({ provider: 'finnhub', symbol, ...data });
-            return;
-          }
-        }
-      } catch {
-        // Fallback cleanly
-      }
-    }
-
-    const alpacaKeyId = process.env.ALPACA_KEY_ID || process.env.ALPACA_API_KEY || '';
-    const alpacaSecretKey = process.env.ALPACA_SECRET_KEY || process.env.ALPACA_API_SECRET || '';
-    if (alpacaKeyId && alpacaSecretKey) {
-      try {
-        const alpRes = await fetchWithTimeout(
-          `https://data.alpaca.markets/v2/stocks/${encodeURIComponent(symbol)}/trades/latest`,
-          {
-            headers: {
-              'APCA-API-KEY-ID': alpacaKeyId,
-              'APCA-API-SECRET-KEY': alpacaSecretKey,
-            },
-          }
-        );
-        if (alpRes.ok) {
-          const alpJson = (await alpRes.json()) as { trade?: { p?: number } };
-          if (alpJson.trade?.p) {
-            res.json({ provider: 'alpaca', symbol, c: alpJson.trade.p });
             return;
           }
         }

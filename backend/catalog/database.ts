@@ -115,6 +115,18 @@ export interface HoldingRow {
   weight_pct: number;
 }
 
+export interface CategoryPeerCohort {
+  subCategory: string;
+  cohortSize: number;
+  terValues: number[];
+  cagr1yValues: number[];
+  cagr3yValues: number[];
+  cagr5yValues: number[];
+  sharpeValues: number[];
+  drawdownValues: number[];
+  peers: TerminalSchemeRecord[];
+}
+
 export class FinanciaMutualFundDatabase {
   private readonly db: Database.Database;
   private readonly dbPath: string;
@@ -1414,6 +1426,170 @@ export class FinanciaMutualFundDatabase {
     return this.db
       .prepare('SELECT * FROM scheme_holdings WHERE scheme_code = ? ORDER BY rank ASC LIMIT 25')
       .all(schemeCode) as HoldingRow[];
+  }
+
+  public getCategoryPeerCohort(
+    scheme: TerminalSchemeRecord,
+    limit = 8
+  ): CategoryPeerCohort {
+    const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)));
+    const rawSubCategory = (scheme.sub_category || scheme.asset_class || 'Flexi Cap').trim();
+    const planType = (scheme.plan_type || '').trim();
+    const optionType = (scheme.option_type || '').trim();
+
+    // Canonical SEBI sub-category keyword map so core-seeded generic labels
+    // (e.g. "Direct Equity Mutual Fund") align with the 11,500+ hydrated AMFI schemes.
+    const combinedText = `${rawSubCategory} ${scheme.scheme_name || ''}`.toLowerCase();
+    const CANONICAL_RULES: Array<{ regex: RegExp; label: string; like: string }> = [
+      { regex: /flexi[\s-]*cap/, label: 'Flexi Cap Fund', like: '%flexi%cap%' },
+      { regex: /multi[\s-]*cap/, label: 'Multi Cap Fund', like: '%multi%cap%' },
+      { regex: /large\s*(?:&|and)\s*mid/, label: 'Large & Mid Cap Fund', like: '%large%mid%' },
+      { regex: /small[\s-]*cap/, label: 'Small Cap Fund', like: '%small%cap%' },
+      { regex: /mid[\s-]*cap/, label: 'Mid Cap Fund', like: '%mid%cap%' },
+      { regex: /large[\s-]*cap/, label: 'Large Cap Fund', like: '%large%cap%' },
+      { regex: /\belss\b|tax\s*sav/, label: 'ELSS', like: '%elss%' },
+      { regex: /\bcontra\b/, label: 'Contra Fund', like: '%contra%' },
+      { regex: /dividend\s*yield/, label: 'Dividend Yield Fund', like: '%dividend yield%' },
+      { regex: /\bfocused\b/, label: 'Focused Fund', like: '%focused%' },
+      { regex: /\bvalue\b/, label: 'Value Fund', like: '%value%' },
+      { regex: /aggressive\s*hybrid|equity\s*hybrid/, label: 'Aggressive Hybrid Fund', like: '%aggressive hybrid%' },
+      { regex: /balanced\s*advantage|dynamic\s*asset/, label: 'Balanced Advantage Fund', like: '%balanced advantage%' },
+      { regex: /multi[\s-]*asset/, label: 'Multi Asset Allocation', like: '%multi%asset%' },
+      { regex: /\barbitrage\b/, label: 'Arbitrage Fund', like: '%arbitrage%' },
+      { regex: /\bliquid\b/, label: 'Liquid Fund', like: '%liquid%' },
+      { regex: /\bovernight\b/, label: 'Overnight Fund', like: '%overnight%' },
+      { regex: /corporate\s*bond/, label: 'Corporate Bond Fund', like: '%corporate bond%' },
+      { regex: /\bgilt\b/, label: 'Gilt Fund', like: '%gilt%' },
+      { regex: /short\s*duration|short\s*term/, label: 'Short Duration Fund', like: '%short%duration%' },
+      { regex: /\bgold\b/, label: 'Gold ETF / Fund', like: '%gold%' },
+      { regex: /\bsilver\b/, label: 'Silver ETF / Fund', like: '%silver%' },
+      { regex: /\bindex\b|nifty\s*50|sensex/, label: 'Index Funds', like: '%index%' },
+      { regex: /sectoral|thematic/, label: 'Sectoral/Thematic', like: '%thematic%' },
+    ];
+
+    const matchedRule = CANONICAL_RULES.find((r) => r.regex.test(combinedText));
+    const displaySubCategory = matchedRule ? matchedRule.label : rawSubCategory;
+
+    const queryByPattern = (
+      matchPattern: string | null,
+      exactSub: string,
+      usePlan: boolean,
+      useOption: boolean
+    ): TerminalSchemeRecord[] => {
+      if (matchPattern) {
+        return this.db
+          .prepare(
+            `SELECT scheme_code, scheme_name, amc, plan_type, option_type, nav, nav_date,
+                    fund_aum_cr, ter_direct, ter_regular, cagr_1y, cagr_3y, cagr_5y,
+                    sharpe, max_drawdown
+             FROM fund_terminal_catalog
+             WHERE (LOWER(sub_category) = LOWER(?) OR LOWER(sub_category) LIKE ? OR LOWER(scheme_name) LIKE ?)
+               AND is_active = 1
+               AND COALESCE(hygiene_status, 'verified_live') != 'quarantined'
+               AND (? = '' OR LOWER(plan_type) = LOWER(?))
+               AND (? = '' OR LOWER(option_type) = LOWER(?))
+             ORDER BY CASE WHEN fund_aum_cr IS NULL THEN 1 ELSE 0 END,
+                      fund_aum_cr DESC,
+                      scheme_name ASC
+             LIMIT 500`
+          )
+          .all(
+            displaySubCategory,
+            matchPattern,
+            matchPattern,
+            usePlan ? planType : '',
+            usePlan ? planType : '',
+            useOption ? optionType : '',
+            useOption ? optionType : ''
+          ) as TerminalSchemeRecord[];
+      }
+
+      return this.db
+        .prepare(
+          `SELECT scheme_code, scheme_name, amc, plan_type, option_type, nav, nav_date,
+                  fund_aum_cr, ter_direct, ter_regular, cagr_1y, cagr_3y, cagr_5y,
+                  sharpe, max_drawdown
+           FROM fund_terminal_catalog
+           WHERE LOWER(sub_category) = LOWER(?)
+             AND is_active = 1
+             AND COALESCE(hygiene_status, 'verified_live') != 'quarantined'
+             AND (? = '' OR LOWER(plan_type) = LOWER(?))
+             AND (? = '' OR LOWER(option_type) = LOWER(?))
+           ORDER BY CASE WHEN fund_aum_cr IS NULL THEN 1 ELSE 0 END,
+                    fund_aum_cr DESC,
+                    scheme_name ASC
+           LIMIT 500`
+        )
+        .all(
+          exactSub,
+          usePlan ? planType : '',
+          usePlan ? planType : '',
+          useOption ? optionType : '',
+          useOption ? optionType : ''
+        ) as TerminalSchemeRecord[];
+    };
+
+    // Tiered fallback: exact plan+option -> same plan -> all plans in sub-category -> asset_class
+    let cohortRows = queryByPattern(matchedRule?.like ?? null, rawSubCategory, true, true);
+    if (cohortRows.length < 5) {
+      cohortRows = queryByPattern(matchedRule?.like ?? null, rawSubCategory, true, false);
+    }
+    if (cohortRows.length < 5) {
+      cohortRows = queryByPattern(matchedRule?.like ?? null, rawSubCategory, false, false);
+    }
+    if (cohortRows.length < 3 && scheme.asset_class) {
+      cohortRows = this.db
+        .prepare(
+          `SELECT scheme_code, scheme_name, amc, plan_type, option_type, nav, nav_date,
+                  fund_aum_cr, ter_direct, ter_regular, cagr_1y, cagr_3y, cagr_5y,
+                  sharpe, max_drawdown
+           FROM fund_terminal_catalog
+           WHERE LOWER(asset_class) = LOWER(?)
+             AND is_active = 1
+             AND COALESCE(hygiene_status, 'verified_live') != 'quarantined'
+             AND (? = '' OR LOWER(plan_type) = LOWER(?))
+           ORDER BY CASE WHEN fund_aum_cr IS NULL THEN 1 ELSE 0 END,
+                    fund_aum_cr DESC,
+                    scheme_name ASC
+           LIMIT 500`
+        )
+        .all(scheme.asset_class, planType, planType) as TerminalSchemeRecord[];
+    }
+
+    const terValues: number[] = [];
+    const cagr1yValues: number[] = [];
+    const cagr3yValues: number[] = [];
+    const cagr5yValues: number[] = [];
+    const sharpeValues: number[] = [];
+    const drawdownValues: number[] = [];
+
+    for (const r of cohortRows) {
+      const ter = r.ter_direct ?? r.ter_regular;
+      if (typeof ter === 'number' && Number.isFinite(ter) && ter > 0) terValues.push(ter);
+      if (typeof r.cagr_1y === 'number' && Number.isFinite(r.cagr_1y)) cagr1yValues.push(r.cagr_1y);
+      if (typeof r.cagr_3y === 'number' && Number.isFinite(r.cagr_3y)) cagr3yValues.push(r.cagr_3y);
+      if (typeof r.cagr_5y === 'number' && Number.isFinite(r.cagr_5y)) cagr5yValues.push(r.cagr_5y);
+      if (typeof r.sharpe === 'number' && Number.isFinite(r.sharpe)) sharpeValues.push(r.sharpe);
+      if (typeof r.max_drawdown === 'number' && Number.isFinite(r.max_drawdown)) {
+        drawdownValues.push(r.max_drawdown);
+      }
+    }
+
+    const peers = cohortRows
+      .filter((r) => r.scheme_code !== scheme.scheme_code)
+      .slice(0, safeLimit);
+
+    return {
+      subCategory: displaySubCategory,
+      cohortSize: cohortRows.length,
+      terValues,
+      cagr1yValues,
+      cagr3yValues,
+      cagr5yValues,
+      sharpeValues,
+      drawdownValues,
+      peers,
+    };
   }
 
   public findSchemeByIsinOrName(isin?: string | null, schemeName?: string | null): TerminalSchemeRecord | null {
