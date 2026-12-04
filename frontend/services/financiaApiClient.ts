@@ -153,14 +153,24 @@ export interface GlobalBenchmarkDossier {
 }
 
 /**
- * Fetches from the external DuckDB/FastAPI base URL when configured, with an automatic
- * fallback to the built-in Express /api/v1 route if the external server is offline.
+ * Queries the built-in same-origin Express + SQLite API (/api/v1/*) first (zero CORS,
+ * instant FTS5 over 11,500+ AMFI schemes), and falls back to an optional external
+ * VITE_FINANCIA_DB_API_URL server only if same-origin is unavailable.
  */
 async function fetchWithLocalFallback<T>(
   v1Path: string,
   init?: RequestInit
 ): Promise<T | null> {
   const normalizedPath = v1Path.startsWith('/') ? v1Path : `/${v1Path}`;
+
+  try {
+    const res = await fetch(`/api${normalizedPath}`, init);
+    if (res.ok) {
+      return (await res.json()) as T;
+    }
+  } catch {
+    // Fall through to optional external API_BASE_URL if configured
+  }
 
   if (API_BASE_URL) {
     try {
@@ -175,17 +185,11 @@ async function fetchWithLocalFallback<T>(
         return (await res.json()) as T;
       }
     } catch {
-      // External local FastAPI server not reachable; fall back to built-in Express SQLite API
+      return null;
     }
   }
 
-  try {
-    const res = await fetch(`/api${normalizedPath}`, init);
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export async function fetchTerminalCatalogStats(): Promise<TerminalDbStats | null> {
@@ -198,28 +202,86 @@ export async function fetchTerminalCatalogStats(): Promise<TerminalDbStats | nul
   }
 }
 
-export async function searchV1Funds(params: {
-  q: string;
+export interface V1PaginatedSearchResult {
+  items: V1SearchFundItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface V1LiveNavRefreshResponse {
+  schemeCode: string;
+  updated: boolean;
+  nav: number | null;
+  navDate: string | null;
+  source: 'mfapi_live' | 'amfi_navall' | 'sqlite_cached' | 'circuit_open';
+  reason?: string;
+}
+
+export async function searchV1FundsPaginated(params: {
+  q?: string;
   instrumentType?: string;
   category?: string;
+  planType?: string;
   activeOnly?: boolean;
   limit?: number;
-}): Promise<V1SearchFundItem[]> {
+  offset?: number;
+}): Promise<V1PaginatedSearchResult> {
   const sp = new URLSearchParams();
-  if (params.q.trim()) sp.set('q', params.q.trim());
+  if (params.q && params.q.trim()) sp.set('q', params.q.trim());
   if (params.instrumentType && params.instrumentType !== 'ALL') {
     sp.set('instrument_type', params.instrumentType);
   }
   if (params.category && params.category !== 'ALL') {
     sp.set('category', params.category);
   }
+  if (params.planType && params.planType !== 'ALL') {
+    sp.set('plan_type', params.planType);
+  }
   if (params.activeOnly) sp.set('active_only', 'true');
-  sp.set('limit', String(params.limit ?? 14));
+  const limit = params.limit ?? 25;
+  const offset = params.offset ?? 0;
+  sp.set('limit', String(limit));
+  sp.set('offset', String(offset));
 
-  const data = await fetchWithLocalFallback<{ items?: V1SearchFundItem[] }>(
-    `/v1/funds/search?${sp.toString()}`
+  const data = await fetchWithLocalFallback<{
+    items?: V1SearchFundItem[];
+    total?: number;
+    limit?: number;
+    offset?: number;
+  }>(`/v1/funds/search?${sp.toString()}`);
+
+  const items = Array.isArray(data?.items) ? data.items : [];
+  return {
+    items,
+    total: typeof data?.total === 'number' ? data.total : items.length,
+    limit: typeof data?.limit === 'number' ? data.limit : limit,
+    offset: typeof data?.offset === 'number' ? data.offset : offset,
+  };
+}
+
+export async function searchV1Funds(params: {
+  q: string;
+  instrumentType?: string;
+  category?: string;
+  planType?: string;
+  activeOnly?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<V1SearchFundItem[]> {
+  const res = await searchV1FundsPaginated(params);
+  return res.items;
+}
+
+export async function refreshV1FundNav(
+  schemeCode: string
+): Promise<V1LiveNavRefreshResponse | null> {
+  const clean = schemeCode.trim();
+  if (!clean) return null;
+  return fetchWithLocalFallback<V1LiveNavRefreshResponse>(
+    `/v1/funds/${encodeURIComponent(clean)}/refresh-nav`,
+    { method: 'POST' }
   );
-  return Array.isArray(data?.items) ? data.items : [];
 }
 
 export async function fetchV1FundDossier(
@@ -403,3 +465,62 @@ export async function deleteUserScreenerPreset<T>(
     return { ok: false, presets: [], error: 'Network error deleting screener preset.' };
   }
 }
+
+export interface V1PortfolioXrayPosition {
+  schemeCode: string;
+  marketValueInr: number;
+  schemeName?: string;
+  amc?: string;
+  category?: string;
+  expenseRatioPct?: number;
+}
+
+export interface V1PortfolioXrayResponse {
+  xray: import('../utils/portfolioXrayEngine').PortfolioXrayResult;
+  stressAlerts: Array<{
+    schemeCode: string;
+    schemeName: string;
+    assessment: import('../utils/sebiTaxonomyEngine').LiquidityStressAssessment;
+  }>;
+  sebi2026Audits: Array<{
+    schemeCode: string;
+    schemeName: string;
+    taxonomy: import('../utils/sebiTaxonomyEngine').Sebi2026TaxonomyResult;
+  }>;
+  missingSchemeCodes: string[];
+  generatedAtUtc: string;
+}
+
+export interface V1FundStressTestResponse {
+  available: boolean;
+  schemeCode: string;
+  schemeName: string;
+  category: string;
+  sebi2026: import('../utils/sebiTaxonomyEngine').Sebi2026TaxonomyResult;
+  stress: import('../utils/sebiTaxonomyEngine').SchemeLiquidityStressRecord | null;
+  assessment: import('../utils/sebiTaxonomyEngine').LiquidityStressAssessment | null;
+  reason: string | null;
+}
+
+export async function fetchPortfolioXray(payload: {
+  positions: V1PortfolioXrayPosition[];
+  passiveBenchmarkTerPct?: number;
+  assumedAnnualReturnPct?: number;
+}): Promise<V1PortfolioXrayResponse | null> {
+  return fetchWithLocalFallback<V1PortfolioXrayResponse>('/v1/portfolio/xray', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchFundStressTest(
+  schemeCode: string
+): Promise<V1FundStressTestResponse | null> {
+  const clean = schemeCode.trim();
+  if (!clean) return null;
+  return fetchWithLocalFallback<V1FundStressTestResponse>(
+    `/v1/funds/${encodeURIComponent(clean)}/stress-test`
+  );
+}
+

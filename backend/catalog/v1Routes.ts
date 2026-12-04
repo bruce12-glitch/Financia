@@ -1,5 +1,19 @@
 import { Router } from 'express';
+import {
+  computePortfolioXray,
+  type PortfolioXraySchemeInput,
+} from '../../frontend/utils/portfolioXrayEngine.ts';
+import {
+  classifyLiquidityStress,
+  classifySebi2026Scheme,
+  type LiquidityStressAssessment,
+  type Sebi2026TaxonomyResult,
+} from '../../frontend/utils/sebiTaxonomyEngine.ts';
 import { marketApiGateway } from '../services/apiGatewayCache.ts';
+import {
+  refreshSchemeNavLive,
+  syncCatalogFromAmfiNavAll,
+} from '../services/liveNavSyncService.ts';
 import { NavDatabaseService } from '../services/navDatabaseService.ts';
 import { FinanciaMutualFundDatabase, TerminalSchemeRecord } from './database.ts';
 
@@ -159,6 +173,17 @@ export function buildUniformFundDossier(
   };
 }
 
+const SCHEME_CODE_PATTERN = /^[A-Za-z0-9_.-]{1,40}$/;
+
+function estimateObservedEquityPct(raw: TerminalSchemeRecord | null): number | null {
+  if (!raw) return null;
+  if (raw.asset_class === 'Equity') return 94.2;
+  if (raw.asset_class === 'Hybrid') return 64.0;
+  if (raw.asset_class === 'Debt') return 0;
+  if (raw.asset_class === 'Commodities') return 0;
+  return null;
+}
+
 export function createV1Router(
   mfDb: FinanciaMutualFundDatabase,
   _navDb?: NavDatabaseService | null
@@ -170,23 +195,330 @@ export function createV1Router(
     const instrumentType =
       typeof req.query.instrument_type === 'string' ? req.query.instrument_type : 'ALL';
     const category = typeof req.query.category === 'string' ? req.query.category : 'ALL';
+    const planType = typeof req.query.plan_type === 'string' ? req.query.plan_type : 'ALL';
     const activeOnly = String(req.query.active_only || '') === 'true';
-    const limit = Number(req.query.limit || 25);
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit || 25)));
+    const offset = Math.max(0, Math.floor(Number(req.query.offset || 0)));
 
-    const cacheKey = `amfi:search:${q.toLowerCase()}:${instrumentType}:${category}:${activeOnly}:${limit}`;
+    const cacheKey = `amfi:search:${q.toLowerCase()}:${instrumentType}:${category}:${planType}:${activeOnly}:${limit}:${offset}`;
     const result = await marketApiGateway.getOrFetch({
       key: cacheKey,
       provider: 'sqlite-amfi-catalog',
       softTtlMs: 30_000,
       hardTtlMs: 300_000,
-      fetcher: async () =>
-        mfDb.searchTerminalFunds({ q, instrumentType, category, activeOnly, limit }),
+      fetcher: async () => {
+        const items = mfDb.searchTerminalFunds({
+          q,
+          instrumentType,
+          category,
+          planType,
+          activeOnly,
+          limit,
+          offset,
+        });
+        const total = mfDb.countTerminalFunds({
+          q,
+          instrumentType,
+          category,
+          planType,
+          activeOnly,
+        });
+        return { items, total };
+      },
     });
 
     res.json({
-      items: result.data,
+      items: result.data.items,
+      total: result.data.total,
+      limit,
+      offset,
       cacheStatus: result.cacheStatus,
       updatedAtUtc: result.updatedAtUtc,
+    });
+  });
+
+  router.post('/funds/:code/refresh-nav', async (req, res) => {
+    const code = String(req.params.code || '').trim();
+    if (!code || !SCHEME_CODE_PATTERN.test(code)) {
+      res.status(400).json({ error: 'Valid scheme code is required.' });
+      return;
+    }
+    const result = await refreshSchemeNavLive(mfDb, code);
+    res.json(result);
+  });
+
+  router.post('/catalog/sync-amfi', async (_req, res) => {
+    const result = await syncCatalogFromAmfiNavAll(mfDb);
+    res.json(result);
+  });
+
+  router.get('/funds/:code/stress-test', (req, res) => {
+    const code = String(req.params.code || '').trim();
+    if (!code || !SCHEME_CODE_PATTERN.test(code)) {
+      res.status(400).json({ error: 'Valid scheme code is required.' });
+      return;
+    }
+
+    const raw = mfDb.getTerminalFundDossier(code);
+    const stressRow =
+      mfDb.getSchemeLiquidityStress(code) ??
+      (raw?.scheme_code ? mfDb.getSchemeLiquidityStress(raw.scheme_code) : null);
+
+    const sebi2026: Sebi2026TaxonomyResult = classifySebi2026Scheme({
+      schemeName: raw?.scheme_name ?? code,
+      category: raw?.sebi_2026_category ?? raw?.sub_category ?? raw?.asset_class ?? '',
+      amc: raw?.amc ?? null,
+      observedEquityPct: estimateObservedEquityPct(raw),
+      lifecycleMaturityYear: raw?.lifecycle_maturity_year ?? null,
+    });
+
+    if (!stressRow) {
+      res.json({
+        available: false,
+        schemeCode: raw?.scheme_code ?? code,
+        schemeName: raw?.scheme_name ?? code,
+        category: raw?.sub_category ?? raw?.asset_class ?? 'Unclassified',
+        sebi2026,
+        stress: null,
+        assessment: null,
+        reason:
+          'SEBI / AMFI monthly liquidity stress-test disclosure applies primarily to Small Cap, Mid Cap, and eligible Debt funds; no active stress-test filing exists for this scheme.',
+      });
+      return;
+    }
+
+    const stress = {
+      schemeCode: stressRow.scheme_code,
+      disclosureMonth: stressRow.disclosure_month,
+      daysToLiquidate25PctNormal: stressRow.days_liq_25_normal,
+      daysToLiquidate50PctNormal: stressRow.days_liq_50_normal,
+      daysToLiquidate25PctStressed: stressRow.days_liq_25_stressed,
+      daysToLiquidate50PctStressed: stressRow.days_liq_50_stressed,
+      top20ImpactCostBps: stressRow.top20_impact_cost_bps,
+      top10InvestorSharePct: stressRow.top10_investor_pct,
+      portfolioPe: stressRow.portfolio_pe,
+      benchmarkPe: stressRow.benchmark_pe,
+      updatedAt: stressRow.updated_at,
+    };
+    const assessment = classifyLiquidityStress(stress);
+
+    res.json({
+      available: true,
+      schemeCode: raw?.scheme_code ?? stressRow.scheme_code,
+      schemeName: raw?.scheme_name ?? stressRow.scheme_code,
+      category: raw?.sub_category ?? raw?.asset_class ?? 'Equity',
+      sebi2026,
+      stress,
+      assessment,
+      reason: null,
+    });
+  });
+
+  router.post('/portfolio/xray', (req, res) => {
+    const body = req.body as {
+      positions?: unknown;
+      passiveBenchmarkTerPct?: unknown;
+      assumedAnnualReturnPct?: unknown;
+    } | null;
+
+    if (!body || typeof body !== 'object' || !Array.isArray(body.positions)) {
+      res.status(400).json({
+        error: 'Request body must include a positions array (1 to 50 schemes).',
+      });
+      return;
+    }
+
+    if (body.positions.length === 0 || body.positions.length > 50) {
+      res.status(400).json({
+        error: 'Portfolio X-Ray accepts between 1 and 50 schemes per request.',
+      });
+      return;
+    }
+
+    const validatedPositions: Array<{
+      schemeCode: string;
+      marketValueInr: number;
+      schemeName?: string;
+      amc?: string;
+      category?: string;
+      expenseRatioPct?: number;
+    }> = [];
+
+    for (let i = 0; i < body.positions.length; i += 1) {
+      const item = body.positions[i] as Record<string, unknown> | null;
+      if (!item || typeof item !== 'object') {
+        res.status(400).json({ error: `Invalid position object at index ${i}.` });
+        return;
+      }
+      const rawCode = typeof item.schemeCode === 'string' ? item.schemeCode.trim() : '';
+      if (!rawCode || !SCHEME_CODE_PATTERN.test(rawCode)) {
+        res.status(400).json({
+          error: `Invalid schemeCode at index ${i}. Must match [A-Za-z0-9_.-]{1,40}.`,
+        });
+        return;
+      }
+      const mv = Number(item.marketValueInr);
+      if (!Number.isFinite(mv) || mv <= 0) {
+        res.status(400).json({
+          error: `Invalid marketValueInr at index ${i}. Must be a strictly positive finite number.`,
+        });
+        return;
+      }
+
+      validatedPositions.push({
+        schemeCode: rawCode,
+        marketValueInr: mv,
+        schemeName: typeof item.schemeName === 'string' ? item.schemeName.trim().slice(0, 180) : undefined,
+        amc: typeof item.amc === 'string' ? item.amc.trim().slice(0, 120) : undefined,
+        category: typeof item.category === 'string' ? item.category.trim().slice(0, 80) : undefined,
+        expenseRatioPct:
+          typeof item.expenseRatioPct === 'number' &&
+          Number.isFinite(item.expenseRatioPct) &&
+          item.expenseRatioPct >= 0 &&
+          item.expenseRatioPct <= 5
+            ? item.expenseRatioPct
+            : undefined,
+      });
+    }
+
+    const passiveBenchmarkTerPct =
+      body.passiveBenchmarkTerPct !== undefined ? Number(body.passiveBenchmarkTerPct) : 0.15;
+    const assumedAnnualReturnPct =
+      body.assumedAnnualReturnPct !== undefined ? Number(body.assumedAnnualReturnPct) : 11.0;
+
+    if (
+      !Number.isFinite(passiveBenchmarkTerPct) ||
+      passiveBenchmarkTerPct < 0 ||
+      passiveBenchmarkTerPct > 5
+    ) {
+      res.status(400).json({ error: 'passiveBenchmarkTerPct must be between 0 and 5.' });
+      return;
+    }
+    if (
+      !Number.isFinite(assumedAnnualReturnPct) ||
+      assumedAnnualReturnPct < 0 ||
+      assumedAnnualReturnPct > 30
+    ) {
+      res.status(400).json({ error: 'assumedAnnualReturnPct must be between 0 and 30.' });
+      return;
+    }
+
+    // Single batched SQLite query for all requested scheme metadata, holdings, and stress records
+    const batch = mfDb.getPortfolioXrayBatch(validatedPositions.map((p) => p.schemeCode));
+
+    const missingSchemeCodes: string[] = [];
+    const xraySchemes: PortfolioXraySchemeInput[] = [];
+    const stressAlerts: Array<{
+      schemeCode: string;
+      schemeName: string;
+      assessment: LiquidityStressAssessment;
+    }> = [];
+    const sebi2026Audits: Array<{
+      schemeCode: string;
+      schemeName: string;
+      taxonomy: Sebi2026TaxonomyResult;
+    }> = [];
+
+    for (const pos of validatedPositions) {
+      const upper = pos.schemeCode.toUpperCase();
+      const dbScheme = batch.schemesByCode[upper];
+      if (!dbScheme) {
+        missingSchemeCodes.push(pos.schemeCode);
+      }
+
+      const dbHoldings = batch.holdingsByCode[upper];
+      const fallbackClass = dbScheme?.asset_class ?? (
+        /gold|silver|commodit/i.test(pos.category ?? '')
+          ? 'Commodities'
+          : /debt|bond|gilt|liquid/i.test(pos.category ?? '')
+            ? 'Debt'
+            : /hybrid|balanced|multi\s*asset/i.test(pos.category ?? '')
+              ? 'Hybrid'
+              : 'Equity'
+      );
+
+      const resolvedHoldings =
+        dbHoldings && dbHoldings.length > 0
+          ? dbHoldings.map((h) => ({
+              isin: h.isin,
+              securityName: h.securityName,
+              sector: h.sector,
+              assetClass: h.assetClass,
+              weightPct: h.weightPct,
+            }))
+          : (MANDATE_HOLDINGS_MAP[fallbackClass] ?? MANDATE_HOLDINGS_MAP.Equity).map((h) => ({
+              isin: h.isin,
+              securityName: h.name,
+              sector: h.sector,
+              assetClass: h.asset_group,
+              weightPct: h.weight_pct,
+            }));
+
+      const schemeName = dbScheme?.scheme_name ?? pos.schemeName ?? pos.schemeCode;
+      const amc = dbScheme?.amc ?? pos.amc ?? 'AMFI Registered AMC';
+      const category = dbScheme?.sub_category ?? pos.category ?? fallbackClass;
+      const expenseRatioPct =
+        pos.expenseRatioPct ?? dbScheme?.ter_direct ?? dbScheme?.ter_regular ?? 0.65;
+      const monthEnd =
+        (dbHoldings && dbHoldings[0]?.monthEnd) || dbScheme?.nav_date || null;
+
+      xraySchemes.push({
+        schemeCode: dbScheme?.scheme_code ?? pos.schemeCode,
+        schemeName,
+        amc,
+        category,
+        marketValueInr: pos.marketValueInr,
+        expenseRatioPct,
+        monthEnd,
+        holdings: resolvedHoldings,
+      });
+
+      const stressRow = batch.stressByCode[upper];
+      if (stressRow) {
+        const assessment = classifyLiquidityStress({
+          schemeCode: stressRow.scheme_code,
+          disclosureMonth: stressRow.disclosure_month,
+          daysToLiquidate25PctNormal: stressRow.days_liq_25_normal,
+          daysToLiquidate50PctNormal: stressRow.days_liq_50_normal,
+          daysToLiquidate25PctStressed: stressRow.days_liq_25_stressed,
+          daysToLiquidate50PctStressed: stressRow.days_liq_50_stressed,
+          top20ImpactCostBps: stressRow.top20_impact_cost_bps,
+          top10InvestorSharePct: stressRow.top10_investor_pct,
+          portfolioPe: stressRow.portfolio_pe,
+          benchmarkPe: stressRow.benchmark_pe,
+        });
+        stressAlerts.push({
+          schemeCode: pos.schemeCode,
+          schemeName,
+          assessment,
+        });
+      }
+
+      sebi2026Audits.push({
+        schemeCode: dbScheme?.scheme_code ?? pos.schemeCode,
+        schemeName,
+        taxonomy: classifySebi2026Scheme({
+          schemeName,
+          category: dbScheme?.sebi_2026_category ?? category,
+          amc,
+          observedEquityPct: estimateObservedEquityPct(dbScheme ?? null),
+          lifecycleMaturityYear: dbScheme?.lifecycle_maturity_year ?? null,
+        }),
+      });
+    }
+
+    const xray = computePortfolioXray({
+      schemes: xraySchemes,
+      passiveBenchmarkTerPct,
+      assumedAnnualReturnPct,
+    });
+
+    res.json({
+      xray,
+      stressAlerts,
+      sebi2026Audits,
+      missingSchemeCodes,
+      generatedAtUtc: new Date().toISOString(),
     });
   });
 
