@@ -55,16 +55,16 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
   const dragBaseLabel = fund.currency === 'INR' ? '₹10L' : '$100k';
 
   return (
-    <div className="space-y-7 pt-6 border-t border-[#e5e9f0]" data-testid="fund-deep-analytics-panels">
+    <div className="space-y-7 pt-6 border-t border-slate-200 dark:border-slate-800" data-testid="fund-deep-analytics-panels">
       {/* 1. Fund Manager & Governance Profile + Top Holdings */}
       <section data-testid="dossier-manager-section" className="scroll-mt-20">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5">
           <div>
-            <h4 className="text-[16px] font-display font-bold text-[#0f172a] tracking-tight flex items-center gap-2">
-              <Briefcase className="w-4 h-4 text-[#2563eb]" />
+            <h4 className="text-[16px] font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               Fund Manager &amp; Portfolio Governance
             </h4>
-            <p className="text-[12px] text-[#64748b] mt-0.5">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
               Stewardship tenure, mandate style, exit terms, and concentrated top holdings
             </p>
           </div>
@@ -74,8 +74,8 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
               onClick={() => onAddToCompare(fund.symbol)}
               className={`px-3 py-1.5 rounded-[8px] text-[12px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 isInCompare
-                  ? 'bg-[#eff6ff] border-[#bfdbfe] text-[#1d4ed8]'
-                  : 'bg-white border-[#dbe2ec] text-[#0f172a] hover:bg-[#f8fafc]'
+                  ? 'bg-blue-50 dark:bg-blue-950/35 border-blue-200 dark:border-blue-900/60 text-blue-700 dark:text-blue-400'
+                  : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:bg-slate-950/60'
               }`}
             >
               {isInCompare ? 'In Compare Basket ✓' : '+ Add to Compare'}
@@ -85,23 +85,23 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           {/* Manager Details */}
-          <div className="lg:col-span-7 rounded-[10px] border border-[#e5e9f0] bg-[#fbfcfe] p-4 flex flex-col justify-between">
-            <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#e5e9f0]">
+          <div className="lg:col-span-7 rounded-[10px] border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-medium text-[#64748b]">Lead Fund Manager</div>
-                <div className="text-[16px] font-display font-bold text-[#0f172a] mt-0.5">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Lead Fund Manager</div>
+                <div className="text-[16px] font-display font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                   {intel.manager.leadManager}
                 </div>
-                <div className="text-[12px] text-[#475569] mt-0.5 leading-snug">
+                <div className="text-[12px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
                   Co-managed with {intel.manager.coManagers.join(', ')}
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <div className="text-[11px] font-medium text-[#64748b]">Scheme Tenure</div>
-                <div className="text-[15px] font-mono font-bold text-[#0f172a] tabular-nums mt-0.5">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Scheme Tenure</div>
+                <div className="text-[15px] font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
                   {intel.manager.tenureYears.toFixed(1)} yrs
                 </div>
-                <div className="text-[11px] text-[#64748b] font-mono tabular-nums">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                   {intel.manager.experienceYears} yrs exp.
                 </div>
               </div>
@@ -109,32 +109,32 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3 pt-3 text-[12.5px]">
               <div>
-                <div className="text-[11px] text-[#64748b]">Investment Style</div>
-                <div className="font-semibold text-[#0f172a] mt-0.5">{intel.manager.investmentStyle}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">Investment Style</div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">{intel.manager.investmentStyle}</div>
               </div>
               <div>
-                <div className="text-[11px] text-[#64748b]">AMC / Sponsor AUM</div>
-                <div className="font-mono font-semibold text-[#0f172a] tabular-nums mt-0.5">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">AMC / Sponsor AUM</div>
+                <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
                   {intel.manager.amcAumManaged}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-[#64748b]">Exit Load</div>
-                <div className="font-semibold text-[#0f172a] mt-0.5">{intel.manager.exitLoad}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">Exit Load</div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">{intel.manager.exitLoad}</div>
               </div>
               <div>
-                <div className="text-[11px] text-[#64748b]">Minimum Entry</div>
-                <div className="font-mono font-semibold text-[#0f172a] tabular-nums mt-0.5">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">Minimum Entry</div>
+                <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
                   {intel.manager.minInvestment}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-[#64748b]">Lock-In Period</div>
-                <div className="font-semibold text-[#0f172a] mt-0.5">{intel.manager.lockIn}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">Lock-In Period</div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">{intel.manager.lockIn}</div>
               </div>
               <div>
-                <div className="text-[11px] text-[#64748b]">10Y Fee Drag ({dragBaseLabel})</div>
-                <div className="font-mono font-semibold text-[#b91c1c] tabular-nums mt-0.5">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">10Y Fee Drag ({dragBaseLabel})</div>
+                <div className="font-mono font-semibold text-rose-700 dark:text-rose-400 tabular-nums mt-0.5">
                   -{dragFormatted}
                 </div>
               </div>
@@ -142,11 +142,11 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
           </div>
 
           {/* Top Holdings */}
-          <div className="lg:col-span-5 rounded-[10px] border border-[#e5e9f0] bg-white p-4 flex flex-col justify-between">
+          <div className="lg:col-span-5 rounded-[10px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-3">
-                <span className="text-[12.5px] font-semibold text-[#0f172a]">Top Constituents</span>
-                <span className="text-[11px] font-mono text-[#64748b] tabular-nums">
+                <span className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">Top Constituents</span>
+                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                   {fund.keyStats.totalHoldings} total holdings
                 </span>
               </div>
@@ -154,14 +154,14 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
                 {intel.topHoldings.map((h) => (
                   <div key={h.ticker + h.name}>
                     <div className="flex items-center justify-between text-[12px] mb-1">
-                      <span className="font-medium text-[#0f172a] truncate pr-2">
-                        {h.name} <span className="text-[#64748b] font-normal">· {h.sector}</span>
+                      <span className="font-medium text-slate-900 dark:text-slate-100 truncate pr-2">
+                        {h.name} <span className="text-slate-500 dark:text-slate-400 font-normal">· {h.sector}</span>
                       </span>
-                      <span className="font-mono font-semibold text-[#0f172a] tabular-nums shrink-0">
+                      <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
                         {h.weightPct.toFixed(1)}%
                       </span>
                     </div>
-                    <div className="h-1.5 w-full rounded-full bg-[#eef2f6] overflow-hidden">
+                    <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                       <div
                         className="h-full rounded-full bg-[#2563eb]"
                         style={{ width: `${Math.min(100, h.weightPct)}%` }}
@@ -171,9 +171,9 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
                 ))}
               </div>
             </div>
-            <div className="mt-3 pt-2.5 border-t border-[#f1f5f9] flex items-center justify-between text-[11px] text-[#64748b] font-mono tabular-nums">
+            <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               <span>Top-{intel.topHoldings.length} Concentration</span>
-              <span className="font-semibold text-[#0f172a]">
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
                 {intel.topHoldings.reduce((acc, h) => acc + h.weightPct, 0).toFixed(1)}% weight
               </span>
             </div>
@@ -185,20 +185,20 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
       <section data-testid="dossier-validation-ratios-section" className="scroll-mt-20">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5">
           <div>
-            <h4 className="text-[16px] font-display font-bold text-[#0f172a] tracking-tight flex items-center gap-2">
-              <Scale className="w-4 h-4 text-[#2563eb]" />
+            <h4 className="text-[16px] font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
+              <Scale className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               Validation Ratios &amp; Return on Average
             </h4>
-            <p className="text-[12px] text-[#64748b] mt-0.5">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
               Risk-adjusted efficiency ratios, rolling mean returns, peer spread, and 4-pillar instrument audit
             </p>
           </div>
           <div className="flex items-center gap-2.5 text-[12px]">
-            <span className="text-[#64748b]">Composite Validation</span>
-            <span className="font-mono font-bold text-[15px] text-[#0f172a] tabular-nums">
+            <span className="text-slate-500 dark:text-slate-400">Composite Validation</span>
+            <span className="font-mono font-bold text-[15px] text-slate-900 dark:text-slate-100 tabular-nums">
               {validation.overall}/100
             </span>
-            <span className="text-[#475569] font-medium">· {validation.grade}</span>
+            <span className="text-slate-600 dark:text-slate-400 font-medium">· {validation.grade}</span>
           </div>
         </div>
 
@@ -210,12 +210,12 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
             { label: 'Drawdown Control', weight: '25% wt', score: validation.subScores.drawdownControl },
             { label: 'Alpha & Tracking', weight: '20% wt', score: validation.subScores.alphaQuality },
           ].map((pillar) => (
-            <div key={pillar.label} className="rounded-[8px] border border-[#e5e9f0] bg-[#fbfcfe] p-3">
-              <div className="flex items-center justify-between gap-1 text-[11.5px] text-[#334155] font-medium mb-1">
+            <div key={pillar.label} className="rounded-[8px] border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3">
+              <div className="flex items-center justify-between gap-1 text-[11.5px] text-slate-700 dark:text-slate-300 font-medium mb-1">
                 <span>{pillar.label}</span>
-                <span className="font-mono font-bold text-[#0f172a] tabular-nums shrink-0">{pillar.score}</span>
+                <span className="font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">{pillar.score}</span>
               </div>
-              <div className="h-1.5 rounded-full bg-[#e2e8f0] overflow-hidden">
+              <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                 <div
                   className="h-full rounded-full"
                   style={{
@@ -224,49 +224,49 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
                   }}
                 />
               </div>
-              <div className="text-[10px] font-mono text-[#94a3b8] mt-1">{pillar.weight}</div>
+              <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500 mt-1">{pillar.weight}</div>
             </div>
           ))}
         </div>
 
         {/* Return on Average Strip */}
-        <div className="rounded-[10px] border border-[#dbeafe] bg-[#f8fbff] p-3.5 mb-4">
-          <div className="text-[11.5px] font-semibold text-[#1e40af] mb-2.5 flex items-center gap-1.5">
+        <div className="rounded-[10px] border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 p-3.5 mb-4">
+          <div className="text-[11.5px] font-semibold text-blue-800 dark:text-blue-300 mb-2.5 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5" />
             Return on Average &amp; Peer Benchmark Spread
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div>
-              <div className="text-[11px] text-[#64748b]">3Y Avg Annual</div>
-              <div className="text-[14px] font-mono font-bold text-[#0f172a] tabular-nums">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">3Y Avg Annual</div>
+              <div className="text-[14px] font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                 {intel.returnOnAverage.avgAnnualReturn3Y >= 0 ? '+' : ''}
                 {intel.returnOnAverage.avgAnnualReturn3Y.toFixed(2)}%
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-[#64748b]">5Y Avg Annual</div>
-              <div className="text-[14px] font-mono font-bold text-[#0f172a] tabular-nums">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">5Y Avg Annual</div>
+              <div className="text-[14px] font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                 {intel.returnOnAverage.avgAnnualReturn5Y >= 0 ? '+' : ''}
                 {intel.returnOnAverage.avgAnnualReturn5Y.toFixed(2)}%
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-[#64748b]">Rolling 3Y Mean</div>
-              <div className="text-[14px] font-mono font-bold text-[#0f172a] tabular-nums">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Rolling 3Y Mean</div>
+              <div className="text-[14px] font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                 {intel.returnOnAverage.rolling3YMeanPct.toFixed(2)}%
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-[#64748b]">Category Peer Avg</div>
-              <div className="text-[14px] font-mono font-semibold text-[#475569] tabular-nums">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Category Peer Avg</div>
+              <div className="text-[14px] font-mono font-semibold text-slate-600 dark:text-slate-400 tabular-nums">
                 {intel.returnOnAverage.categoryPeerAvg3YPct.toFixed(2)}%
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-[#64748b]">Excess vs Peer</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Excess vs Peer</div>
               <div
                 className={`text-[14px] font-mono font-bold tabular-nums ${
-                  intel.returnOnAverage.excessOverPeerBps >= 0 ? 'text-[#059669]' : 'text-[#dc2626]'
+                  intel.returnOnAverage.excessOverPeerBps >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                 }`}
               >
                 {intel.returnOnAverage.excessOverPeerBps >= 0 ? '+' : ''}
@@ -274,8 +274,8 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-[#64748b]">Positive Months</div>
-              <div className="text-[14px] font-mono font-bold text-[#0f172a] tabular-nums">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Positive Months</div>
+              <div className="text-[14px] font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                 {intel.returnOnAverage.hitRatePositiveMonthsPct.toFixed(1)}%
               </div>
             </div>
@@ -291,7 +291,7 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
               label: "Jensen's Alpha (3Y)",
               value: `${intel.ratios.alpha3Y >= 0 ? '+' : ''}${intel.ratios.alpha3Y.toFixed(2)}%`,
               hint: 'Excess return vs beta',
-              color: intel.ratios.alpha3Y >= 0 ? 'text-[#059669]' : 'text-[#dc2626]',
+              color: intel.ratios.alpha3Y >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400',
             },
             { label: 'Beta (3Y)', value: fund.keyStats.beta3Y.toFixed(2), hint: 'Benchmark sensitivity' },
             { label: 'Std Dev (3Y Vol)', value: `${intel.ratios.stdDev3Y.toFixed(1)}%`, hint: 'Annualized dispersion' },
@@ -307,7 +307,7 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
               label: 'Max Drawdown (3Y)',
               value: `${fund.keyStats.maxDrawdown3YPct.toFixed(1)}%`,
               hint: 'Peak-to-trough decline',
-              color: 'text-[#dc2626]',
+              color: 'text-rose-600 dark:text-rose-400',
             },
             {
               label: intel.ratios.roaeLabel,
@@ -323,12 +323,12 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
               hint: `Tracking Error: ${fund.keyStats.trackingErrorPct.toFixed(2)}%`,
             },
           ].map((ratio) => (
-            <div key={ratio.label} className="rounded-[8px] border border-[#e5e9f0] bg-white px-3 py-2.5">
-              <div className="text-[11px] text-[#64748b]">{ratio.label}</div>
-              <div className={`text-[15px] font-mono font-bold tabular-nums mt-0.5 ${ratio.color || 'text-[#0f172a]'}`}>
+            <div key={ratio.label} className="rounded-[8px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">{ratio.label}</div>
+              <div className={`text-[15px] font-mono font-bold tabular-nums mt-0.5 ${ratio.color || 'text-slate-900 dark:text-slate-100'}`}>
                 {ratio.value}
               </div>
-              <div className="text-[10.5px] text-[#94a3b8] mt-0.5 truncate">{ratio.hint}</div>
+              <div className="text-[10.5px] text-slate-400 dark:text-slate-500 mt-0.5 truncate">{ratio.hint}</div>
             </div>
           ))}
         </div>
@@ -339,32 +339,32 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
         <SectorBullBearHeatmap symbol={fund.symbol} sectors={intel.sectorHeatmap} />
 
         {/* Monthly Returns Calendar Heatmap (2024-2026) */}
-        <div className="rounded-[10px] border border-[#e5e9f0] bg-white overflow-x-auto">
-          <div className="px-4 py-2.5 border-b border-[#e5e9f0] flex items-center justify-between">
-            <span className="text-[12.5px] font-semibold text-[#0f172a]">
+        <div className="rounded-[10px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <span className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
               Monthly Returns Heatmap (%)
             </span>
-            <span className="text-[11px] text-[#64748b]">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
               Green = Positive Month · Rose = Drawdown Month · Right = Annual &amp; Monthly Avg
             </span>
           </div>
           <table className="w-full min-w-[640px] border-collapse text-[11.5px] font-mono tabular-nums">
             <thead>
-              <tr className="border-b border-[#eef2f6] text-[#64748b] bg-[#f8fafc]">
+              <tr className="border-b border-slate-200/80 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/60">
                 <th className="text-left py-2 px-3 font-sans font-semibold">Year</th>
                 {MONTH_LABELS.map((m) => (
                   <th key={m} className="text-center py-2 px-1 font-sans font-medium">
                     {m}
                   </th>
                 ))}
-                <th className="text-right py-2 px-2.5 font-sans font-semibold text-[#0f172a]">Annual</th>
-                <th className="text-right py-2 px-3 font-sans font-semibold text-[#0f172a]">Avg/Mo</th>
+                <th className="text-right py-2 px-2.5 font-sans font-semibold text-slate-900 dark:text-slate-100">Annual</th>
+                <th className="text-right py-2 px-3 font-sans font-semibold text-slate-900 dark:text-slate-100">Avg/Mo</th>
               </tr>
             </thead>
             <tbody>
               {intel.monthlyHeatmap.map((row) => (
-                <tr key={row.year} className="border-b last:border-b-0 border-[#f1f5f9]">
-                  <td className="py-2 px-3 font-bold text-[#0f172a]">{row.year}</td>
+                <tr key={row.year} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800/80">
+                  <td className="py-2 px-3 font-bold text-slate-900 dark:text-slate-100">{row.year}</td>
                   {row.months.map((val, idx) => {
                     const heat = getMonthlyHeatStyle(val);
                     return (
@@ -380,7 +380,7 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
                   })}
                   <td
                     className={`py-2 px-2.5 text-right font-bold ${
-                      row.annualPct >= 0 ? 'text-[#059669]' : 'text-[#dc2626]'
+                      row.annualPct >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                     }`}
                   >
                     {row.annualPct >= 0 ? '+' : ''}
@@ -388,7 +388,7 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
                   </td>
                   <td
                     className={`py-2 px-3 text-right font-semibold ${
-                      row.monthlyAvgPct >= 0 ? 'text-[#047857]' : 'text-[#b91c1c]'
+                      row.monthlyAvgPct >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'
                     }`}
                   >
                     {row.monthlyAvgPct >= 0 ? '+' : ''}
@@ -405,44 +405,44 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
       <section data-testid="dossier-bull-bear-section" className="scroll-mt-20">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
           <div>
-            <h4 className="text-[16px] font-display font-bold text-[#0f172a] tracking-tight">
+            <h4 className="text-[16px] font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight">
               Bull &amp; Bear Case Thesis
             </h4>
-            <p className="text-[12px] text-[#64748b] mt-0.5">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
               Balanced scenario analysis weighing return catalysts against macro and structural drawdown risks
             </p>
           </div>
-          <div className="text-[12px] text-[#475569] font-mono tabular-nums">
+          <div className="text-[12px] text-slate-600 dark:text-slate-400 font-mono tabular-nums">
             Base Case Expected Return:{' '}
-            <strong className="text-[#0f172a]">+{intel.baseCaseReturnPct.toFixed(1)}% / yr</strong>
+            <strong className="text-slate-900 dark:text-slate-100">+{intel.baseCaseReturnPct.toFixed(1)}% / yr</strong>
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Bull Case */}
-          <div className="rounded-[10px] border border-[#bbf7d0] bg-[#f8fffb] p-4">
-            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#dcfce7]">
+          <div className="rounded-[10px] border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/25 p-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-emerald-200/70 dark:border-emerald-900/50">
               <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-[7px] bg-[#d1fae5] text-[#047857] flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-[7px] bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <TrendingUp className="w-4 h-4" />
                 </span>
                 <div>
-                  <div className="text-[13.5px] font-display font-bold text-[#065f46]">Bull Case</div>
-                  <div className="text-[11px] text-[#047857]">{intel.bullCase.headlineMetricLabel}</div>
+                  <div className="text-[13.5px] font-display font-bold text-emerald-800 dark:text-emerald-300">Bull Case</div>
+                  <div className="text-[11px] text-emerald-700 dark:text-emerald-400">{intel.bullCase.headlineMetricLabel}</div>
                 </div>
               </div>
-              <div className="text-[18px] font-mono font-bold text-[#059669] tabular-nums flex items-center gap-0.5">
+              <div className="text-[18px] font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums flex items-center gap-0.5">
                 <ArrowUpRight className="w-4 h-4" />
                 {intel.bullCase.headlineMetricValue}
               </div>
             </div>
-            <p className="text-[12.5px] text-[#1e293b] leading-relaxed mt-3 mb-3 font-medium">
+            <p className="text-[12.5px] text-slate-800 dark:text-slate-200 leading-relaxed mt-3 mb-3 font-medium">
               {intel.bullCase.summary}
             </p>
-            <ul className="space-y-2 text-[12px] text-[#334155] leading-relaxed">
+            <ul className="space-y-2 text-[12px] text-slate-700 dark:text-slate-300 leading-relaxed">
               {intel.bullCase.points.map((pt, idx) => (
                 <li key={idx} className="flex items-start gap-2">
-                  <span className="font-mono text-[11px] font-bold text-[#059669] mt-0.5">0{idx + 1}.</span>
+                  <span className="font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">0{idx + 1}.</span>
                   <span>{pt}</span>
                 </li>
               ))}
@@ -450,29 +450,29 @@ export const FundDeepAnalyticsPanels: React.FC<FundDeepAnalyticsPanelsProps> = (
           </div>
 
           {/* Bear Case */}
-          <div className="rounded-[10px] border border-[#fecdd3] bg-[#fffafa] p-4">
-            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#ffe4e6]">
+          <div className="rounded-[10px] border border-rose-200 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/25 p-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-rose-200/70 dark:border-rose-900/50">
               <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-[7px] bg-[#ffe4e6] text-[#be123c] flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-[7px] bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-400 flex items-center justify-center shrink-0">
                   <TrendingDown className="w-4 h-4" />
                 </span>
                 <div>
-                  <div className="text-[13.5px] font-display font-bold text-[#9f1239]">Bear Case</div>
-                  <div className="text-[11px] text-[#be123c]">{intel.bearCase.headlineMetricLabel}</div>
+                  <div className="text-[13.5px] font-display font-bold text-rose-800 dark:text-rose-300">Bear Case</div>
+                  <div className="text-[11px] text-rose-700 dark:text-rose-400">{intel.bearCase.headlineMetricLabel}</div>
                 </div>
               </div>
-              <div className="text-[18px] font-mono font-bold text-[#dc2626] tabular-nums flex items-center gap-0.5">
+              <div className="text-[18px] font-mono font-bold text-rose-600 dark:text-rose-400 tabular-nums flex items-center gap-0.5">
                 <ArrowDownRight className="w-4 h-4" />
                 {intel.bearCase.headlineMetricValue}
               </div>
             </div>
-            <p className="text-[12.5px] text-[#1e293b] leading-relaxed mt-3 mb-3 font-medium">
+            <p className="text-[12.5px] text-slate-800 dark:text-slate-200 leading-relaxed mt-3 mb-3 font-medium">
               {intel.bearCase.summary}
             </p>
-            <ul className="space-y-2 text-[12px] text-[#334155] leading-relaxed">
+            <ul className="space-y-2 text-[12px] text-slate-700 dark:text-slate-300 leading-relaxed">
               {intel.bearCase.points.map((pt, idx) => (
                 <li key={idx} className="flex items-start gap-2">
-                  <span className="font-mono text-[11px] font-bold text-[#dc2626] mt-0.5">0{idx + 1}.</span>
+                  <span className="font-mono text-[11px] font-bold text-rose-600 dark:text-rose-400 mt-0.5">0{idx + 1}.</span>
                   <span>{pt}</span>
                 </li>
               ))}

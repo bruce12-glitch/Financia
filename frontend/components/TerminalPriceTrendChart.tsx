@@ -13,22 +13,47 @@ export type PriceTrendChartType = 'area' | 'line';
 
 interface TerminalPriceTrendChartProps {
   stock: StockQuote;
+  analyticsNavHistory?: Array<{ date: string; nav: number }> | null;
 }
 
-export const TerminalPriceTrendChart: React.FC<TerminalPriceTrendChartProps> = ({ stock }) => {
+export const TerminalPriceTrendChart: React.FC<TerminalPriceTrendChartProps> = ({
+  stock,
+  analyticsNavHistory = null,
+}) => {
   const [chartType, setChartType] = useState<PriceTrendChartType>('area');
   const currency: 'USD' | 'INR' = stock.currencyUnit || 'USD';
   const currencySymbol = currency === 'INR' ? '₹' : '$';
 
-  const series = useMemo(
-    () =>
-      buildThirtyDayPerformanceSeries(
-        stock.report.financial_charts.stock_price_4m,
-        stock.price,
-        stock.ticker
-      ),
-    [stock.report.financial_charts.stock_price_4m, stock.price, stock.ticker]
-  );
+  const hasLiveHistory = Array.isArray(analyticsNavHistory) && analyticsNavHistory.length >= 10;
+
+  const series = useMemo(() => {
+    if (hasLiveHistory && analyticsNavHistory) {
+      const tail = analyticsNavHistory.slice(-30);
+      const firstNav = tail[0]?.nav || 1;
+      return tail.map((pt, idx) => {
+        const prev = idx > 0 ? tail[idx - 1].nav : pt.nav;
+        const changePctFromStart = firstNav > 0 ? ((pt.nav - firstNav) / firstNav) * 100 : 0;
+        const dailyChangePct = prev > 0 ? ((pt.nav - prev) / prev) * 100 : 0;
+        return {
+          dayIndex: idx + 1,
+          dateLabel: pt.date.slice(5),
+          isoDate: pt.date,
+          open: prev,
+          high: Math.max(pt.nav, prev),
+          low: Math.min(pt.nav, prev),
+          price: pt.nav,
+          volume: 0,
+          changePctFromStart: Number(changePctFromStart.toFixed(2)),
+          dailyChangePct: Number(dailyChangePct.toFixed(2)),
+        };
+      });
+    }
+    return buildThirtyDayPerformanceSeries(
+      stock.report.financial_charts.stock_price_4m,
+      stock.price,
+      stock.ticker
+    );
+  }, [hasLiveHistory, analyticsNavHistory, stock.report.financial_charts.stock_price_4m, stock.price, stock.ticker]);
 
   const summary = useMemo(() => summarizeThirtyDayPerformance(series), [series]);
   const isPositiveReturn = summary.returnPct >= 0;
@@ -54,19 +79,21 @@ export const TerminalPriceTrendChart: React.FC<TerminalPriceTrendChartProps> = (
       data-testid="terminal-30d-chart-card"
       data-chart-type={chartType}
       data-ticker={stock.ticker}
-      className="glass-card-light rounded-[12px] border border-[#e3e8ee] dark:border-slate-800 dark:bg-[#0b1220] p-5"
+      className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"
     >
       {/* Header Row: Title, 30D Return KPI, Area / Baseline Toggle */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 mb-4 border-b border-[#F3F4F6] dark:border-slate-800">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 mb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-base font-display font-semibold text-[#131722] dark:text-slate-100">
-              {stock.ticker} · 30-Day NAV / Spot Trend
+            <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+              {stock.ticker} · 30-Session NAV / Spot Trend
             </h3>
             <span
               data-testid="terminal-30d-return"
               className={`inline-flex items-center gap-1 text-xs font-mono font-semibold tabular-nums ${
-                isPositiveReturn ? 'text-[#089981]' : 'text-[#F23645]'
+                isPositiveReturn
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
               }`}
             >
               {isPositiveReturn ? (
@@ -75,11 +102,13 @@ export const TerminalPriceTrendChart: React.FC<TerminalPriceTrendChartProps> = (
                 <TrendingDown className="w-3.5 h-3.5" aria-hidden="true" />
               )}
               {isPositiveReturn ? '+' : ''}
-              {summary.returnPct.toFixed(2)}% (30D)
+              {summary.returnPct.toFixed(2)}% (30S)
             </span>
           </div>
-          <p className="text-xs text-[#6B7280] dark:text-slate-400 mt-0.5">
-            60 FPS Canvas closing trajectory across the trailing 30 sessions anchored to {stock.ticker}
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            {hasLiveHistory
+              ? `Live trailing ${series.length} AMFI NAV sessions (${series[0]?.isoDate} to ${series[series.length - 1]?.isoDate})`
+              : `Trailing 30-session closing trajectory anchored to ${stock.ticker}`}
           </p>
         </div>
 

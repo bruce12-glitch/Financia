@@ -15,7 +15,8 @@ export const AlpineAuthCanvas: React.FC<AlpineAuthCanvasProps> = ({ compact = fa
   });
   const [imgFailed, setImgFailed] = useState<boolean>(false);
 
-  const astronautSrc = '/assets/astronaut-meadow-auth.jpg?v=3';
+  const baseUrl = import.meta.env.BASE_URL || '/';
+  const astronautSrc = `${baseUrl}assets/astronaut-meadow-auth.jpg?v=3`;
 
   if (compact) {
     return (
@@ -48,36 +49,36 @@ export const AlpineAuthCanvas: React.FC<AlpineAuthCanvasProps> = ({ compact = fa
       data-animation-paused={paused ? 'true' : 'false'}
       className="relative w-full h-full rounded-[14px] overflow-hidden select-none bg-gradient-to-b from-[#0A53A4] via-[#4691CF] to-[#2B5320]"
     >
-      {/* 1. Photorealistic Sunlit Alpine Astronaut Scene */}
+      {/* 1. Photorealistic Alpine Astronaut Scene — framed slightly higher & calmer dusk tone */}
       {!imgFailed && (
         <img
           src={astronautSrc}
-          alt="Astronaut sitting peacefully in a sunlit daisy meadow gazing out over alpine peaks"
+          alt="Astronaut sitting peacefully in a dusk daisy meadow gazing out over alpine peaks"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
-          className={`absolute inset-0 w-full h-full object-cover object-[42%_48%] transition-transform duration-1000 ease-out will-change-transform ${
+          className={`absolute inset-0 w-full h-full object-cover object-[42%_40%] brightness-[0.80] contrast-[1.06] saturate-[0.84] transition-transform duration-1000 ease-out will-change-transform ${
             paused ? 'scale-100' : 'animate-meadow-breathe'
           }`}
         />
       )}
 
-      {/* 2. Measured Editorial Contrast Scrim — Top Sky Legibility & Warm Sunlit Sheen */}
+      {/* 2. Calm Dusk Contrast Scrim — Top Sky Legibility & Natural Meadow Depth */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-[2]"
         style={{
           background:
-            'radial-gradient(ellipse 64% 52% at 90% 14%, rgba(255, 248, 224, 0.22) 0%, transparent 70%), linear-gradient(180deg, rgba(6, 28, 62, 0.42) 0%, rgba(6, 28, 62, 0.10) 26%, transparent 58%, rgba(12, 28, 12, 0.34) 100%)',
+            'linear-gradient(180deg, rgba(6, 20, 44, 0.52) 0%, rgba(8, 24, 48, 0.16) 30%, rgba(6, 16, 20, 0.10) 62%, rgba(5, 14, 10, 0.58) 100%)',
         }}
       />
 
-      {/* 3. Real-Time Three.js 3D Swaying Foreground Meadow Grass, Daisies & Golden Pollen */}
+      {/* 3. Real-Time Three.js 3D Swaying Lower-Foreground Meadow Grass & Daisies */}
       <MeadowGrass3D paused={paused} />
 
       {/* 4. Subtle Lower-Edge Grounding for Bottom Caption Legibility */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-20 z-[5] bg-gradient-to-t from-[#0D1E0B]/60 via-[#132910]/18 to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-20 z-[5] bg-gradient-to-t from-[#061108]/75 via-[#09180B]/25 to-transparent"
       />
 
       {/* 5. Top Editorial Signature Headline */}

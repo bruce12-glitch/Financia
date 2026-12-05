@@ -13,8 +13,11 @@ import {
   MfnavFundPayload,
 } from '../../landing/liveLandingEngine';
 
+import type { V1FundAnalyticsResponse } from '../services/financiaApiClient';
+
 interface LiveQuarterlyLedgerCardProps {
   activeStock: StockQuote;
+  analytics?: V1FundAnalyticsResponse | null;
 }
 
 interface RawNavEntry {
@@ -58,12 +61,22 @@ function parseNavPoints(raw: RawNavEntry[] | undefined): LiveNavSeriesPoint[] {
 
 export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = ({
   activeStock,
+  analytics = null,
 }) => {
-  const [quarters, setQuarters] = useState<QuarterlyNavSummary[]>([]);
+  const [fetchedQuarters, setFetchedQuarters] = useState<QuarterlyNavSummary[]>([]);
   const [fundMeta, setFundMeta] = useState<FundDetailResponse['payload'] | null>(null);
   const [dataSourceLabel, setDataSourceLabel] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  const analyticsQuarters = useMemo(() => {
+    if (!analytics?.navHistory || analytics.navHistory.length < 20) return [];
+    const points: LiveNavSeriesPoint[] = analytics.navHistory.map((pt) => ({
+      date: pt.date,
+      nav: pt.nav,
+    }));
+    return buildQuarterlyNavBreakdown(points, 4);
+  }, [analytics]);
 
   const resolvedSource = useMemo(() => {
     const upper = activeStock.ticker.trim().toUpperCase();
@@ -82,6 +95,15 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
   }, [activeStock.ticker, activeStock.name]);
 
   useEffect(() => {
+    // If live analytics already supplied a full multi-quarter NAV series, skip redundant network fetch
+    if (analyticsQuarters.length > 0 && analytics) {
+      setFetchedQuarters(analyticsQuarters);
+      setDataSourceLabel(`Live AMFI History · Scheme #${analytics.schemeCode}`);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
     const controller = new AbortController();
     const code = resolvedSource.schemeCode || '122639';
     const isSqlite = Boolean(resolvedSource.isSqliteSif);
@@ -108,14 +130,14 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
             navJson.payload?.data || navJson.payload?.nav_history || navJson.data || [];
           const points = parseNavPoints(rows);
           const computed = buildQuarterlyNavBreakdown(points, 4);
-          setQuarters(computed);
+          setFetchedQuarters(computed);
           setDataSourceLabel(
             isSqlite
               ? `SQLite nav_master · Scheme #${code}`
               : `AMFI / mfnav.in · Scheme ${code}`
           );
         } else {
-          setQuarters([]);
+          setFetchedQuarters([]);
           setError('Live quarterly NAV history is temporarily unavailable.');
         }
 
@@ -135,61 +157,82 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
 
     void fetchQuarterlyLedger();
     return () => controller.abort();
-  }, [resolvedSource]);
+  }, [resolvedSource, analyticsQuarters, analytics]);
+
+  const quarters = analyticsQuarters.length > 0 ? analyticsQuarters : fetchedQuarters;
 
   const maxAbsReturn = useMemo(() => {
     if (quarters.length === 0) return 10;
     return Math.max(...quarters.map((q) => Math.abs(q.periodReturnPct)), 1.5);
   }, [quarters]);
 
-  const aumFormatted = formatAumCrores(fundMeta?.average_aum_lakhs ?? null);
-  const cagr3y = formatDecimalPercent(fundMeta?.daily_metrics?.cagr_3y ?? null);
+  const matchedSelfPeerAum =
+    analytics?.peerBenchmark?.peers?.find((p) => p.schemeCode === analytics.schemeCode)?.aumCr ?? null;
+  const aumFormatted =
+    matchedSelfPeerAum && matchedSelfPeerAum > 0
+      ? matchedSelfPeerAum >= 1000
+        ? `₹${(matchedSelfPeerAum / 1000).toFixed(1)}k Cr`
+        : `₹${Math.round(matchedSelfPeerAum).toLocaleString('en-IN')} Cr`
+      : fundMeta?.average_aum_lakhs
+        ? formatAumCrores(fundMeta.average_aum_lakhs)
+        : activeStock.marketCap || '—';
+  const cagr3y =
+    analytics?.trailingReturns.y3CagrPct !== null && analytics?.trailingReturns.y3CagrPct !== undefined
+      ? `${analytics.trailingReturns.y3CagrPct >= 0 ? '+' : ''}${analytics.trailingReturns.y3CagrPct.toFixed(2)}%`
+      : formatDecimalPercent(fundMeta?.daily_metrics?.cagr_3y ?? null);
   const vol3y =
-    typeof fundMeta?.daily_metrics?.vol_3y === 'number'
-      ? `${(Math.abs(fundMeta.daily_metrics.vol_3y) * 100).toFixed(2)}%`
-      : '—';
+    analytics?.riskMetrics.annualizedVolatilityPct !== null &&
+    analytics?.riskMetrics.annualizedVolatilityPct !== undefined
+      ? `${analytics.riskMetrics.annualizedVolatilityPct.toFixed(2)}%`
+      : typeof fundMeta?.daily_metrics?.vol_3y === 'number'
+        ? `${(Math.abs(fundMeta.daily_metrics.vol_3y) * 100).toFixed(2)}%`
+        : '—';
   const sharpe3y =
-    typeof fundMeta?.daily_metrics?.sharpe_3y === 'number'
-      ? fundMeta.daily_metrics.sharpe_3y.toFixed(2)
-      : '—';
+    analytics?.riskMetrics.sharpeRatio !== null && analytics?.riskMetrics.sharpeRatio !== undefined
+      ? analytics.riskMetrics.sharpeRatio.toFixed(2)
+      : typeof fundMeta?.daily_metrics?.sharpe_3y === 'number'
+        ? fundMeta.daily_metrics.sharpe_3y.toFixed(2)
+        : '—';
 
   return (
     <div
       data-testid="live-quarterly-ledger-card"
-      className="rounded-[14px] bg-white border border-[#e2e8f0] shadow-[0_8px_28px_rgba(15,23,42,0.05)] overflow-hidden"
+      className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden"
     >
       {/* Header Band */}
-      <div className="bg-[#050914] text-white px-6 py-5 border-b border-white/[0.08]">
+      <div className="bg-slate-950 text-white px-5 py-4 border-b border-slate-800">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 text-[11px] font-mono text-[#38bdf8] uppercase tracking-wider mb-1">
+            <div className="flex items-center gap-2 text-[11px] font-mono text-sky-400 uppercase tracking-wider mb-1">
               <Database className="w-3.5 h-3.5" />
               <span>{dataSourceLabel || resolvedSource.category}</span>
-              {fundMeta?.latest_nav_date && (
+              {(analytics?.latestNavDate || fundMeta?.latest_nav_date) && (
                 <>
                   <span className="text-white/30">·</span>
-                  <span className="text-[#94a3b8]">As of {fundMeta.latest_nav_date}</span>
+                  <span className="text-slate-400">
+                    As of {analytics?.latestNavDate || fundMeta?.latest_nav_date}
+                  </span>
                 </>
               )}
             </div>
-            <h3 className="text-[19px] font-display font-semibold text-white tracking-tight">
+            <h3 className="text-base sm:text-lg font-display font-semibold text-white tracking-tight">
               Trailing Quarterly NAV Returns &amp; Drawdown Ledger
             </h3>
-            <p className="text-xs text-[#94a3b8] mt-0.5">
+            <p className="text-xs text-slate-400 mt-0.5">
               Computed directly from chronological daily AMFI / SQLite NAV observations for{' '}
               <span className="text-white font-medium">
-                {fundMeta?.scheme_name || resolvedSource.label}
+                {analytics?.schemeName || fundMeta?.scheme_name || resolvedSource.label}
               </span>
             </p>
           </div>
 
-          <div className="flex items-center gap-4 text-[11px] font-mono shrink-0 text-[#cbd5e1]">
+          <div className="flex items-center gap-4 text-[11px] font-mono shrink-0 text-slate-300">
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#34d399]" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-400" />
               Positive Qtr
             </span>
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#fb7185]" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-rose-400" />
               Negative Qtr
             </span>
           </div>
@@ -197,18 +240,18 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
       </div>
 
       {/* Body: Authentic Quarterly Grid */}
-      <div className="p-6">
+      <div className="p-5">
         {loading ? (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             {[0, 1, 2, 3].map((idx) => (
               <div
                 key={idx}
-                className="h-48 rounded-[12px] bg-[#f8fafc] border border-[#e2e8f0] animate-pulse"
+                className="h-44 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 animate-pulse"
               />
             ))}
           </div>
         ) : error || quarters.length === 0 ? (
-          <div className="rounded-[12px] bg-[#f8fafc] border border-[#e2e8f0] p-6 text-center text-xs text-[#475569]">
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
             {error || 'Insufficient daily NAV observations to compute quarterly breakdown.'}
           </div>
         ) : (
@@ -222,23 +265,25 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
               return (
                 <div
                   key={q.quarterLabel}
-                  className="rounded-[12px] bg-[#f8fafc] border border-[#e2e8f0] hover:border-[#94a3b8] transition-colors p-4 flex flex-col justify-between"
+                  className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 transition-colors p-4 flex flex-col justify-between"
                 >
                   {/* Top Row: Quarter + Authentic Trading Day Count */}
                   <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-                    <span className="font-semibold text-[#0f172a] whitespace-nowrap">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                       {q.quarterLabel}
                     </span>
-                    <span className="text-[#64748b] tabular-nums whitespace-nowrap">
+                    <span className="text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
                       {q.observations} obs
                     </span>
                   </div>
 
                   {/* Center Visual Bar + Signed Return */}
-                  <div className="h-[112px] flex flex-col items-center justify-end pb-2.5 border-b border-[#e2e8f0] mt-2">
+                  <div className="h-[112px] flex flex-col items-center justify-end pb-2.5 border-b border-slate-200 dark:border-slate-800 mt-2">
                     <div
                       className={`inline-flex items-center gap-0.5 text-sm font-mono font-bold tabular-nums mb-1.5 ${
-                        isPos ? 'text-[#059669]' : 'text-[#dc2626]'
+                        isPos
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
                       {isPos ? (
@@ -256,8 +301,8 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
                       <div
                         className={`w-11 rounded-t-[5px] transition-all ${
                           isPos
-                            ? 'bg-gradient-to-t from-[#059669] to-[#34d399]'
-                            : 'bg-gradient-to-t from-[#dc2626] to-[#fb7185]'
+                            ? 'bg-gradient-to-t from-emerald-600 to-emerald-400'
+                            : 'bg-gradient-to-t from-rose-600 to-rose-400'
                         }`}
                         style={{ height: `${barHeightPx}px` }}
                         title={`${q.quarterLabel}: ${q.periodReturnPct > 0 ? '+' : ''}${q.periodReturnPct.toFixed(2)}% (${q.startDate} to ${q.endDate})`}
@@ -265,19 +310,21 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
                     </div>
                   </div>
 
-                  {/* Bottom Authentic Telemetry (Uniform Single-Line Alignment) */}
+                  {/* Bottom Authentic Telemetry */}
                   <div className="mt-3 space-y-1.5 text-[11px] font-mono tabular-nums">
                     <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
-                      <span className="text-[#64748b]">NAV</span>
-                      <span className="text-[#0f172a] font-semibold">
+                      <span className="text-slate-500 dark:text-slate-400">NAV</span>
+                      <span className="text-slate-900 dark:text-slate-100 font-semibold">
                         ₹{q.startNav.toFixed(1)} → ₹{q.endNav.toFixed(1)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
-                      <span className="text-[#64748b]">Max DD</span>
+                      <span className="text-slate-500 dark:text-slate-400">Max DD</span>
                       <span
                         className={`font-semibold ${
-                          q.maxDrawdownPct <= -4 ? 'text-[#dc2626]' : 'text-[#475569]'
+                          q.maxDrawdownPct <= -4
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-600 dark:text-slate-300'
                         }`}
                       >
                         {q.maxDrawdownPct.toFixed(2)}%
@@ -291,27 +338,33 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
         )}
 
         {/* Authentic Scheme Structure & Risk Footer Strip */}
-        <div className="mt-5 pt-4 border-t border-[#e2e8f0] grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs tabular-nums">
+        <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs tabular-nums">
           <div>
-            <div className="text-[11px] text-[#64748b] flex items-center gap-1">
-              <Layers className="w-3 h-3 text-[#2563eb]" />
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+              <Layers className="w-3 h-3 text-blue-600 dark:text-blue-400" />
               <span>Scheme AUM</span>
             </div>
-            <div className="font-mono font-semibold text-[#0f172a] mt-0.5">
+            <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
               {aumFormatted !== '—' ? aumFormatted : 'Verified Ledger'}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-[#64748b]">3Y Annualized CAGR</div>
-            <div className="font-mono font-semibold text-[#059669] mt-0.5">{cagr3y}</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">3Y Annualized CAGR</div>
+            <div className="font-mono font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+              {cagr3y}
+            </div>
           </div>
           <div>
-            <div className="text-[11px] text-[#64748b]">3Y Realized Volatility</div>
-            <div className="font-mono font-semibold text-[#0f172a] mt-0.5">{vol3y}</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">3Y Realized Volatility</div>
+            <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+              {vol3y}
+            </div>
           </div>
           <div>
-            <div className="text-[11px] text-[#64748b]">3Y Sharpe Ratio</div>
-            <div className="font-mono font-semibold text-[#2563eb] mt-0.5">{sharpe3y}</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">3Y Sharpe Ratio</div>
+            <div className="font-mono font-semibold text-blue-600 dark:text-blue-400 mt-0.5">
+              {sharpe3y}
+            </div>
           </div>
         </div>
       </div>

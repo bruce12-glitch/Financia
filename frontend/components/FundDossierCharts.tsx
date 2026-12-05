@@ -77,8 +77,8 @@ export const SeasonalsOverlayChart: React.FC<SeasonalsOverlayChartProps> = ({ se
   return (
     <div>
       <div className="flex items-center justify-between gap-2 mb-2.5">
-        <h4 className="text-[15px] font-display font-semibold text-[#0f172a]">Seasonals</h4>
-        <div className="flex items-center gap-3 text-[11px] font-mono text-[#64748b]">
+        <h4 className="text-[15px] font-display font-semibold text-slate-900 dark:text-slate-100">Seasonals</h4>
+        <div className="flex items-center gap-3 text-[11px] font-mono text-slate-500 dark:text-slate-400">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-0.5 bg-[#2563eb] rounded-full" />
             {seasonals.currentYearLabel}
@@ -173,14 +173,14 @@ export const SeasonalsOverlayChart: React.FC<SeasonalsOverlayChartProps> = ({ se
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
-          className="px-4 py-1.5 rounded-full bg-[#f1f5f9] hover:bg-[#e2e8f0] text-xs font-medium text-[#1e293b] transition-colors cursor-pointer"
+          className="px-4 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
         >
           {expanded ? 'Hide monthly seasonals' : 'More seasonals'}
         </button>
       </div>
 
       {expanded && (
-        <div className="mt-3 grid grid-cols-4 sm:grid-cols-6 gap-1.5 pt-3 border-t border-[#e2e8f0]">
+        <div className="mt-3 grid grid-cols-4 sm:grid-cols-6 gap-1.5 pt-3 border-t border-slate-200 dark:border-slate-800">
           {MONTH_LABELS.map((month, idx) => {
             const avg = Number(
               (
@@ -194,10 +194,10 @@ export const SeasonalsOverlayChart: React.FC<SeasonalsOverlayChartProps> = ({ se
               <div
                 key={month}
                 className={`rounded-[6px] px-2 py-1.5 text-center font-mono text-[11px] tabular-nums ${
-                  avg >= 0 ? 'bg-[#ecfdf5] text-[#047857]' : 'bg-[#fef2f2] text-[#b91c1c]'
+                  avg >= 0 ? 'bg-emerald-50 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-400' : 'bg-rose-50 dark:bg-rose-950/35 text-rose-700 dark:text-rose-400'
                 }`}
               >
-                <div className="text-[10px] text-[#64748b] font-sans">{month}</div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 font-sans">{month}</div>
                 <div className="font-semibold">
                   {avg >= 0 ? '+' : ''}
                   {avg}%
@@ -224,7 +224,7 @@ export const ExposureDonutChart: React.FC<ExposureDonutChartProps> = ({ slices }
 
   return (
     <div>
-      <h4 className="text-[15px] font-display font-semibold text-[#0f172a] mb-3">Exposure type</h4>
+      <h4 className="text-[15px] font-display font-semibold text-slate-900 dark:text-slate-100 mb-3">Exposure type</h4>
 
       <div className="flex flex-col items-center">
         <svg
@@ -241,7 +241,7 @@ export const ExposureDonutChart: React.FC<ExposureDonutChartProps> = ({ slices }
               cy="62"
               r={radius}
               fill="none"
-              stroke="#e2e8f0"
+              stroke="rgba(148,163,184,0.22)"
               strokeWidth="16"
             />
             {arcs.map((arc) => (
@@ -263,14 +263,14 @@ export const ExposureDonutChart: React.FC<ExposureDonutChartProps> = ({ slices }
         <div className="w-full space-y-2 text-xs">
           {slices.map((s) => (
             <div key={s.label} className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 text-[#1e293b]">
+              <span className="inline-flex items-center gap-2 text-slate-800 dark:text-slate-200">
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
                   style={{ backgroundColor: s.color }}
                 />
                 {s.label}
               </span>
-              <span className="font-mono font-semibold text-[#0f172a] tabular-nums">
+              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                 {s.pct.toFixed(2)}%
               </span>
             </div>
@@ -357,47 +357,47 @@ export const TechnicalsGauge: React.FC<TechnicalsGaugeProps> = ({ technicals }) 
         >
           {gauge.label}
         </div>
-        <div className="text-[10.5px] text-[#64748b] mt-0.5">
+        <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
           Objective indicator count · Not SEBI advice
         </div>
 
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
-          className="mt-3 px-4 py-1.5 rounded-full bg-[#f1f5f9] hover:bg-[#e2e8f0] text-xs font-medium text-[#1e293b] transition-colors cursor-pointer"
+          className="mt-3 px-4 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
         >
           {expanded ? 'Hide indicators' : 'More indicators'}
         </button>
       </div>
 
       {expanded && (
-        <div className="mt-3 pt-3 border-t border-[#e2e8f0] space-y-2 text-xs">
+        <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-[8px] bg-[#f8fafc] border border-[#e2e8f0] p-2.5">
-              <div className="text-[11px] text-[#64748b] mb-1">Oscillators</div>
+            <div className="rounded-[8px] bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-2.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-1">Oscillators</div>
               <div className="font-mono text-[11px] flex items-center justify-between tabular-nums">
-                <span className="text-[#dc2626]">D:{technicals.oscillatorsSell}</span>
-                <span className="text-[#64748b]">N:{technicals.oscillatorsNeutral}</span>
-                <span className="text-[#2563eb]">U:{technicals.oscillatorsBuy}</span>
+                <span className="text-rose-600 dark:text-rose-400">D:{technicals.oscillatorsSell}</span>
+                <span className="text-slate-500 dark:text-slate-400">N:{technicals.oscillatorsNeutral}</span>
+                <span className="text-blue-600 dark:text-blue-400">U:{technicals.oscillatorsBuy}</span>
               </div>
             </div>
-            <div className="rounded-[8px] bg-[#f8fafc] border border-[#e2e8f0] p-2.5">
-              <div className="text-[11px] text-[#64748b] mb-1">Moving Averages</div>
+            <div className="rounded-[8px] bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-2.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-1">Moving Averages</div>
               <div className="font-mono text-[11px] flex items-center justify-between tabular-nums">
-                <span className="text-[#dc2626]">D:{technicals.maSell}</span>
-                <span className="text-[#64748b]">N:{technicals.maNeutral}</span>
-                <span className="text-[#2563eb]">U:{technicals.maBuy}</span>
+                <span className="text-rose-600 dark:text-rose-400">D:{technicals.maSell}</span>
+                <span className="text-slate-500 dark:text-slate-400">N:{technicals.maNeutral}</span>
+                <span className="text-blue-600 dark:text-blue-400">U:{technicals.maBuy}</span>
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-2 font-mono text-[11px] text-[#334155] tabular-nums">
-            <div className="rounded bg-[#f8fafc] px-2 py-1 text-center">
+          <div className="grid grid-cols-3 gap-2 font-mono text-[11px] text-slate-700 dark:text-slate-300 tabular-nums">
+            <div className="rounded bg-slate-50 dark:bg-slate-950/60 px-2 py-1 text-center">
               RSI(14): <strong>{technicals.rsi14.toFixed(1)}</strong>
             </div>
-            <div className="rounded bg-[#f8fafc] px-2 py-1 text-center">
+            <div className="rounded bg-slate-50 dark:bg-slate-950/60 px-2 py-1 text-center">
               SMA20: <strong>{technicals.sma20Relation}</strong>
             </div>
-            <div className="rounded bg-[#f8fafc] px-2 py-1 text-center">
+            <div className="rounded bg-slate-50 dark:bg-slate-950/60 px-2 py-1 text-center">
               MACD: <strong>{technicals.macdSignal}</strong>
             </div>
           </div>
@@ -448,27 +448,27 @@ export const OptionsExpirationBarChart: React.FC<OptionsExpirationBarChartProps>
   return (
     <div data-testid={testId}>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-        <h4 className="text-[15px] font-display font-semibold text-[#0f172a]">{title}</h4>
+        <h4 className="text-[15px] font-display font-semibold text-slate-900 dark:text-slate-100">{title}</h4>
         <div className="relative inline-flex items-center">
           <select
             aria-label={`${title} contract filter`}
             value={filterMode}
             onChange={(e) => setFilterMode(e.target.value as 'both' | 'calls' | 'puts')}
-            className="appearance-none bg-transparent pr-5 py-0.5 text-xs font-medium text-[#64748b] hover:text-[#0f172a] focus:outline-none cursor-pointer"
+            className="appearance-none bg-transparent pr-5 py-0.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100 focus:outline-none cursor-pointer"
           >
             <option value="both">Calls and puts</option>
             <option value="calls">Calls only</option>
             <option value="puts">Puts only</option>
           </select>
-          <ChevronDown className="w-3.5 h-3.5 text-[#64748b] pointer-events-none -ml-4" />
+          <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 pointer-events-none -ml-4" />
         </div>
       </div>
 
-      {note && <p className="text-[11px] text-[#64748b] mb-2">{note}</p>}
+      {note && <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">{note}</p>}
 
       <div className="relative pt-2">
         {/* Horizontal dashed grid + Right-aligned Y ticks */}
-        <div className="relative h-[156px] flex items-end gap-1.5 pr-11 border-b border-[#cbd5e1]">
+        <div className="relative h-[156px] flex items-end gap-1.5 pr-11 border-b border-slate-300 dark:border-slate-700">
           {yTicks.map((tickVal, idx) => {
             const topPct = idx === 0 ? 4 : idx === 1 ? 36 : 68;
             return (
@@ -477,8 +477,8 @@ export const OptionsExpirationBarChart: React.FC<OptionsExpirationBarChartProps>
                 className="pointer-events-none absolute left-0 right-0 flex items-center"
                 style={{ top: `${topPct}%` }}
               >
-                <div className="flex-1 border-t border-dashed border-[#e2e8f0]" />
-                <span className="w-10 text-right font-mono text-[10.5px] text-[#475569] tabular-nums pl-1.5">
+                <div className="flex-1 border-t border-dashed border-slate-200 dark:border-slate-800" />
+                <span className="w-10 text-right font-mono text-[10.5px] text-slate-600 dark:text-slate-400 tabular-nums pl-1.5">
                   {formatCompactContracts(tickVal)}
                 </span>
               </div>
@@ -496,7 +496,7 @@ export const OptionsExpirationBarChart: React.FC<OptionsExpirationBarChartProps>
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
                 className={`relative z-10 flex-1 h-full flex items-end justify-center gap-1 px-0.5 rounded-t transition-colors ${
-                  isHovered ? 'bg-[#f1f5f9]/70' : ''
+                  isHovered ? 'bg-slate-100/70 dark:bg-slate-800/60' : ''
                 }`}
               >
                 {(filterMode === 'both' || filterMode === 'calls') && (
@@ -519,7 +519,7 @@ export const OptionsExpirationBarChart: React.FC<OptionsExpirationBarChartProps>
         </div>
 
         {/* X-Axis Expiration Labels */}
-        <div className="flex items-center justify-between pr-11 pt-1.5 text-[10.5px] font-mono text-[#475569]">
+        <div className="flex items-center justify-between pr-11 pt-1.5 text-[10.5px] font-mono text-slate-600 dark:text-slate-400">
           {data.map((pt, idx) => {
             const showLabel = data.length <= 6 || idx % 2 === 0;
             return (
@@ -531,7 +531,7 @@ export const OptionsExpirationBarChart: React.FC<OptionsExpirationBarChartProps>
         </div>
 
         {/* Interactive Legend + Hovered Readout */}
-        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-4 text-xs text-[#475569]">
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-600 dark:text-slate-400">
           {(filterMode === 'both' || filterMode === 'calls') && (
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#2563eb]" />
@@ -545,7 +545,7 @@ export const OptionsExpirationBarChart: React.FC<OptionsExpirationBarChartProps>
             </span>
           )}
           {activePoint && (
-            <span className="font-mono text-[11px] text-[#0f172a] tabular-nums">
+            <span className="font-mono text-[11px] text-slate-900 dark:text-slate-100 tabular-nums">
               · {activePoint.label}: C {formatCompactContracts(activePoint.calls)} / P{' '}
               {formatCompactContracts(activePoint.puts)} (PCR{' '}
               {(activePoint.puts / Math.max(1, activePoint.calls)).toFixed(2)})

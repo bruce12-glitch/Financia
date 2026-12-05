@@ -69,17 +69,17 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
   return (
     <div
       data-testid="compare-frontier-compounding-panel"
-      className="p-5 grid grid-cols-1 xl:grid-cols-2 gap-5 bg-white"
+      className="p-5 grid grid-cols-1 xl:grid-cols-2 gap-5 bg-white dark:bg-slate-900"
     >
       {/* Left: Risk-Return Efficient Frontier ScatterChart */}
-      <div className="rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc]/60 p-4 flex flex-col">
+      <div className="rounded-[12px] border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 p-4 flex flex-col">
         <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
           <div>
-            <div className="flex items-center gap-1.5 text-sm font-display font-bold text-[#0f172a]">
-              <Activity className="w-4 h-4 text-[#2563eb]" />
+            <div className="flex items-center gap-1.5 text-sm font-display font-bold text-slate-900 dark:text-slate-100">
+              <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               <span>Risk-Return Efficient Frontier (3Y)</span>
             </div>
-            <p className="text-[11.5px] text-[#64748b] mt-0.5">
+            <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5">
               Top-left = higher annualized return with lower volatility (superior Sharpe)
             </p>
           </div>
@@ -90,17 +90,17 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
             className={`px-2.5 py-1 rounded-[7px] border text-[11px] font-semibold transition-colors cursor-pointer ${
               overlayAll20
                 ? 'bg-[#0f172a] text-white border-[#0f172a]'
-                : 'bg-white text-[#475569] border-[#cbd5e1] hover:border-[#0f172a]'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:border-[#0f172a]'
             }`}
           >
             {overlayAll20 ? 'All 20 Universe: ON' : 'Selected Basket Only'}
           </button>
         </div>
 
-        <div className="h-[290px] w-full bg-white rounded-[10px] border border-[#e2e8f0] p-2">
+        <div className="h-[290px] w-full bg-white dark:bg-slate-900 rounded-[10px] border border-slate-200 dark:border-slate-800 p-2">
           <ResponsiveContainer width="100%" height="100%">
             <ScatterChart margin={{ top: 14, right: 18, bottom: 20, left: 6 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
               <XAxis
                 type="number"
                 dataKey="volatilityPct"
@@ -139,22 +139,22 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
                         {pt.name}
                       </div>
                       <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-[11px] tabular-nums">
-                        <span className="text-[#94a3b8]">3Y Avg Return:</span>
+                        <span className="text-slate-400 dark:text-slate-500">3Y Avg Return:</span>
                         <span className="text-right font-semibold text-[#34d399]">
                           {pt.return3YPct >= 0 ? '+' : ''}
                           {pt.return3YPct.toFixed(2)}%
                         </span>
-                        <span className="text-[#94a3b8]">3Y Volatility:</span>
+                        <span className="text-slate-400 dark:text-slate-500">3Y Volatility:</span>
                         <span className="text-right">{pt.volatilityPct.toFixed(1)}%</span>
-                        <span className="text-[#94a3b8]">1M VaR (95%):</span>
+                        <span className="text-slate-400 dark:text-slate-500">1M VaR (95%):</span>
                         <span className="text-right text-[#fca5a5]">
                           {pt.var95MonthlyPct.toFixed(2)}%
                         </span>
-                        <span className="text-[#94a3b8]">Max DD (3Y):</span>
+                        <span className="text-slate-400 dark:text-slate-500">Max DD (3Y):</span>
                         <span className="text-right text-[#fca5a5]">
                           {pt.maxDrawdown3YPct.toFixed(1)}%
                         </span>
-                        <span className="text-[#94a3b8]">Sharpe / TER:</span>
+                        <span className="text-slate-400 dark:text-slate-500">Sharpe / TER:</span>
                         <span className="text-right">
                           {pt.sharpe3Y.toFixed(2)} / {pt.expenseRatioPct.toFixed(2)}%
                         </span>
@@ -196,20 +196,20 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
           {selectedPoints.map((pt, idx) => (
             <div
               key={pt.symbol}
-              className="rounded-[8px] border border-[#e2e8f0] bg-white px-2.5 py-2 text-[11px] font-mono tabular-nums"
+              className="rounded-[8px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-2 text-[11px] font-mono tabular-nums"
             >
-              <div className="flex items-center gap-1.5 font-bold text-[#0f172a]">
+              <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
                 <span
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: SERIES_COLORS[idx % SERIES_COLORS.length] }}
                 />
                 <span>{pt.symbol}</span>
               </div>
-              <div className="text-[#059669] mt-0.5">
+              <div className="text-emerald-600 dark:text-emerald-400 mt-0.5">
                 Ret {pt.return3YPct >= 0 ? '+' : ''}
                 {pt.return3YPct.toFixed(1)}%
               </div>
-              <div className="text-[#64748b]">
+              <div className="text-slate-500 dark:text-slate-400">
                 Vol {pt.volatilityPct.toFixed(1)}% · VaR {pt.var95MonthlyPct.toFixed(1)}%
               </div>
             </div>
@@ -218,14 +218,14 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
       </div>
 
       {/* Right: Multi-Year Net Compounding Wealth Curve */}
-      <div className="rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc]/60 p-4 flex flex-col">
+      <div className="rounded-[12px] border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 p-4 flex flex-col">
         <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
           <div>
-            <div className="flex items-center gap-1.5 text-sm font-display font-bold text-[#0f172a]">
-              <TrendingUp className="w-4 h-4 text-[#059669]" />
+            <div className="flex items-center gap-1.5 text-sm font-display font-bold text-slate-900 dark:text-slate-100">
+              <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span>Net Compounding Wealth Curve</span>
             </div>
-            <p className="text-[11.5px] text-[#64748b] mt-0.5">
+            <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5">
               Compounded at 3Y annualized average return minus each scheme&apos;s expense ratio (TER)
             </p>
           </div>
@@ -233,7 +233,7 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
             <div
               role="group"
               aria-label="Compounding horizon"
-              className="inline-flex rounded-[7px] border border-[#cbd5e1] bg-white p-0.5"
+              className="inline-flex rounded-[7px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5"
             >
               {([3, 5, 10] as const).map((yr) => (
                 <button
@@ -244,7 +244,7 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
                   className={`px-2 py-0.5 rounded-[5px] text-[11px] font-mono font-semibold cursor-pointer ${
                     horizonYears === yr
                       ? 'bg-[#2563eb] text-white'
-                      : 'text-[#475569] hover:text-[#0f172a]'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100'
                   }`}
                 >
                   {yr}Y
@@ -256,7 +256,7 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
               data-testid="curve-principal-select"
               value={principal}
               onChange={(e) => setPrincipal(Number(e.target.value) as 100000 | 500000 | 1000000)}
-              className="h-7 rounded-[7px] border border-[#cbd5e1] bg-white px-2 text-[11px] font-mono font-semibold text-[#0f172a] cursor-pointer"
+              className="h-7 rounded-[7px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-[11px] font-mono font-semibold text-slate-900 dark:text-slate-100 cursor-pointer"
             >
               <option value={100000}>{currencyPrefix}100k</option>
               <option value={500000}>{currencyPrefix}500k</option>
@@ -265,10 +265,10 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
           </div>
         </div>
 
-        <div className="h-[290px] w-full bg-white rounded-[10px] border border-[#e2e8f0] p-2">
+        <div className="h-[290px] w-full bg-white dark:bg-slate-900 rounded-[10px] border border-slate-200 dark:border-slate-800 p-2">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={curveData} margin={{ top: 14, right: 18, bottom: 8, left: 8 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
               <XAxis dataKey="yearLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
               <YAxis
                 tickFormatter={formatCompact}
@@ -314,19 +314,19 @@ export const FrontierAndCompoundingView: React.FC<FrontierAndCompoundingViewProp
             return (
               <div
                 key={fund.symbol}
-                className="rounded-[8px] border border-[#e2e8f0] bg-white px-2.5 py-2 text-[11px] font-mono tabular-nums"
+                className="rounded-[8px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-2 text-[11px] font-mono tabular-nums"
               >
-                <div className="flex items-center gap-1.5 font-bold text-[#0f172a]">
+                <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
                   <span
                     className="w-2 h-2 rounded-full shrink-0"
                     style={{ backgroundColor: SERIES_COLORS[idx % SERIES_COLORS.length] }}
                   />
                   <span>{fund.symbol}</span>
                 </div>
-                <div className="font-bold text-[#0f172a] mt-0.5">
+                <div className="font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                   {formatCompact(finalVal)}
                 </div>
-                <div className="text-[#059669]">+{gainPct.toFixed(0)}% net</div>
+                <div className="text-emerald-600 dark:text-emerald-400">+{gainPct.toFixed(0)}% net</div>
               </div>
             );
           })}
@@ -383,9 +383,9 @@ export const CorrelationAndBlendView: React.FC<CorrelationAndBlendViewProps> = (
 
   const cellStyle = (r: number, isDiag: boolean) => {
     if (isDiag) return 'bg-[#0f172a] text-white font-bold';
-    if (r >= 0.7) return 'bg-[#fee2e2] text-[#991b1b] font-semibold';
-    if (r >= 0.35) return 'bg-[#fef3c7] text-[#92400e] font-semibold';
-    if (r >= 0) return 'bg-[#eff6ff] text-[#1e40af] font-semibold';
+    if (r >= 0.7) return 'bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300 font-semibold';
+    if (r >= 0.35) return 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 font-semibold';
+    if (r >= 0) return 'bg-blue-50 dark:bg-blue-950/35 text-blue-800 dark:text-blue-300 font-semibold';
     return 'bg-[#dcfce7] text-[#166534] font-bold';
   };
 
@@ -394,44 +394,44 @@ export const CorrelationAndBlendView: React.FC<CorrelationAndBlendViewProps> = (
   return (
     <div
       data-testid="compare-correlation-blend-panel"
-      className="p-5 grid grid-cols-1 xl:grid-cols-12 gap-5 bg-white"
+      className="p-5 grid grid-cols-1 xl:grid-cols-12 gap-5 bg-white dark:bg-slate-900"
     >
       {/* Left 5 cols: Empirical Pairwise Correlation Matrix */}
-      <div className="xl:col-span-5 rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc]/60 p-4 flex flex-col justify-between">
+      <div className="xl:col-span-5 rounded-[12px] border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 p-4 flex flex-col justify-between">
         <div>
           <div className="flex items-start justify-between gap-2 mb-3">
             <div>
-              <div className="flex items-center gap-1.5 text-sm font-display font-bold text-[#0f172a]">
-                <Layers className="w-4 h-4 text-[#2563eb]" />
+              <div className="flex items-center gap-1.5 text-sm font-display font-bold text-slate-900 dark:text-slate-100">
+                <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <span>Empirical Correlation Matrix</span>
               </div>
-              <p className="text-[11.5px] text-[#64748b] mt-0.5">
+              <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5">
                 Pairwise Pearson r computed from aligned monthly return series
               </p>
             </div>
             <div className="text-right shrink-0">
-              <div className="text-[10px] font-mono uppercase text-[#64748b]">
+              <div className="text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400">
                 Diversification Score
               </div>
               <div
                 data-testid="correlation-diversification-score"
-                className="text-lg font-mono font-bold text-[#2563eb] tabular-nums"
+                className="text-lg font-mono font-bold text-blue-600 dark:text-blue-400 tabular-nums"
               >
                 {corr.diversificationScore}/100
               </div>
             </div>
           </div>
 
-          <div className="overflow-x-auto bg-white rounded-[10px] border border-[#e2e8f0] p-3">
+          <div className="overflow-x-auto bg-white dark:bg-slate-900 rounded-[10px] border border-slate-200 dark:border-slate-800 p-3">
             <table
               data-testid="correlation-matrix-table"
               className="w-full border-collapse text-center font-mono text-xs tabular-nums"
             >
               <thead>
                 <tr>
-                  <th className="py-2 px-2 text-left text-[10.5px] text-[#64748b]">Pair r</th>
+                  <th className="py-2 px-2 text-left text-[10.5px] text-slate-500 dark:text-slate-400">Pair r</th>
                   {corr.symbols.map((sym) => (
-                    <th key={sym} className="py-2 px-2 text-[11px] font-bold text-[#0f172a]">
+                    <th key={sym} className="py-2 px-2 text-[11px] font-bold text-slate-900 dark:text-slate-100">
                       {sym}
                     </th>
                   ))}
@@ -439,8 +439,8 @@ export const CorrelationAndBlendView: React.FC<CorrelationAndBlendViewProps> = (
               </thead>
               <tbody>
                 {corr.symbols.map((rowSym, i) => (
-                  <tr key={rowSym} className="border-t border-[#f1f5f9]">
-                    <td className="py-2.5 px-2 text-left text-[11px] font-bold text-[#0f172a]">
+                  <tr key={rowSym} className="border-t border-slate-100 dark:border-slate-800/80">
+                    <td className="py-2.5 px-2 text-left text-[11px] font-bold text-slate-900 dark:text-slate-100">
                       {rowSym}
                     </td>
                     {corr.symbols.map((colSym, j) => {
@@ -465,29 +465,29 @@ export const CorrelationAndBlendView: React.FC<CorrelationAndBlendViewProps> = (
           </div>
         </div>
 
-        <div className="mt-3.5 rounded-[9px] border border-[#e2e8f0] bg-white px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+        <div className="mt-3.5 rounded-[9px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
           <div>
-            <span className="font-semibold text-[#0f172a]">{corr.diversificationLabel}</span>
-            <span className="text-[#64748b] ml-1.5">
+            <span className="font-semibold text-slate-900 dark:text-slate-100">{corr.diversificationLabel}</span>
+            <span className="text-slate-500 dark:text-slate-400 ml-1.5">
               (Avg off-diagonal r = {corr.averagePairwiseCorrelation.toFixed(2)})
             </span>
           </div>
-          <span className="text-[10.5px] font-mono text-[#64748b] shrink-0">
+          <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
             Green &lt; 0 · Red ≥ 0.70
           </span>
         </div>
       </div>
 
       {/* Right 7 cols: Interactive Custom Portfolio Blend Backtester */}
-      <div className="xl:col-span-7 rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc]/60 p-4 flex flex-col justify-between gap-4">
+      <div className="xl:col-span-7 rounded-[12px] border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 p-4 flex flex-col justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
-              <div className="flex items-center gap-1.5 text-sm font-display font-bold text-[#0f172a]">
-                <Sliders className="w-4 h-4 text-[#2563eb]" />
+              <div className="flex items-center gap-1.5 text-sm font-display font-bold text-slate-900 dark:text-slate-100">
+                <Sliders className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <span>Interactive Portfolio Blend Simulator</span>
               </div>
-              <p className="text-[11.5px] text-[#64748b] mt-0.5">
+              <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5">
                 Adjust allocation weights to inspect covariance-adjusted Volatility, Blended VaR (95%) &amp; Sharpe
               </p>
             </div>
@@ -496,7 +496,7 @@ export const CorrelationAndBlendView: React.FC<CorrelationAndBlendViewProps> = (
                 type="button"
                 data-testid="blend-equal-weight-btn"
                 onClick={handleEqualWeight}
-                className="px-2.5 py-1.5 rounded-[7px] border border-[#cbd5e1] bg-white hover:bg-[#f1f5f9] text-[11px] font-semibold text-[#334155] cursor-pointer"
+                className="px-2.5 py-1.5 rounded-[7px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
               >
                 Equal Weight
               </button>
@@ -513,7 +513,7 @@ export const CorrelationAndBlendView: React.FC<CorrelationAndBlendViewProps> = (
           </div>
 
           {/* Weight Sliders */}
-          <div className="space-y-2.5 bg-white rounded-[10px] border border-[#e2e8f0] p-3.5">
+          <div className="space-y-2.5 bg-white dark:bg-slate-900 rounded-[10px] border border-slate-200 dark:border-slate-800 p-3.5">
             {basketFunds.map((fund, idx) => {
               const rawVal = weights[fund.symbol] ?? 0;
               const normPct = blended.normalizedWeights[fund.symbol] ?? 0;
@@ -525,12 +525,12 @@ export const CorrelationAndBlendView: React.FC<CorrelationAndBlendViewProps> = (
                         className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: SERIES_COLORS[idx % SERIES_COLORS.length] }}
                       />
-                      <span className="font-mono font-bold text-[#0f172a]">{fund.symbol}</span>
-                      <span className="text-[#64748b] truncate max-w-[210px]">{fund.name}</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{fund.symbol}</span>
+                      <span className="text-slate-500 dark:text-slate-400 truncate max-w-[210px]">{fund.name}</span>
                     </div>
                     <span
                       data-testid={`blend-weight-${fund.symbol}`}
-                      className="font-mono font-bold text-[#2563eb] tabular-nums shrink-0"
+                      className="font-mono font-bold text-blue-600 dark:text-blue-400 tabular-nums shrink-0"
                     >
                       {normPct.toFixed(1)}%
                     </span>
@@ -559,54 +559,54 @@ export const CorrelationAndBlendView: React.FC<CorrelationAndBlendViewProps> = (
           data-testid="blend-metrics-grid"
           className="grid grid-cols-2 sm:grid-cols-3 gap-2.5"
         >
-          <div className="rounded-[9px] border border-[#e2e8f0] bg-white p-3">
-            <div className="text-[10.5px] font-mono uppercase text-[#64748b]">Blended 3Y Return</div>
+          <div className="rounded-[9px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+            <div className="text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">Blended 3Y Return</div>
             <div
               data-testid="blend-return-val"
-              className="text-lg font-mono font-bold text-[#059669] tabular-nums mt-0.5"
+              className="text-lg font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5"
             >
               {blended.blendedReturn3YPct >= 0 ? '+' : ''}
               {blended.blendedReturn3YPct.toFixed(2)}%
             </div>
-            <div className="text-[10.5px] font-mono text-[#64748b]">
+            <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
               Blended TER {blended.blendedExpenseRatioPct.toFixed(2)}%
             </div>
           </div>
 
-          <div className="rounded-[9px] border border-[#e2e8f0] bg-white p-3">
-            <div className="text-[10.5px] font-mono uppercase text-[#64748b]">
+          <div className="rounded-[9px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+            <div className="text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">
               Blended 1M VaR (95%)
             </div>
             <div
               data-testid="blend-var95-val"
-              className="text-lg font-mono font-bold text-[#dc2626] tabular-nums mt-0.5"
+              className="text-lg font-mono font-bold text-rose-600 dark:text-rose-400 tabular-nums mt-0.5"
             >
               {blended.blendedVar95MonthlyPct.toFixed(2)}%
             </div>
-            <div className="text-[10.5px] font-mono text-[#64748b]">
+            <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
               Est. Max DD {blended.blendedMaxDrawdownPct.toFixed(1)}%
             </div>
           </div>
 
-          <div className="rounded-[9px] border border-[#e2e8f0] bg-white p-3">
-            <div className="text-[10.5px] font-mono uppercase text-[#64748b]">
+          <div className="rounded-[9px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+            <div className="text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">
               Blended Sharpe (3Y)
             </div>
             <div
               data-testid="blend-sharpe-val"
-              className="text-lg font-mono font-bold text-[#2563eb] tabular-nums mt-0.5"
+              className="text-lg font-mono font-bold text-blue-600 dark:text-blue-400 tabular-nums mt-0.5"
             >
               {blended.blendedSharpe3Y.toFixed(2)}
             </div>
-            <div className="text-[10.5px] font-mono text-[#64748b]">
+            <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
               10Y on 100k: {currencyPrefix}
               {blended.blendedTenYearWealthOn100k.toLocaleString('en-US')}
             </div>
           </div>
 
-          <div className="rounded-[9px] border border-[#bfdbfe] bg-[#eff6ff]/70 p-3 col-span-2 sm:col-span-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="rounded-[9px] border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-3 col-span-2 sm:col-span-3 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-[#1e3a8a]">
-              <ShieldAlert className="w-4 h-4 text-[#2563eb] shrink-0" />
+              <ShieldAlert className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
               <span>
                 Covariance-Adjusted Volatility:{' '}
                 <strong className="font-mono tabular-nums">
@@ -615,7 +615,7 @@ export const CorrelationAndBlendView: React.FC<CorrelationAndBlendViewProps> = (
                 (vs. unhedged avg {blended.weightedAvgVolatilityPct.toFixed(2)}%)
               </span>
             </div>
-            <span className="font-mono font-bold text-[#047857] tabular-nums">
+            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
               -{blended.diversificationVolSavedPct.toFixed(2)}% vol saved via diversification
             </span>
           </div>

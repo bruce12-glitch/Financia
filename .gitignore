@@ -19,4 +19,6 @@ backend/data/
 *.sqlite-shm
 .tmp_verify/
 public/assets/aistudio/
+test-results/
+
 

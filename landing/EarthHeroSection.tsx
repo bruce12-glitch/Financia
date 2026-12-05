@@ -61,11 +61,11 @@ export const EarthHeroSection: React.FC<EarthHeroSectionProps> = ({
             muted
             playsInline
             preload="auto"
-            poster="/assets/earth-hero-poster.jpg"
+            poster={`${import.meta.env.BASE_URL || '/'}assets/earth-hero-poster.jpg`}
             aria-hidden="true"
             className="w-full h-full object-cover object-bottom opacity-95"
           >
-            <source src="/assets/earth-hero-h264.mp4" type="video/mp4" />
+            <source src={`${import.meta.env.BASE_URL || '/'}assets/earth-hero-h264.mp4`} type="video/mp4" />
           </video>
 
           {/* Crisp Obsidian Top Feather */}

@@ -326,15 +326,15 @@ export const TerminalCrossFundComparePanel: React.FC<
   return (
     <div data-testid="terminal-cross-fund-compare" className="space-y-5">
       {/* Sub-Mode Switcher Header */}
-      <div className="rounded-[14px] bg-white border border-[#e2e8f0] p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="rounded-[14px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#2563eb] font-semibold">
+          <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-blue-600 dark:text-blue-400 font-semibold">
             Section 2 · Unrestricted Cross-Instrument Comparison (Sector &amp; Type Independent)
           </div>
-          <h2 className="text-lg font-display font-bold text-[#0f172a] mt-0.5">
+          <h2 className="text-lg font-display font-bold text-slate-900 dark:text-slate-100 mt-0.5">
             Compare Any Two Instruments — Mutual Funds, ETFs, Gold &amp; Sovereign Debt
           </h2>
-          <p className="text-xs text-[#64748b] mt-0.5">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Pick any two funds regardless of sector or MF/ETF structure to compare validation ratios, historical returns, sector overlap, expected future returns, and live news side by side.
           </p>
         </div>
@@ -342,7 +342,7 @@ export const TerminalCrossFundComparePanel: React.FC<
         <div
           role="tablist"
           aria-label="Comparison view mode"
-          className="inline-flex items-center p-1 rounded-[9px] bg-[#f1f5f9] border border-[#e2e8f0] shrink-0"
+          className="inline-flex items-center p-1 rounded-[9px] bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 shrink-0"
         >
           <button
             type="button"
@@ -353,7 +353,7 @@ export const TerminalCrossFundComparePanel: React.FC<
             className={`px-3 py-1.5 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
               subMode === 'two-fund'
                 ? 'bg-[#0f172a] text-white'
-                : 'text-[#475569] hover:text-[#0f172a]'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100'
             }`}
           >
             <GitCompare className="w-3.5 h-3.5" />
@@ -368,7 +368,7 @@ export const TerminalCrossFundComparePanel: React.FC<
             className={`px-3 py-1.5 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
               subMode === 'multi-studio'
                 ? 'bg-[#2563eb] text-white'
-                : 'text-[#475569] hover:text-[#0f172a]'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
@@ -378,24 +378,24 @@ export const TerminalCrossFundComparePanel: React.FC<
       </div>
 
       {/* Search Any 14,481 SQLite Database Scheme to Compare */}
-      <div className="rounded-[12px] bg-white border border-[#e2e8f0] p-3.5 shadow-xs space-y-2.5">
+      <div className="rounded-[12px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 shadow-xs space-y-2.5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#0f172a]">
-            <Database className="w-4 h-4 text-[#2563eb] shrink-0" />
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+            <Database className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
             <span>Add Any of 14,481 AMFI Mutual Funds / ETFs from Database to Compare</span>
           </div>
           <div className="relative flex-1 max-w-[460px]">
-            <Search className="w-3.5 h-3.5 text-[#64748b] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               data-testid="compare-db-search-input"
               value={dbQuery}
               onChange={(e) => setDbQuery(e.target.value)}
               placeholder="Search scheme name, AMFI code, or ISIN (e.g. Parag Parikh, SBI Nifty, HDFC Mid)..."
-              className="w-full h-8 pl-8 pr-8 rounded-[8px] border border-[#cbd5e1] bg-[#f8fafc] focus:bg-white focus:border-[#2563eb] text-xs text-[#0f172a] placeholder:text-[#94a3b8] focus:outline-none"
+              className="w-full h-8 pl-8 pr-8 rounded-[8px] border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 focus:bg-white dark:focus:bg-slate-900 dark:bg-slate-900 focus:border-[#2563eb] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:text-slate-500 focus:outline-none"
             />
             {dbSearching && (
-              <Loader2 className="w-3.5 h-3.5 text-[#2563eb] animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+              <Loader2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
             )}
           </div>
         </div>
@@ -403,16 +403,16 @@ export const TerminalCrossFundComparePanel: React.FC<
         {dbResults.length > 0 && (
           <div
             data-testid="compare-db-search-results"
-            className="rounded-[9px] border border-[#e2e8f0] bg-[#f8fafc] divide-y divide-[#e2e8f0] max-h-[240px] overflow-y-auto"
+            className="rounded-[9px] border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 divide-y divide-slate-200 dark:divide-slate-800 max-h-[240px] overflow-y-auto"
           >
             {dbResults.map((item) => (
               <div
                 key={item.scheme_code}
-                className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-white"
+                className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-white dark:hover:bg-slate-800 dark:bg-slate-900"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-[#0f172a] truncate">{item.scheme_name}</div>
-                  <div className="text-[11px] font-mono text-[#64748b] truncate">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">{item.scheme_name}</div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
                     #{item.scheme_code} · {item.amc} · {item.sub_category || item.asset_class} · NAV ₹
                     {Number(item.nav || 0).toFixed(2)}
                   </div>
@@ -422,7 +422,7 @@ export const TerminalCrossFundComparePanel: React.FC<
                     type="button"
                     disabled={hydratingCode === item.scheme_code}
                     onClick={() => handleAssignDbScheme(item, 'A')}
-                    className="px-2 py-1 rounded bg-[#eff6ff] hover:bg-[#2563eb] text-[#1d4ed8] hover:text-white border border-[#bfdbfe] text-[11px] font-semibold cursor-pointer transition-colors"
+                    className="px-2 py-1 rounded bg-blue-50 dark:bg-blue-950/35 hover:bg-[#2563eb] text-blue-700 dark:text-blue-400 hover:text-white border border-blue-200 dark:border-blue-900/60 text-[11px] font-semibold cursor-pointer transition-colors"
                   >
                     Set A
                   </button>
@@ -430,7 +430,7 @@ export const TerminalCrossFundComparePanel: React.FC<
                     type="button"
                     disabled={hydratingCode === item.scheme_code}
                     onClick={() => handleAssignDbScheme(item, 'B')}
-                    className="px-2 py-1 rounded bg-[#ecfdf5] hover:bg-[#059669] text-[#047857] hover:text-white border border-[#a7f3d0] text-[11px] font-semibold cursor-pointer transition-colors"
+                    className="px-2 py-1 rounded bg-emerald-50 dark:bg-emerald-950/35 hover:bg-[#059669] text-emerald-700 dark:text-emerald-400 hover:text-white border border-emerald-200 dark:border-emerald-900/60 text-[11px] font-semibold cursor-pointer transition-colors"
                   >
                     Set B
                   </button>
@@ -438,7 +438,7 @@ export const TerminalCrossFundComparePanel: React.FC<
                     type="button"
                     disabled={hydratingCode === item.scheme_code}
                     onClick={() => handleAssignDbScheme(item, 'MULTI')}
-                    className="px-2 py-1 rounded bg-[#f1f5f9] hover:bg-[#0f172a] text-[#334155] hover:text-white border border-[#cbd5e1] text-[11px] font-semibold cursor-pointer transition-colors"
+                    className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-[#0f172a] text-slate-700 dark:text-slate-300 hover:text-white border border-slate-300 dark:border-slate-700 text-[11px] font-semibold cursor-pointer transition-colors"
                   >
                     + Multi
                   </button>
@@ -463,11 +463,11 @@ export const TerminalCrossFundComparePanel: React.FC<
       ) : (
         <div className="space-y-6">
           {/* Unrestricted Fund A vs Fund B Selector Card */}
-          <div className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs space-y-4">
+          <div className="rounded-[14px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-11 gap-3 items-center">
               {/* Fund A Picker */}
-              <div className="md:col-span-5 rounded-[10px] border border-[#bfdbfe] bg-[#eff6ff]/50 p-3.5">
-                <div className="flex items-center justify-between text-[10.5px] font-mono uppercase text-[#1d4ed8] font-semibold mb-1.5">
+              <div className="md:col-span-5 rounded-[10px] border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/30 p-3.5">
+                <div className="flex items-center justify-between text-[10.5px] font-mono uppercase text-blue-700 dark:text-blue-400 font-semibold mb-1.5">
                   <span>Instrument A (Any Sector / Type)</span>
                   <span>
                     {fundA.instrumentType} · {fundA.category}
@@ -481,7 +481,7 @@ export const TerminalCrossFundComparePanel: React.FC<
                     setSymbolA(e.target.value);
                     onSelectPrimary(e.target.value);
                   }}
-                  className="w-full h-9 rounded-[8px] border border-[#93c5fd] bg-white px-3 text-xs font-semibold text-[#0f172a] focus:outline-none focus:border-[#2563eb] cursor-pointer"
+                  className="w-full h-9 rounded-[8px] border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#2563eb] cursor-pointer"
                 >
                   {allCompareFunds.map((f) => (
                     <option key={f.symbol} value={f.symbol}>
@@ -489,12 +489,12 @@ export const TerminalCrossFundComparePanel: React.FC<
                     </option>
                   ))}
                 </select>
-                <div className="mt-2 flex items-center justify-between text-xs font-mono text-[#334155]">
+                <div className="mt-2 flex items-center justify-between text-xs font-mono text-slate-700 dark:text-slate-300">
                   <span>
                     {fundA.currency === 'INR' ? '₹' : '$'}
                     {fundA.price.toFixed(2)} · AUM {fundA.keyStats.aumLabel}
                   </span>
-                  <span className="font-bold text-[#1d4ed8]">
+                  <span className="font-bold text-blue-700 dark:text-blue-400">
                     Score {comparison.validationScoreA}/100
                   </span>
                 </div>
@@ -507,15 +507,15 @@ export const TerminalCrossFundComparePanel: React.FC<
                   data-testid="cross-compare-swap-btn"
                   onClick={handleSwap}
                   aria-label="Swap Instrument A and Instrument B"
-                  className="w-10 h-10 rounded-full border border-[#cbd5e1] bg-[#f8fafc] hover:bg-[#0f172a] hover:text-white text-[#334155] flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-10 h-10 rounded-full border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 hover:bg-[#0f172a] hover:text-white text-slate-700 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <ArrowLeftRight className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Fund B Picker */}
-              <div className="md:col-span-5 rounded-[10px] border border-[#a7f3d0] bg-[#ecfdf5]/50 p-3.5">
-                <div className="flex items-center justify-between text-[10.5px] font-mono uppercase text-[#047857] font-semibold mb-1.5">
+              <div className="md:col-span-5 rounded-[10px] border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/30 p-3.5">
+                <div className="flex items-center justify-between text-[10.5px] font-mono uppercase text-emerald-700 dark:text-emerald-400 font-semibold mb-1.5">
                   <span>Instrument B (Any Sector / Type)</span>
                   <span>
                     {fundB.instrumentType} · {fundB.category}
@@ -529,7 +529,7 @@ export const TerminalCrossFundComparePanel: React.FC<
                     setSymbolB(e.target.value);
                     onChangeComparisonTickers([e.target.value]);
                   }}
-                  className="w-full h-9 rounded-[8px] border border-[#6ee7b7] bg-white px-3 text-xs font-semibold text-[#0f172a] focus:outline-none focus:border-[#059669] cursor-pointer"
+                  className="w-full h-9 rounded-[8px] border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#059669] cursor-pointer"
                 >
                   {allCompareFunds.map((f) => (
                     <option key={f.symbol} value={f.symbol}>
@@ -537,12 +537,12 @@ export const TerminalCrossFundComparePanel: React.FC<
                     </option>
                   ))}
                 </select>
-                <div className="mt-2 flex items-center justify-between text-xs font-mono text-[#334155]">
+                <div className="mt-2 flex items-center justify-between text-xs font-mono text-slate-700 dark:text-slate-300">
                   <span>
                     {fundB.currency === 'INR' ? '₹' : '$'}
                     {fundB.price.toFixed(2)} · AUM {fundB.keyStats.aumLabel}
                   </span>
-                  <span className="font-bold text-[#047857]">
+                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
                     Score {comparison.validationScoreB}/100
                   </span>
                 </div>
@@ -550,28 +550,28 @@ export const TerminalCrossFundComparePanel: React.FC<
             </div>
 
             {/* Cross-Asset Quick Presets + Independence Tags */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#f1f5f9]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800/80">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-mono text-[#64748b] mr-1">Cross-Asset Presets:</span>
+                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mr-1">Cross-Asset Presets:</span>
                 {CROSS_ASSET_PRESETS.map((p) => (
                   <button
                     key={p.label}
                     type="button"
                     onClick={() => handleApplyPreset(p.a, p.b)}
-                    className="px-2.5 py-1 rounded-[7px] border border-[#e2e8f0] bg-[#f8fafc] hover:bg-[#eff6ff] hover:border-[#bfdbfe] text-[11px] font-medium text-[#334155] cursor-pointer"
+                    className="px-2.5 py-1 rounded-[7px] border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:bg-blue-50 dark:bg-blue-950/35 hover:border-blue-200 dark:border-blue-900/60 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
                   >
-                    {p.a} vs {p.b} <span className="text-[#64748b]">· {p.note}</span>
+                    {p.a} vs {p.b} <span className="text-slate-500 dark:text-slate-400">· {p.note}</span>
                   </button>
                 ))}
               </div>
               <div className="flex items-center gap-2 text-[11px] font-mono">
                 {comparison.isCrossType && (
-                  <span className="px-2 py-0.5 rounded bg-[#eff6ff] text-[#1d4ed8] font-semibold">
+                  <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/35 text-blue-700 dark:text-blue-400 font-semibold">
                     Cross-Type (MF vs ETF)
                   </span>
                 )}
                 {comparison.isCrossSector && (
-                  <span className="px-2 py-0.5 rounded bg-[#f5f3ff] text-[#6d28d9] font-semibold">
+                  <span className="px-2 py-0.5 rounded bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 font-semibold">
                     Cross-Sector
                   </span>
                 )}
@@ -584,41 +584,41 @@ export const TerminalCrossFundComparePanel: React.FC<
             {/* Ratios Table (7 cols) */}
             <section
               data-testid="cross-compare-ratios"
-              className="xl:col-span-7 rounded-[14px] bg-white border border-[#e2e8f0] overflow-hidden shadow-xs"
+              className="xl:col-span-7 rounded-[14px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs"
             >
-              <div className="px-5 py-3.5 border-b border-[#e2e8f0] bg-[#f8fafc] flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[15px] font-display font-bold text-[#0f172a] flex items-center gap-2">
-                  <Scale className="w-4 h-4 text-[#2563eb]" />
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[15px] font-display font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Scale className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                   <span>1. Ratios &amp; Risk-Adjusted Validation Matrix</span>
                 </h3>
                 <div className="text-xs font-mono font-bold tabular-nums">
-                  <span className="text-[#1d4ed8]">{fundA.symbol}: {comparison.ratioWinsA}</span>
-                  <span className="text-[#94a3b8] mx-1.5">vs</span>
-                  <span className="text-[#047857]">{fundB.symbol}: {comparison.ratioWinsB}</span>
+                  <span className="text-blue-700 dark:text-blue-400">{fundA.symbol}: {comparison.ratioWinsA}</span>
+                  <span className="text-slate-400 dark:text-slate-500 mx-1.5">vs</span>
+                  <span className="text-emerald-700 dark:text-emerald-400">{fundB.symbol}: {comparison.ratioWinsB}</span>
                 </div>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-[#e2e8f0] bg-white text-[10.5px] font-mono uppercase text-[#64748b]">
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">
                       <th className="py-2.5 px-4">Metric</th>
-                      <th className="py-2.5 px-3 text-right text-[#1d4ed8]">{fundA.symbol}</th>
-                      <th className="py-2.5 px-3 text-right text-[#047857]">{fundB.symbol}</th>
+                      <th className="py-2.5 px-3 text-right text-blue-700 dark:text-blue-400">{fundA.symbol}</th>
+                      <th className="py-2.5 px-3 text-right text-emerald-700 dark:text-emerald-400">{fundB.symbol}</th>
                       <th className="py-2.5 px-4 text-right">Edge</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#f1f5f9] font-mono tabular-nums">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono tabular-nums">
                     {comparison.ratios.map((row) => (
-                      <tr key={row.key} className="hover:bg-[#f8fafc]">
-                        <td className="py-2.5 px-4 font-sans font-medium text-[#1e293b]">
+                      <tr key={row.key} className="hover:bg-slate-50 dark:bg-slate-950/60">
+                        <td className="py-2.5 px-4 font-sans font-medium text-slate-800 dark:text-slate-200">
                           {row.label}
                         </td>
                         <td
                           className={`py-2.5 px-3 text-right ${
                             row.winner === 'A'
-                              ? 'font-bold text-[#1d4ed8] bg-[#eff6ff]/50'
-                              : 'text-[#334155]'
+                              ? 'font-bold text-blue-700 dark:text-blue-400 bg-blue-50/50 dark:bg-blue-950/30'
+                              : 'text-slate-700 dark:text-slate-300'
                           }`}
                         >
                           {row.displayA}
@@ -626,21 +626,21 @@ export const TerminalCrossFundComparePanel: React.FC<
                         <td
                           className={`py-2.5 px-3 text-right ${
                             row.winner === 'B'
-                              ? 'font-bold text-[#047857] bg-[#ecfdf5]/50'
-                              : 'text-[#334155]'
+                              ? 'font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/30'
+                              : 'text-slate-700 dark:text-slate-300'
                           }`}
                         >
                           {row.displayB}
                         </td>
                         <td className="py-2.5 px-4 text-right">
                           {row.winner === 'TIE' ? (
-                            <span className="text-[10.5px] text-[#94a3b8]">Tie</span>
+                            <span className="text-[10.5px] text-slate-400 dark:text-slate-500">Tie</span>
                           ) : (
                             <span
                               className={`px-2 py-0.5 rounded text-[10.5px] font-bold ${
                                 row.winner === 'A'
-                                  ? 'bg-[#eff6ff] text-[#1d4ed8]'
-                                  : 'bg-[#ecfdf5] text-[#047857]'
+                                  ? 'bg-blue-50 dark:bg-blue-950/35 text-blue-700 dark:text-blue-400'
+                                  : 'bg-emerald-50 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-400'
                               }`}
                             >
                               {row.winner === 'A' ? fundA.symbol : fundB.symbol}
@@ -657,31 +657,31 @@ export const TerminalCrossFundComparePanel: React.FC<
             {/* Historical Returns Table + Rebased Curve (5 cols) */}
             <section
               data-testid="cross-compare-returns"
-              className="xl:col-span-5 rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs flex flex-col justify-between gap-4"
+              className="xl:col-span-5 rounded-[14px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 shadow-xs flex flex-col justify-between gap-4"
             >
               <div>
-                <h3 className="text-[15px] font-display font-bold text-[#0f172a] flex items-center gap-2 mb-3">
-                  <TrendingUp className="w-4 h-4 text-[#059669]" />
+                <h3 className="text-[15px] font-display font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 mb-3">
+                  <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span>2. Historical Returns Comparison</span>
                 </h3>
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-[#e2e8f0] text-[10.5px] font-mono uppercase text-[#64748b]">
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">
                       <th className="py-2 pr-2">Horizon</th>
-                      <th className="py-2 px-2 text-right text-[#1d4ed8]">{fundA.symbol}</th>
-                      <th className="py-2 px-2 text-right text-[#047857]">{fundB.symbol}</th>
+                      <th className="py-2 px-2 text-right text-blue-700 dark:text-blue-400">{fundA.symbol}</th>
+                      <th className="py-2 px-2 text-right text-emerald-700 dark:text-emerald-400">{fundB.symbol}</th>
                       <th className="py-2 pl-2 text-right">Leader</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#f1f5f9] font-mono tabular-nums">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono tabular-nums">
                     {comparison.returns.map((r) => (
                       <tr key={r.period}>
-                        <td className="py-2 pr-2 font-sans font-semibold text-[#334155]">
+                        <td className="py-2 pr-2 font-sans font-semibold text-slate-700 dark:text-slate-300">
                           {r.period}
                         </td>
                         <td
                           className={`py-2 px-2 text-right font-semibold ${
-                            (r.valueA ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#dc2626]'
+                            (r.valueA ?? 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {r.valueA === null
@@ -690,14 +690,14 @@ export const TerminalCrossFundComparePanel: React.FC<
                         </td>
                         <td
                           className={`py-2 px-2 text-right font-semibold ${
-                            (r.valueB ?? 0) >= 0 ? 'text-[#059669]' : 'text-[#dc2626]'
+                            (r.valueB ?? 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {r.valueB === null
                             ? '—'
                             : `${r.valueB >= 0 ? '+' : ''}${r.valueB.toFixed(1)}%`}
                         </td>
-                        <td className="py-2 pl-2 text-right text-[10.5px] font-bold text-[#0f172a]">
+                        <td className="py-2 pl-2 text-right text-[10.5px] font-bold text-slate-900 dark:text-slate-100">
                           {r.winner === 'TIE'
                             ? '—'
                             : r.winner === 'A'
@@ -711,16 +711,16 @@ export const TerminalCrossFundComparePanel: React.FC<
               </div>
 
               <div>
-                <div className="text-[11px] font-mono uppercase text-[#64748b] mb-2">
+                <div className="text-[11px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-2">
                   Rebased Historical Growth (Start = 100)
                 </div>
-                <div className="h-[180px] w-full rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc]/40 p-1.5">
+                <div className="h-[180px] w-full rounded-[10px] border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/60 p-1.5">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart
                       data={historicalReplay.points}
                       margin={{ top: 6, right: 12, bottom: 2, left: 0 }}
                     >
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
                       <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748b' }} minTickGap={22} />
                       <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10, fill: '#64748b' }} width={42} />
                       <Tooltip
@@ -762,35 +762,35 @@ export const TerminalCrossFundComparePanel: React.FC<
             {/* 3. Sector Distribution Invested In (6 cols) */}
             <section
               data-testid="cross-compare-sectors"
-              className="xl:col-span-6 rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs space-y-4"
+              className="xl:col-span-6 rounded-[14px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-[15px] font-display font-bold text-[#0f172a] flex items-center gap-2">
-                    <PieChart className="w-4 h-4 text-[#2563eb]" />
+                  <h3 className="text-[15px] font-display font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <PieChart className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                     <span>3. Sectors Invested In &amp; Overlap Analysis</span>
                   </h3>
-                  <p className="text-xs text-[#64748b] mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     Side-by-side sector weights across the union of both instruments
                   </p>
                 </div>
                 <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-                  <span className="px-2 py-0.5 rounded bg-[#f1f5f9] text-[#334155] font-semibold">
+                  <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold">
                     Overlap: {comparison.sectorOverlapPct.toFixed(1)}%
                   </span>
-                  <span className="px-2 py-0.5 rounded bg-[#ecfdf5] text-[#047857] font-bold">
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-400 font-bold">
                     Diversification: {comparison.diversificationScore}/100
                   </span>
                 </div>
               </div>
 
-              <div className="h-[290px] w-full rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc]/40 p-2">
+              <div className="h-[290px] w-full rounded-[10px] border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/60 p-2">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={comparison.sectors.slice(0, 8)}
                     margin={{ top: 10, right: 12, bottom: 16, left: 0 }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
                     <XAxis
                       dataKey="sector"
                       tick={{ fontSize: 10, fill: '#475569' }}
@@ -825,15 +825,15 @@ export const TerminalCrossFundComparePanel: React.FC<
             {/* 4. Expected Return in Future (6 cols) */}
             <section
               data-testid="cross-compare-future"
-              className="xl:col-span-6 rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs space-y-4"
+              className="xl:col-span-6 rounded-[14px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-[15px] font-display font-bold text-[#0f172a] flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#2563eb]" />
+                  <h3 className="text-[15px] font-display font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                     <span>4. Expected Return in Future ({horizonYears}Y Forecast)</span>
                   </h3>
-                  <p className="text-xs text-[#64748b] mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     Mean-reversion moderated net CAGR &amp; Bull/Bear forward wealth projection
                   </p>
                 </div>
@@ -846,9 +846,9 @@ export const TerminalCrossFundComparePanel: React.FC<
                     step={25000}
                     value={baseInvestment}
                     onChange={(e) => setBaseInvestment(Math.max(10000, Number(e.target.value) || 10000))}
-                    className="w-24 h-7 px-2 rounded-[6px] border border-[#cbd5e1] bg-[#f8fafc] text-right font-mono text-xs font-semibold text-[#0f172a] tabular-nums"
+                    className="w-24 h-7 px-2 rounded-[6px] border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 text-right font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums"
                   />
-                  <div className="inline-flex items-center p-0.5 rounded-[7px] bg-[#f1f5f9] border border-[#e2e8f0]">
+                  <div className="inline-flex items-center p-0.5 rounded-[7px] bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-800">
                     {[1, 3, 5, 10].map((yr) => (
                       <button
                         key={yr}
@@ -858,7 +858,7 @@ export const TerminalCrossFundComparePanel: React.FC<
                         className={`px-2 py-0.5 rounded-[5px] text-[11px] font-mono font-semibold cursor-pointer ${
                           horizonYears === yr
                             ? 'bg-[#2563eb] text-white'
-                            : 'text-[#475569] hover:text-[#0f172a]'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100'
                         }`}
                       >
                         {yr}Y
@@ -870,45 +870,45 @@ export const TerminalCrossFundComparePanel: React.FC<
 
               {/* Dual Future KPI Cards */}
               <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-[10px] border border-[#bfdbfe] bg-[#eff6ff]/60 p-3">
-                  <div className="text-[10.5px] font-mono uppercase text-[#1d4ed8] font-semibold">
+                <div className="rounded-[10px] border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/30 p-3">
+                  <div className="text-[10.5px] font-mono uppercase text-blue-700 dark:text-blue-400 font-semibold">
                     {fundA.symbol} Expected Net CAGR
                   </div>
-                  <div className="text-lg font-mono font-bold text-[#0f172a] tabular-nums mt-0.5">
+                  <div className="text-lg font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
                     +{comparison.expectedFuture.expectedNetCagrA.toFixed(2)}% / yr
                   </div>
-                  <div className="text-[11px] font-mono text-[#334155] tabular-nums mt-0.5">
+                  <div className="text-[11px] font-mono text-slate-700 dark:text-slate-300 tabular-nums mt-0.5">
                     {horizonYears}Y Base: <strong>{formatMoney(comparison.expectedFuture.endingBaseA)}</strong>
                   </div>
-                  <div className="text-[10px] font-mono text-[#64748b] tabular-nums">
+                  <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                     Bull {comparison.expectedFuture.bullCagrA.toFixed(1)}% · Bear {comparison.expectedFuture.bearCagrA.toFixed(1)}%
                   </div>
                 </div>
 
-                <div className="rounded-[10px] border border-[#a7f3d0] bg-[#ecfdf5]/60 p-3">
-                  <div className="text-[10.5px] font-mono uppercase text-[#047857] font-semibold">
+                <div className="rounded-[10px] border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/30 p-3">
+                  <div className="text-[10.5px] font-mono uppercase text-emerald-700 dark:text-emerald-400 font-semibold">
                     {fundB.symbol} Expected Net CAGR
                   </div>
-                  <div className="text-lg font-mono font-bold text-[#0f172a] tabular-nums mt-0.5">
+                  <div className="text-lg font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
                     +{comparison.expectedFuture.expectedNetCagrB.toFixed(2)}% / yr
                   </div>
-                  <div className="text-[11px] font-mono text-[#334155] tabular-nums mt-0.5">
+                  <div className="text-[11px] font-mono text-slate-700 dark:text-slate-300 tabular-nums mt-0.5">
                     {horizonYears}Y Base: <strong>{formatMoney(comparison.expectedFuture.endingBaseB)}</strong>
                   </div>
-                  <div className="text-[10px] font-mono text-[#64748b] tabular-nums">
+                  <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                     Bull {comparison.expectedFuture.bullCagrB.toFixed(1)}% · Bear {comparison.expectedFuture.bearCagrB.toFixed(1)}%
                   </div>
                 </div>
               </div>
 
               {/* Forward Projection Line Chart */}
-              <div className="h-[178px] w-full rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc]/40 p-1.5">
+              <div className="h-[178px] w-full rounded-[10px] border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/60 p-1.5">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
                     data={comparison.expectedFuture.timeline}
                     margin={{ top: 8, right: 14, bottom: 2, left: 4 }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
                     <XAxis dataKey="label" tick={{ fontSize: 10.5, fill: '#64748b' }} />
                     <YAxis
                       tickFormatter={formatCompact}
@@ -969,14 +969,14 @@ export const TerminalCrossFundComparePanel: React.FC<
           {/* 5. SIDE-BY-SIDE NEWS ABOUT BOTH INSTRUMENTS */}
           <section
             data-testid="cross-compare-news"
-            className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs"
+            className="rounded-[14px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 shadow-xs"
           >
-            <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[#e2e8f0]">
-              <h3 className="text-[15px] font-display font-bold text-[#0f172a] flex items-center gap-2">
-                <Newspaper className="w-4 h-4 text-[#2563eb]" />
+            <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-[15px] font-display font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Newspaper className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <span>5. Latest News &amp; Catalysts — {fundA.symbol} vs {fundB.symbol}</span>
               </h3>
-              <span className="text-[11px] font-mono text-[#64748b]">
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 Side-by-Side Instrument Feed
               </span>
             </div>
@@ -984,19 +984,19 @@ export const TerminalCrossFundComparePanel: React.FC<
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* Fund A News */}
               <div className="space-y-2.5">
-                <div className="text-xs font-mono font-bold text-[#1d4ed8] uppercase">
+                <div className="text-xs font-mono font-bold text-blue-700 dark:text-blue-400 uppercase">
                   {fundA.symbol} · {fundA.name}
                 </div>
                 {comparison.newsA.map((item, idx) => (
                   <div
                     key={idx}
-                    className="rounded-[9px] border border-[#dbeafe] bg-[#f8fbff] p-3"
+                    className="rounded-[9px] border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 p-3"
                   >
-                    <div className="flex items-center justify-between text-[10.5px] font-mono text-[#64748b] mb-1">
+                    <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-500 dark:text-slate-400 mb-1">
                       <span>{item.source}</span>
                       <span>{item.age}</span>
                     </div>
-                    <p className="text-xs font-medium text-[#0f172a] leading-relaxed">
+                    <p className="text-xs font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
                       {item.headline}
                     </p>
                   </div>
@@ -1005,19 +1005,19 @@ export const TerminalCrossFundComparePanel: React.FC<
 
               {/* Fund B News */}
               <div className="space-y-2.5">
-                <div className="text-xs font-mono font-bold text-[#047857] uppercase">
+                <div className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 uppercase">
                   {fundB.symbol} · {fundB.name}
                 </div>
                 {comparison.newsB.map((item, idx) => (
                   <div
                     key={idx}
-                    className="rounded-[9px] border border-[#a7f3d0] bg-[#f8fffb] p-3"
+                    className="rounded-[9px] border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/25 p-3"
                   >
-                    <div className="flex items-center justify-between text-[10.5px] font-mono text-[#64748b] mb-1">
+                    <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-500 dark:text-slate-400 mb-1">
                       <span>{item.source}</span>
                       <span>{item.age}</span>
                     </div>
-                    <p className="text-xs font-medium text-[#0f172a] leading-relaxed">
+                    <p className="text-xs font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
                       {item.headline}
                     </p>
                   </div>
@@ -1028,20 +1028,20 @@ export const TerminalCrossFundComparePanel: React.FC<
           {/* 6. PORTFOLIO HOLDINGS OVERLAP & COMPACT GEMINI COMPARISON BRIEF */}
           <section
             data-testid="cross-compare-overlap-ai"
-            className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs space-y-4"
+            className="rounded-[14px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#e2e8f0]">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <h3 className="text-[15px] font-display font-bold text-[#0f172a] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#2563eb]" />
+                <h3 className="text-[15px] font-display font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                   <span>6. Top-10 Holdings Overlap &amp; Compact Comparison Brief</span>
                 </h3>
-                <p className="text-xs text-[#64748b] mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Direct constituent overlap between {fundA.symbol} and {fundB.symbol} with compact summary JSON synthesis
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-md bg-[#f1f5f9] text-[#0f172a] font-mono text-xs font-semibold tabular-nums">
+                <span className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono text-xs font-semibold tabular-nums">
                   {resolvedOverlap.overlap_count} shared · {resolvedOverlap.overlap_weight_pct.toFixed(1)}% weight overlap
                 </span>
                 <button
@@ -1066,16 +1066,16 @@ export const TerminalCrossFundComparePanel: React.FC<
                 {resolvedOverlap.top_overlapping_securities.map((sec) => (
                   <div
                     key={sec.name}
-                    className="rounded-[9px] border border-[#e2e8f0] bg-[#f8fafc] p-3 flex flex-col justify-between"
+                    className="rounded-[9px] border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 flex flex-col justify-between"
                   >
-                    <div className="text-xs font-semibold text-[#0f172a] truncate">{sec.name}</div>
-                    <div className="text-[10.5px] text-[#64748b] mt-0.5 truncate">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">{sec.name}</div>
+                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                       {sec.sector} {sec.isin ? `· ${sec.isin}` : ''}
                     </div>
                     <div className="mt-2 flex items-center justify-between text-[11px] font-mono tabular-nums">
-                      <span className="text-[#1d4ed8]">A: {sec.weight_a_pct.toFixed(1)}%</span>
-                      <span className="text-[#047857]">B: {sec.weight_b_pct.toFixed(1)}%</span>
-                      <span className="font-bold text-[#0f172a]">
+                      <span className="text-blue-700 dark:text-blue-400">A: {sec.weight_a_pct.toFixed(1)}%</span>
+                      <span className="text-emerald-700 dark:text-emerald-400">B: {sec.weight_b_pct.toFixed(1)}%</span>
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
                         Overlap {sec.min_overlap_pct.toFixed(1)}%
                       </span>
                     </div>
@@ -1083,14 +1083,14 @@ export const TerminalCrossFundComparePanel: React.FC<
                 ))}
               </div>
             ) : (
-              <div className="rounded-[9px] border border-[#bbf7d0] bg-[#f0fdf4] px-3.5 py-2.5 text-xs text-[#065f46]">
+              <div className="rounded-[9px] border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-300">
                 Zero direct Top-10 constituent overlap detected between {fundA.symbol} ({fundA.category}) and{' '}
                 {fundB.symbol} ({fundB.category}) — strong cross-instrument diversification.
               </div>
             )}
 
             {aiBriefError && (
-              <div className="rounded-[9px] border border-[#fecaca] bg-[#fef2f2] px-3.5 py-2 text-xs text-[#991b1b]">
+              <div className="rounded-[9px] border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/35 px-3.5 py-2 text-xs text-rose-800 dark:text-rose-300">
                 {aiBriefError}
               </div>
             )}
@@ -1098,7 +1098,7 @@ export const TerminalCrossFundComparePanel: React.FC<
             {aiBriefText && (
               <div
                 data-testid="compare-ai-brief-output"
-                className="rounded-[10px] border border-[#bfdbfe] bg-[#eff6ff]/60 p-4 text-xs text-[#1e293b] leading-relaxed whitespace-pre-line"
+                className="rounded-[10px] border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/30 p-4 text-xs text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line"
               >
                 {aiBriefText}
               </div>

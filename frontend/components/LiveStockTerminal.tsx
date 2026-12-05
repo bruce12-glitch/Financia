@@ -11,10 +11,12 @@ import {
   ChevronRight,
   Clock,
   Bell,
+  Building2,
+  ChevronDown,
   Download,
   GitCompare,
-  LayoutGrid,
   List,
+  Scale,
   ShieldAlert,
   PieChart,
   BarChart3,
@@ -33,15 +35,17 @@ import {
 import { StockQuote } from '../types/financia';
 import { PriceAlert } from '../utils/alertEngine';
 import { formatCurrency, validateTickerInput } from '../utils/stockEngine';
-import { build24hSparklineSeries, buildWatchlistCsv } from '../utils/sparkline24h';
-import { TickerSparklineSvg } from './TickerSparklineSvg';
+import { buildWatchlistCsv } from '../utils/sparkline24h';
 import { TerminalMainChartCard } from './TerminalMainChartCard';
 import { TerminalPriceTrendChart } from './TerminalPriceTrendChart';
 import { LiveQuarterlyLedgerCard } from './LiveQuarterlyLedgerCard';
 import { TerminalRiskStressPanel } from './TerminalRiskStressPanel';
 import { TerminalPortfolioAllocator } from './TerminalPortfolioAllocator';
 import { TerminalBulkDataPanel } from './TerminalBulkDataPanel';
-import { TerminalIndividualAnalysisPanel } from './TerminalIndividualAnalysisPanel';
+import {
+  TerminalIndividualAnalysisPanel,
+  type IndividualSubTabId,
+} from './TerminalIndividualAnalysisPanel';
 import { TerminalCrossFundComparePanel } from './TerminalCrossFundComparePanel';
 import { TerminalCorrelationMatrix90d } from './TerminalCorrelationMatrix90d';
 import { TerminalPeerAndPerformancePanel } from './TerminalPeerAndPerformancePanel';
@@ -126,6 +130,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
   const [insightCategory, setInsightCategory] = useState<string>('All');
   const [analysisMode, setAnalysisMode] = useState<'single' | 'multi'>('multi');
   const [terminalTab, setTerminalTab] = useState<TerminalTabId>(initialTab);
+  const [dossierSubTab, setDossierSubTab] = useState<IndividualSubTabId>('overview');
   const [showWatchlistDrawer, setShowWatchlistDrawer] = useState<boolean>(false);
   const [mlExportModalOpen, setMlExportModalOpen] = useState<boolean>(false);
   const [portfolioTxs, setPortfolioTxs] = useState<PortfolioTransaction[]>([]);
@@ -325,34 +330,16 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
 
   useEffect(() => {
     setTerminalTab(initialTab);
+    if (initialTab === 'individual') {
+      setDossierSubTab('overview');
+    }
   }, [initialTab, tabRequestNonce]);
 
-  // Watchlist controls & live 24h tick history buffer for sparklines
-  const [watchlistView, setWatchlistView] = useState<'rows' | 'cards'>('rows');
+  // Sidebar watchlist asset class filter
   const [assetClassFilter, setAssetClassFilter] = useState<'all' | 'mf' | 'gold' | 'debt'>('all');
-  const [watchlistSort, setWatchlistSort] = useState<
-    'default' | 'gainers' | 'losers' | 'rating'
-  >('default');
-  const [tickHistoryByTicker, setTickHistoryByTicker] = useState<Record<string, number[]>>({});
 
   // Data loading indicator state
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
-
-  // Append incoming live prices to each ticker's rolling sparkline tail
-  useEffect(() => {
-    setTickHistoryByTicker((prev) => {
-      let changed = false;
-      const next: Record<string, number[]> = { ...prev };
-      for (const s of stocks) {
-        const list = prev[s.ticker] || [];
-        if (list[list.length - 1] !== s.price) {
-          next[s.ticker] = [...list.slice(-7), s.price];
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [stocks]);
 
   const activeStock = useMemo(() => {
     return stocks.find((s) => s.ticker === selectedTicker) || stocks[0];
@@ -582,16 +569,8 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
     };
 
     const filtered = stocks.filter(matchesClass);
-    const list = filtered.length > 0 ? [...filtered] : [...stocks];
-    if (watchlistSort === 'gainers') {
-      list.sort((a, b) => b.changePercent - a.changePercent);
-    } else if (watchlistSort === 'losers') {
-      list.sort((a, b) => a.changePercent - b.changePercent);
-    } else if (watchlistSort === 'rating') {
-      list.sort((a, b) => b.convictionScore - a.convictionScore);
-    }
-    return list;
-  }, [stocks, assetClassFilter, watchlistSort]);
+    return filtered.length > 0 ? [...filtered] : [...stocks];
+  }, [stocks, assetClassFilter]);
 
   const handleToggleCompare = (ticker: string) => {
     if (!onComparisonTickersChange) return;
@@ -784,158 +763,154 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
       : activeScreenerMatch?.keyStats.aumLabel || '—';
   const isPinnedActive = pinnedSymbols.includes(activeStock.ticker.toUpperCase());
 
+  const sidebarResearchItems: Array<{
+    id: IndividualSubTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'overview', label: 'Overview & Chart', icon: PieChart },
+    { id: 'peers', label: 'Peers & Costs', icon: Scale },
+    { id: 'risk', label: 'Risk & SEBI 2026', icon: ShieldAlert },
+    { id: 'factsheet', label: 'Factsheet & Filings', icon: Building2 },
+  ];
+
+  const sidebarWorkbenchItems: Array<{
+    id: Exclude<TerminalTabId, 'individual'>;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'chart', label: 'Pro Technicals', icon: BarChart3 },
+    { id: 'compare', label: 'Compare & Overlap', icon: GitCompare },
+    { id: 'allocator', label: 'Portfolio Allocator', icon: Layers },
+    { id: 'backtest', label: 'Backtest Lab', icon: Activity },
+    { id: 'risk', label: 'Stress & Scenarios', icon: FileText },
+    { id: 'bulk', label: 'AMFI Catalog', icon: Table2 },
+  ];
+
+  const handleSelectWorkbenchTab = (tabId: Exclude<TerminalTabId, 'individual'>) => {
+    setTerminalTab(tabId);
+    if (
+      tabId === 'compare' &&
+      analysisMode === 'multi' &&
+      onComparisonTickersChange &&
+      (!comparisonTickers || comparisonTickers.length === 0)
+    ) {
+      onComparisonTickersChange(
+        selectPeerComparisonSymbols(activeStock.ticker, SCREENER_FUNDS, 2)
+      );
+    }
+  };
+
+  const quickPeers = (activeAnalytics?.peerBenchmark?.peers ?? []).slice(0, 5);
+
   return (
     <section
       id="live-terminal"
       aria-label="Financia Live Mutual Fund, Gold, Debt & ETF Terminal"
-      className="relative w-full bg-[#f6f8fb] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 pt-5 pb-14 border-b border-slate-200 dark:border-slate-800 transition-colors"
+      className="relative w-full bg-[#f8fafc] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 border-b border-slate-200 dark:border-slate-800 transition-colors"
     >
-      <div className="max-w-[1360px] mx-auto px-4 md:px-6 space-y-4">
-        {/* TIER 1: COMPACT INSTITUTIONAL COMMAND & SEARCH BAR */}
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {onBackToWorkspace && (
-                <button
-                  type="button"
-                  data-testid="terminal-back-to-workspace"
-                  onClick={onBackToWorkspace}
-                  className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  <span>Workspace</span>
-                </button>
-              )}
-              <div className="flex items-baseline gap-2.5 min-w-0">
-                <h1 className="text-base sm:text-lg font-display font-semibold text-slate-900 dark:text-white tracking-tight truncate">
-                  Fund Research Terminal
-                </h1>
-                <span className="hidden md:inline text-[11px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                  {totalDbUniverseCount.toLocaleString('en-IN')} AMFI &amp; ETF Schemes · Non-Advisory
-                </span>
-              </div>
-            </div>
-
-            {/* Right Utility Strip (Watchlist, ML Export, Live Feed) */}
-            <div className="flex items-center gap-2 shrink-0">
+      {/* ROW 0: SINGLE-ROW TOP COMMAND & SEARCH BAR */}
+      <div className="sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+        <div className="max-w-[1480px] mx-auto px-4 md:px-6 py-2.5 flex flex-wrap md:flex-nowrap items-center gap-3">
+          {/* Left Identity */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            {onBackToWorkspace && (
               <button
                 type="button"
-                data-testid="toggle-watchlist-drawer"
-                onClick={() => setShowWatchlistDrawer((prev) => !prev)}
-                className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                  showWatchlistDrawer
-                    ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600'
-                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500'
-                }`}
+                data-testid="terminal-back-to-workspace"
+                onClick={onBackToWorkspace}
+                className="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <List className="w-3.5 h-3.5" />
-                <span>Watchlist ({stocks.length})</span>
+                <ArrowLeft className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span>Workspace</span>
               </button>
-
-              <button
-                type="button"
-                data-testid="open-ml-export-modal-btn"
-                onClick={() => setMlExportModalOpen(true)}
-                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-500 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span className="hidden sm:inline">Export CSV</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleLiveFeed}
-                className={`h-8 px-2.5 rounded-lg text-[11px] font-mono border transition-colors whitespace-nowrap cursor-pointer ${
-                  liveFeedActive
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70 font-semibold'
-                    : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                {liveFeedActive ? 'Feed: LIVE' : 'Feed: PAUSED'}
-              </button>
+            )}
+            <div className="flex items-baseline gap-2">
+              <h1 className="text-sm sm:text-[15px] font-display font-semibold text-slate-900 dark:text-white tracking-tight whitespace-nowrap">
+                Fund Terminal
+              </h1>
+              <span className="hidden xl:inline text-[11px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                {totalDbUniverseCount.toLocaleString('en-IN')} AMFI · Non-Advisory
+              </span>
             </div>
           </div>
 
-          {/* Unified FTS5 Search Input + Pinned Quick-Switch Row */}
-          <form onSubmit={handleAnalyzeSubmit} noValidate>
+          {/* Center Unified FTS5 Search Input */}
+          <form onSubmit={handleAnalyzeSubmit} noValidate className="flex-1 min-w-[240px] max-w-2xl">
             <div ref={searchBoxRef} className="relative">
-              <div className="flex items-center gap-2 p-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus-within:border-blue-600 dark:focus-within:border-blue-500 shadow-2xs transition-colors">
-                <div className="flex items-center gap-2.5 pl-2.5 flex-1 min-w-0">
-                  <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                  <label htmlFor="financia-ticker-input" className="sr-only">
-                    Search ETF, Mutual Fund, ISIN, or AMFI Scheme Code
-                  </label>
-                  <input
-                    id="financia-ticker-input"
-                    type="text"
-                    autoComplete="off"
-                    role="combobox"
-                    aria-expanded={suggestionsOpen}
-                    aria-controls="terminal-db-suggestions"
-                    aria-autocomplete="list"
-                    value={tickerInput}
-                    onFocus={() => setSuggestionsOpen(true)}
-                    onChange={(e) => {
-                      setTickerInput(e.target.value);
-                      setSuggestionsOpen(true);
-                      if (inputError) setInputError(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        setSuggestionsOpen(false);
-                        return;
-                      }
-                      if (!suggestionsOpen) return;
-                      if (e.key === 'ArrowDown') {
-                        e.preventDefault();
-                        setHighlightedSuggestionIdx((prev) =>
-                          searchSuggestions.length > 0 ? (prev + 1) % searchSuggestions.length : 0
-                        );
-                      } else if (e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        setHighlightedSuggestionIdx((prev) =>
-                          searchSuggestions.length > 0
-                            ? (prev - 1 + searchSuggestions.length) % searchSuggestions.length
-                            : 0
-                        );
-                      } else if (e.key === 'Enter' && searchSuggestions[highlightedSuggestionIdx]) {
-                        e.preventDefault();
-                        handleSelectSuggestion(searchSuggestions[highlightedSuggestionIdx], 'analyze');
-                      }
-                    }}
-                    placeholder={`Search ${totalDbUniverseCount.toLocaleString('en-IN')} AMFI schemes, ETFs, ISINs, or AMC names (e.g., Parag Parikh, 122639, HDFC Mid-Cap, GOLDBEES)...`}
-                    className="w-full py-1.5 bg-transparent text-slate-900 dark:text-slate-100 font-sans text-sm placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
-                  />
-                  {tickerInput && (
-                    <button
-                      type="button"
-                      aria-label="Clear search query"
-                      onClick={() => setTickerInput('')}
-                      className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus-within:bg-white dark:focus-within:bg-slate-900 focus-within:border-blue-600 dark:focus-within:border-blue-500 transition-colors">
+                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
+                <label htmlFor="financia-ticker-input" className="sr-only">
+                  Search ETF, Mutual Fund, ISIN, or AMFI Scheme Code
+                </label>
+                <input
+                  id="financia-ticker-input"
+                  type="text"
+                  autoComplete="off"
+                  role="combobox"
+                  aria-expanded={suggestionsOpen}
+                  aria-controls="terminal-db-suggestions"
+                  aria-autocomplete="list"
+                  value={tickerInput}
+                  onFocus={() => setSuggestionsOpen(true)}
+                  onChange={(e) => {
+                    setTickerInput(e.target.value);
+                    setSuggestionsOpen(true);
+                    if (inputError) setInputError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setSuggestionsOpen(false);
+                      return;
+                    }
+                    if (!suggestionsOpen) return;
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setHighlightedSuggestionIdx((prev) =>
+                        searchSuggestions.length > 0 ? (prev + 1) % searchSuggestions.length : 0
+                      );
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setHighlightedSuggestionIdx((prev) =>
+                        searchSuggestions.length > 0
+                          ? (prev - 1 + searchSuggestions.length) % searchSuggestions.length
+                          : 0
+                      );
+                    } else if (e.key === 'Enter' && searchSuggestions[highlightedSuggestionIdx]) {
+                      e.preventDefault();
+                      handleSelectSuggestion(searchSuggestions[highlightedSuggestionIdx], 'analyze');
+                    }
+                  }}
+                  placeholder={`Search ${totalDbUniverseCount.toLocaleString('en-IN')} AMFI schemes, ETFs, ISINs, or codes (e.g., 122639, Parag Parikh, GOLDBEES)...`}
+                  className="w-full bg-transparent text-slate-900 dark:text-slate-100 font-sans text-xs sm:text-[13px] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
+                />
+                {tickerInput && (
                   <button
                     type="button"
-                    data-testid="toggle-db-suggestions-btn"
-                    onClick={() => setSuggestionsOpen((p) => !p)}
-                    className="h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-mono font-medium transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"
+                    aria-label="Clear search query"
+                    onClick={() => setTickerInput('')}
+                    className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                   >
-                    <Database className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                    <span className="hidden sm:inline">Catalog</span>
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    type="submit"
-                    disabled={isAnalyzing}
-                    className="h-8 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    {isAnalyzing ? 'Loading…' : 'Open Scheme'}
-                  </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  data-testid="toggle-db-suggestions-btn"
+                  onClick={() => setSuggestionsOpen((p) => !p)}
+                  title="Browse scheme catalog"
+                  className="h-6 px-2 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500 text-[11px] font-mono inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Database className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                  <span className="hidden sm:inline">Catalog</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={isAnalyzing}
+                  className="h-6 px-2.5 rounded bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-[11px] transition-colors whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  {isAnalyzing ? '…' : 'Open'}
+                </button>
               </div>
 
               {/* Live Database Autocomplete Suggestions Dropdown */}
@@ -944,28 +919,16 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                   id="terminal-db-suggestions"
                   data-testid="terminal-db-suggestions"
                   role="listbox"
-                  className="absolute left-0 right-0 top-full mt-1.5 z-40 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden"
+                  className="absolute left-0 right-0 top-full mt-1.5 z-50 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden"
                 >
-                  <div className="px-4 py-2 bg-slate-50 dark:bg-slate-950/80 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-950/80 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1">
                       {(
                         [
-                          {
-                            id: 'ALL' as const,
-                            label: `All (${totalDbUniverseCount.toLocaleString('en-IN')})`,
-                          },
-                          {
-                            id: 'Mutual Fund' as const,
-                            label: `Mutual Funds`,
-                          },
-                          {
-                            id: 'ETF' as const,
-                            label: `ETFs`,
-                          },
-                          {
-                            id: 'SQLITE_DB' as const,
-                            label: `AMFI SQLite`,
-                          },
+                          { id: 'ALL' as const, label: `All (${totalDbUniverseCount.toLocaleString('en-IN')})` },
+                          { id: 'Mutual Fund' as const, label: 'Mutual Funds' },
+                          { id: 'ETF' as const, label: 'ETFs' },
+                          { id: 'SQLITE_DB' as const, label: 'AMFI SQLite' },
                         ] as const
                       ).map((pill) => (
                         <button
@@ -974,7 +937,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                           data-testid={`suggestion-filter-${pill.id.toLowerCase().replace(/\s+/g, '-')}`}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => setSuggestionFilter(pill.id)}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                             suggestionFilter === pill.id
                               ? 'bg-slate-900 dark:bg-blue-600 text-white'
                               : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500'
@@ -986,16 +949,15 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                     </div>
                     <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
                       {v1SearchLoading
-                        ? 'Searching SQLite FTS5…'
-                        : `${searchSuggestions.length} matches · ↑↓ Navigate · Enter Open`}
+                        ? 'Searching FTS5…'
+                        : `${searchSuggestions.length} matches · ↑↓ · Enter`}
                     </span>
                   </div>
 
                   {searchSuggestions.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                    <div className="p-5 text-center text-xs text-slate-500 dark:text-slate-400">
                       No exact match in local catalog for &ldquo;{tickerInput}&rdquo; — press{' '}
-                      <strong className="text-slate-900 dark:text-slate-100">Open Scheme</strong> to
-                      query live AMFI feeds.
+                      <strong className="text-slate-900 dark:text-slate-100">Open</strong> to query live AMFI feeds.
                     </div>
                   ) : (
                     <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
@@ -1009,7 +971,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                             aria-selected={isHighlighted}
                             data-testid={`terminal-suggestion-row-${item.symbol}`}
                             onMouseEnter={() => setHighlightedSuggestionIdx(idx)}
-                            className={`px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 transition-colors ${
+                            className={`px-3.5 py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 transition-colors ${
                               isHighlighted
                                 ? 'bg-blue-50/80 dark:bg-blue-950/40'
                                 : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -1022,12 +984,12 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                               className="flex-1 min-w-0 text-left cursor-pointer"
                             >
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-mono font-bold text-xs text-slate-900 dark:text-slate-100 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                                <span className="font-mono font-bold text-[11px] text-slate-900 dark:text-slate-100 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                                   {item.source === 'sqlite-nav-db' || item.source === 'amfi-directory'
                                     ? `#${item.symbol}`
                                     : item.symbol}
                                 </span>
-                                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate max-w-[400px]">
+                                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate max-w-[360px]">
                                   {item.name}
                                 </span>
                                 <DataHealthBadge
@@ -1038,14 +1000,14 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                                   businessDaysStale={item.businessDaysStale}
                                 />
                               </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-2 font-mono">
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5 font-mono">
                                 <span>{item.instrumentType}</span>
                                 <span>· {item.category}</span>
                                 {item.isin && <span>· {item.isin}</span>}
                               </div>
                             </button>
 
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <div className="text-right font-mono tabular-nums mr-1">
                                 <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
                                   {prefix}
@@ -1053,7 +1015,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                                 </div>
                                 {item.changePct !== null && (
                                   <div
-                                    className={`text-[10.5px] font-semibold ${
+                                    className={`text-[10px] font-semibold ${
                                       item.changePct >= 0
                                         ? 'text-emerald-600 dark:text-emerald-400'
                                         : 'text-rose-600 dark:text-rose-400'
@@ -1064,12 +1026,11 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                                   </div>
                                 )}
                               </div>
-
                               <button
                                 type="button"
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => handleSelectSuggestion(item, 'analyze')}
-                                className="h-7 px-2.5 rounded-md bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                                className="h-6 px-2 rounded bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
                               >
                                 Open
                               </button>
@@ -1077,7 +1038,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                                 type="button"
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => handleSelectSuggestion(item, 'compare')}
-                                className="h-7 px-2 rounded-md bg-white dark:bg-slate-800 hover:border-blue-500 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                className="h-6 px-2 rounded bg-white dark:bg-slate-800 hover:border-blue-500 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
                               >
                                 <Plus className="w-3 h-3" />
                                 <span>Compare</span>
@@ -1091,816 +1052,716 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                 </div>
               )}
             </div>
-
             {inputError && (
               <div
                 role="alert"
-                className="mt-2 px-3.5 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2"
+                className="mt-1.5 px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2"
               >
-                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 <span>{inputError}</span>
               </div>
             )}
+          </form>
 
-            {/* Compact Pinned Quick-Switch Strip */}
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="inline-flex items-center gap-1 font-medium text-slate-500 dark:text-slate-400 mr-0.5">
-                <Bookmark className="w-3 h-3 text-blue-600 dark:text-blue-400" />
-                <span>Pinned:</span>
-              </span>
-              {pinnedSymbols.map((sym) => {
-                const isActivePin = sym === activeStock.ticker.toUpperCase();
-                return (
-                  <span
-                    key={sym}
-                    data-testid={`pinned-chip-${sym}`}
-                    className={`inline-flex items-center rounded-md border font-mono overflow-hidden transition-colors ${
-                      isActivePin
-                        ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                    }`}
-                  >
+          {/* Right Global Utility Controls */}
+          <div className="flex items-center gap-2 shrink-0 ml-auto">
+            <button
+              type="button"
+              data-testid="open-ml-export-modal-btn"
+              onClick={() => setMlExportModalOpen(true)}
+              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-500 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span className="hidden sm:inline">Export CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleLiveFeed}
+              className={`h-8 px-2.5 rounded-lg text-[11px] font-mono border transition-colors whitespace-nowrap cursor-pointer ${
+                liveFeedActive
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70 font-semibold'
+                  : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              {liveFeedActive ? 'Feed: LIVE' : 'Feed: PAUSED'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* MAIN 2-COLUMN INSTITUTIONAL COCKPIT */}
+      <div className="max-w-[1480px] mx-auto grid grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)] min-h-[calc(100vh-56px)]">
+        {/* LEFT PERSISTENT SIDEBAR (Single-Level Navigation + Pinned + Peers + Watchlist) */}
+        <aside
+          aria-label="Terminal workspace navigation"
+          data-testid="terminal-sidebar"
+          className="hidden lg:flex lg:flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/80 lg:sticky lg:top-[57px] lg:h-[calc(100vh-57px)] lg:overflow-y-auto"
+        >
+          <div className="p-3 space-y-5 flex-1">
+            {/* Group 1: Scheme Research */}
+            <div>
+              <div className="px-2.5 mb-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                Scheme Research
+              </div>
+              <nav role="tablist" aria-label="Scheme research sections" className="space-y-0.5">
+                {sidebarResearchItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = terminalTab === 'individual' && dossierSubTab === item.id;
+                  return (
                     <button
+                      key={item.id}
                       type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={`sidebar-research-${item.id}`}
                       onClick={() => {
-                        triggerAgentAnalysisRun(sym, agentMode);
                         setTerminalTab('individual');
+                        setDossierSubTab(item.id);
                       }}
-                      className="px-2 py-0.5 hover:opacity-80 cursor-pointer font-semibold"
-                    >
-                      {/^\d+$/.test(sym) ? `#${sym}` : sym}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Unpin ${sym}`}
-                      onClick={() => handleTogglePin(sym)}
-                      className={`px-1 py-0.5 border-l cursor-pointer ${
-                        isActivePin
-                          ? 'border-white/20 text-white/75 hover:text-white'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-500'
+                      className={`w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 transition-colors cursor-pointer text-left ${
+                        active
+                          ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-semibold'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
-                      <X className="w-2.5 h-2.5" />
+                      <Icon
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
                     </button>
-                  </span>
-                );
-              })}
-
-              {pinnedSymbols.length >= 2 && (
-                <button
-                  type="button"
-                  data-testid="compare-pinned-btn"
-                  onClick={() => {
-                    onAnalyzeCustomTicker(pinnedSymbols[0], agentMode);
-                    onComparisonTickersChange?.(pinnedSymbols.slice(1, 4));
-                    setAnalysisMode('multi');
-                    setTerminalTab('compare');
-                  }}
-                  className="px-2 py-0.5 rounded-md text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                >
-                  <GitCompare className="w-3 h-3" />
-                  <span>Compare Pinned</span>
-                </button>
-              )}
+                  );
+                })}
+              </nav>
             </div>
-          </form>
-        </div>
 
-        {/* TIER 2: ACTIVE INSTRUMENT IDENTITY & KPI RIBBON */}
-        <div
-          data-testid="terminal-instrument-header"
-          className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs overflow-hidden"
-        >
-          <div className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            {/* Left Identity */}
-            <div className="min-w-0 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-                <button
-                  type="button"
-                  onClick={() => handleCopyIdentifier('code', headerSchemeCode)}
-                  title="Copy scheme code"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-slate-100 hover:border-blue-500 cursor-pointer"
-                >
-                  <span>{/^\d+$/.test(headerSchemeCode) ? `AMFI #${headerSchemeCode}` : headerSchemeCode}</span>
-                  {copiedKey === 'code' ? (
-                    <Check className="w-3 h-3 text-emerald-500" />
-                  ) : (
-                    <Copy className="w-3 h-3 text-slate-400" />
-                  )}
-                </button>
+            {/* Group 2: Quantitative Workbench */}
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80">
+              <div className="px-2.5 mb-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                Workbench
+              </div>
+              <nav aria-label="Quantitative workbench views" className="space-y-0.5">
+                {sidebarWorkbenchItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = terminalTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`terminal-tab-${item.id}`}
+                      onClick={() => handleSelectWorkbenchTab(item.id)}
+                      className={`w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 transition-colors cursor-pointer text-left ${
+                        active
+                          ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-semibold'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Icon
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
 
-                {headerIsin && (
+            {/* Group 3: Pinned Schemes */}
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80">
+              <div className="px-2.5 mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-mono font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  Pinned ({pinnedSymbols.length})
+                </span>
+                {pinnedSymbols.length >= 2 && (
                   <button
                     type="button"
-                    onClick={() => handleCopyIdentifier('isin', headerIsin)}
-                    title="Copy ISIN"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500 cursor-pointer"
+                    data-testid="compare-pinned-btn"
+                    onClick={() => {
+                      onAnalyzeCustomTicker(pinnedSymbols[0], agentMode);
+                      onComparisonTickersChange?.(pinnedSymbols.slice(1, 4));
+                      setAnalysisMode('multi');
+                      setTerminalTab('compare');
+                    }}
+                    className="text-[10.5px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                   >
-                    <span>{headerIsin}</span>
-                    {copiedKey === 'isin' ? (
-                      <Check className="w-3 h-3 text-emerald-500" />
-                    ) : (
-                      <Copy className="w-3 h-3 text-slate-400" />
-                    )}
+                    Compare
                   </button>
                 )}
-
-                <DataHealthBadge
-                  compact
-                  status={activeAnalytics?.hygiene.status ?? activeDossier?.hygiene_status ?? 'verified_live'}
-                  reason={activeAnalytics?.hygiene.reason ?? activeDossier?.hygiene_reason}
-                  latestNavDate={activeAnalytics?.latestNavDate ?? activeDossier?.nav_date}
-                  businessDaysStale={activeAnalytics?.hygiene.businessDaysStale ?? activeDossier?.business_days_stale ?? 0}
-                />
-
-                {activeAnalytics?.sebi2026 && (
-                  <span className="text-slate-500 dark:text-slate-400">
-                    SEBI 2026: <strong className="text-slate-700 dark:text-slate-200">{activeAnalytics.sebi2026.primaryCategory}</strong>
-                  </span>
-                )}
               </div>
-
-              <h2 className="text-lg sm:text-2xl font-display font-bold text-slate-900 dark:text-white tracking-tight leading-snug">
-                {headerDisplayName}
-              </h2>
-
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                <span>{headerAssetClass}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-medium text-slate-700 dark:text-slate-300">{headerSubCategory}</span>
-                {headerAmc && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>{headerAmc}</span>
-                  </>
-                )}
-                {activeAnalytics?.planType && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {activeAnalytics.planType} · {activeAnalytics.optionType}
-                    </span>
-                  </>
-                )}
+              <div className="space-y-0.5">
+                {pinnedSymbols.map((sym) => {
+                  const isActivePin = sym === activeStock.ticker.toUpperCase();
+                  return (
+                    <div
+                      key={sym}
+                      data-testid={`pinned-chip-${sym}`}
+                      className={`group flex items-center justify-between rounded-lg transition-colors ${
+                        isActivePin
+                          ? 'bg-slate-900 dark:bg-slate-800 text-white'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerAgentAnalysisRun(sym, agentMode);
+                          setTerminalTab('individual');
+                        }}
+                        className="flex-1 min-w-0 px-2.5 py-1.5 text-left flex items-center gap-2 cursor-pointer"
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            isActivePin ? 'bg-blue-400' : 'bg-slate-300 dark:bg-slate-700'
+                          }`}
+                        />
+                        <span className="font-mono text-xs font-semibold truncate">
+                          {/^\d+$/.test(sym) ? `#${sym}` : sym}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Unpin ${sym}`}
+                        onClick={() => handleTogglePin(sym)}
+                        className={`p-1.5 mr-0.5 rounded opacity-60 group-hover:opacity-100 cursor-pointer ${
+                          isActivePin
+                            ? 'text-slate-300 hover:text-white'
+                            : 'text-slate-400 hover:text-rose-500'
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Right NAV Quote & Direct Action Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 shrink-0">
-              <div className="sm:text-right">
-                <div className="flex sm:justify-end items-baseline gap-2">
-                  <span
-                    data-testid="terminal-active-nav"
-                    className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-white tabular-nums"
-                  >
-                    {headerCurrencyPrefix}
-                    {headerDisplayNav.toFixed(2)}
+            {/* Group 4: Category Peers Quick-Jump */}
+            {quickPeers.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80">
+                <div className="px-2.5 mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-mono font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    Category Peers
                   </span>
-                  <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                    {headerCurrencyPrefix === '$' ? 'USD' : 'INR'}
+                  <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                    3Y CAGR
                   </span>
                 </div>
-                <div className="flex sm:justify-end items-center gap-2 mt-0.5 text-xs font-mono tabular-nums">
+                <div className="space-y-0.5">
+                  {quickPeers.map((peer) => {
+                    const isCurrent = peer.schemeCode === activeAnalytics?.schemeCode;
+                    return (
+                      <button
+                        key={peer.schemeCode}
+                        type="button"
+                        onClick={() => {
+                          triggerAgentAnalysisRun(peer.schemeCode, agentMode);
+                          setTerminalTab('individual');
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                          isCurrent
+                            ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                            : 'hover:bg-slate-100 dark:hover:bg-slate-900 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <span className="text-[11.5px] font-medium truncate flex-1">
+                          {peer.schemeName.replace(/\s*-\s*Direct Plan.*$/i, '').replace(/\s*Direct\s*Growth.*$/i, '')}
+                        </span>
+                        <span
+                          className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
+                            peer.cagr3y !== null && peer.cagr3y >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {peer.cagr3y !== null ? `${peer.cagr3y.toFixed(1)}%` : '—'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Group 5: Collapsible Sidebar Watchlist (Never pushes main chart down) */}
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80">
+              <button
+                type="button"
+                data-testid="toggle-watchlist-drawer"
+                onClick={() => setShowWatchlistDrawer((prev) => !prev)}
+                className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-[10.5px] font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <List className="w-3.5 h-3.5" />
+                  <span>Watchlist ({stocks.length})</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${showWatchlistDrawer ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {showWatchlistDrawer && (
+                <div data-testid="terminal-watchlist-panel" className="mt-2 space-y-2">
+                  <div className="flex items-center justify-between gap-1 px-1">
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'all', label: 'All' },
+                          { id: 'mf', label: 'MF' },
+                          { id: 'gold', label: 'Gold' },
+                          { id: 'debt', label: 'ETF' },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setAssetClassFilter(f.id)}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                            assetClassFilter === f.id
+                              ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                              : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleExportWatchlistCsv}
+                      data-testid="watchlist-export-csv"
+                      title="Export Watchlist CSV"
+                      className="text-[10px] font-mono text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      CSV
+                    </button>
+                  </div>
+
+                  <div className="space-y-0.5 max-h-[260px] overflow-y-auto">
+                    {displayedStocks.map((item) => {
+                      const active = item.ticker === activeStock.ticker;
+                      const pos = item.changePercent >= 0;
+                      return (
+                        <div
+                          key={item.ticker}
+                          data-testid={`watchlist-row-${item.ticker}`}
+                          className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-xs transition-colors ${
+                            active
+                              ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                              : 'hover:bg-slate-100 dark:hover:bg-slate-900'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onSelectTicker(item.ticker)}
+                            className="flex-1 min-w-0 text-left cursor-pointer"
+                          >
+                            <div className="font-mono font-semibold text-[11px] text-slate-900 dark:text-slate-100 truncate">
+                              {item.ticker}
+                            </div>
+                            <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                              {item.name}
+                            </div>
+                          </button>
+                          <div className="text-right font-mono tabular-nums shrink-0">
+                            <div className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                              {formatCurrency(item.price, 2, item.currencyUnit || 'INR')}
+                            </div>
+                            <div
+                              className={`text-[10px] font-semibold ${
+                                pos ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            >
+                              {pos ? '+' : ''}
+                              {item.changePercent.toFixed(2)}%
+                            </div>
+                          </div>
+                          {onComparisonTickersChange && !active && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCompare(item.ticker)}
+                              title={`Compare ${item.ticker}`}
+                              className="p-1 rounded text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                            >
+                              <GitCompare className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
+
+        {/* RIGHT MAIN RESEARCH VIEWPORT */}
+        <div className="min-w-0 flex flex-col">
+          {/* Mobile Flat View Switcher (visible below lg) */}
+          <div className="lg:hidden flex items-center gap-1 overflow-x-auto px-4 py-2 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800">
+            {sidebarResearchItems.map((item) => {
+              const active = terminalTab === 'individual' && dossierSubTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setTerminalTab('individual');
+                    setDossierSubTab(item.id);
+                  }}
+                  className={`h-7 px-2.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+            {sidebarWorkbenchItems.map((item) => {
+              const active = terminalTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectWorkbenchTab(item.id)}
+                  className={`h-7 px-2.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* FLAT HAIRLINE ACTIVE INSTRUMENT IDENTITY STRIP */}
+          <div
+            data-testid="terminal-instrument-header"
+            className="bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800"
+          >
+            <div className="px-4 sm:px-6 py-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+              {/* Left: Quiet Unboxed Metadata + Scheme Title */}
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyIdentifier('code', headerSchemeCode)}
+                    title="Copy scheme code"
+                    className="inline-flex items-center gap-1 font-bold text-slate-800 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                  >
+                    <span>{/^\d+$/.test(headerSchemeCode) ? `AMFI #${headerSchemeCode}` : headerSchemeCode}</span>
+                    {copiedKey === 'code' ? (
+                      <Check className="w-3 h-3 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-2.5 h-2.5 text-slate-400" />
+                    )}
+                  </button>
+
+                  {headerIsin && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyIdentifier('isin', headerIsin)}
+                        title="Copy ISIN"
+                        className="inline-flex items-center gap-1 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                      >
+                        <span>{headerIsin}</span>
+                        {copiedKey === 'isin' ? (
+                          <Check className="w-3 h-3 text-emerald-500" />
+                        ) : (
+                          <Copy className="w-2.5 h-2.5 text-slate-400" />
+                        )}
+                      </button>
+                    </>
+                  )}
+
+                  <span aria-hidden="true">·</span>
+                  <DataHealthBadge
+                    compact
+                    status={activeAnalytics?.hygiene.status ?? activeDossier?.hygiene_status ?? 'verified_live'}
+                    reason={activeAnalytics?.hygiene.reason ?? activeDossier?.hygiene_reason}
+                    latestNavDate={activeAnalytics?.latestNavDate ?? activeDossier?.nav_date}
+                    businessDaysStale={activeAnalytics?.hygiene.businessDaysStale ?? activeDossier?.business_days_stale ?? 0}
+                  />
+
+                  <span aria-hidden="true">·</span>
+                  <span>{headerSubCategory}</span>
+                  {headerAmc && (
+                    <>
+                      <span aria-hidden="true" className="hidden sm:inline">·</span>
+                      <span className="hidden sm:inline truncate max-w-[260px]">{headerAmc}</span>
+                    </>
+                  )}
+                  {activeAnalytics?.planType && (
+                    <>
+                      <span aria-hidden="true" className="hidden md:inline">·</span>
+                      <span className="hidden md:inline">
+                        {activeAnalytics.planType} · {activeAnalytics.optionType}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <h2 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-white tracking-tight leading-snug truncate">
+                  {headerDisplayName}
+                </h2>
+              </div>
+
+              {/* Right: Live NAV Quote & Compact Action Buttons */}
+              <div className="flex flex-wrap sm:flex-nowrap items-center justify-between xl:justify-end gap-4 shrink-0">
+                <div className="xl:text-right">
+                  <div className="flex xl:justify-end items-baseline gap-1.5">
+                    <span
+                      data-testid="terminal-active-nav"
+                      className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-white tabular-nums"
+                    >
+                      {headerCurrencyPrefix}
+                      {headerDisplayNav.toFixed(2)}
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {headerCurrencyPrefix === '$' ? 'USD' : 'INR'}
+                    </span>
+                  </div>
+                  <div className="flex xl:justify-end items-center gap-1.5 text-[11.5px] font-mono tabular-nums">
+                    <span
+                      className={`inline-flex items-center gap-0.5 font-semibold ${
+                        headerDayChangePct >= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {headerDayChangePct >= 0 ? (
+                        <TrendingUp className="w-3 h-3" />
+                      ) : (
+                        <TrendingDown className="w-3 h-3" />
+                      )}
+                      {headerDayChange >= 0 ? '+' : ''}
+                      {headerDayChange.toFixed(2)} ({headerDayChangePct >= 0 ? '+' : ''}
+                      {headerDayChangePct.toFixed(2)}%)
+                    </span>
+                    <span className="text-slate-400 dark:text-slate-500">
+                      · {activeAnalytics?.latestNavDate || activeDossier?.nav_date || 'Latest NAV'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 sm:pl-4 sm:border-l border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    data-testid="terminal-sync-nav-btn"
+                    disabled={refreshingNav}
+                    onClick={handleSyncLiveNav}
+                    className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ${refreshingNav ? 'animate-spin' : ''}`} />
+                    <span>{liveNavNote ?? 'Sync NAV'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="terminal-pin-active-btn"
+                    onClick={() => handleTogglePin(activeStock.ticker)}
+                    className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                      isPinnedActive
+                        ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                    }`}
+                  >
+                    {isPinnedActive ? (
+                      <BookmarkCheck className="w-3.5 h-3.5" />
+                    ) : (
+                      <Bookmark className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">{isPinnedActive ? 'Pinned' : 'Pin'}</span>
+                  </button>
+
+                  {onOpenSetAlert && (
+                    <button
+                      type="button"
+                      data-testid="terminal-alert-active-btn"
+                      onClick={() => onOpenSetAlert(activeStock)}
+                      title="Set NAV alert"
+                      className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-500 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Bell className="w-3.5 h-3.5 text-amber-500" />
+                      <span className="hidden sm:inline">Alert</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="terminal-compare-active-btn"
+                    onClick={() => handleSelectWorkbenchTab('compare')}
+                    className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <GitCompare className="w-3.5 h-3.5" />
+                    <span>Compare</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* SLIM 5-COLUMN HAIRLINE KPI RIBBON */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 border-t border-slate-200 dark:border-slate-800 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 bg-slate-50/75 dark:bg-slate-900/50">
+              <div className="px-4 py-2.5">
+                <div className="text-[10px] font-mono uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  AUM / Cohort
+                </div>
+                <div className="mt-0.5 flex items-baseline gap-2">
+                  <span className="text-sm font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                    {headerAumLabel}
+                  </span>
+                  <span className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                    {activeAnalytics?.peerBenchmark.cohortSize
+                      ? `${activeAnalytics.peerBenchmark.cohortSize} peers`
+                      : headerAssetClass}
+                  </span>
+                </div>
+              </div>
+
+              <div className="px-4 py-2.5">
+                <div className="text-[10px] font-mono uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Expense Ratio (TER)
+                </div>
+                <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
+                  <span className="text-sm font-mono font-bold text-slate-900 dark:text-white">
+                    {headerTer !== null ? `${headerTer.toFixed(2)}%` : '—'}
+                  </span>
+                  <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                    {activeAnalytics?.peerBenchmark.medianTerPct !== null &&
+                    activeAnalytics?.peerBenchmark.medianTerPct !== undefined
+                      ? `Med ${activeAnalytics.peerBenchmark.medianTerPct.toFixed(2)}%`
+                      : 'Net fee'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="px-4 py-2.5">
+                <div className="text-[10px] font-mono uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  3Y Trailing CAGR
+                </div>
+                <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
                   <span
-                    className={`inline-flex items-center gap-1 font-semibold ${
-                      headerDayChangePct >= 0
+                    className={`text-sm font-mono font-bold ${
+                      header3yCagr === null
+                        ? 'text-slate-400'
+                        : header3yCagr >= 0
                         ? 'text-emerald-600 dark:text-emerald-400'
                         : 'text-rose-600 dark:text-rose-400'
                     }`}
                   >
-                    {headerDayChangePct >= 0 ? (
-                      <TrendingUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <TrendingDown className="w-3.5 h-3.5" />
-                    )}
-                    {headerDayChange >= 0 ? '+' : ''}
-                    {headerDayChange.toFixed(2)} ({headerDayChangePct >= 0 ? '+' : ''}
-                    {headerDayChangePct.toFixed(2)}%)
+                    {header3yCagr !== null ? `${header3yCagr >= 0 ? '+' : ''}${header3yCagr.toFixed(2)}%` : '—'}
                   </span>
-                  <span className="text-slate-400 dark:text-slate-500">
-                    · {activeAnalytics?.latestNavDate || activeDossier?.nav_date || 'Latest NAV'}
+                  <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                    {activeAnalytics?.peerBenchmark.median3yPct !== null &&
+                    activeAnalytics?.peerBenchmark.median3yPct !== undefined
+                      ? `Med ${activeAnalytics.peerBenchmark.median3yPct >= 0 ? '+' : ''}${activeAnalytics.peerBenchmark.median3yPct.toFixed(1)}%`
+                      : 'Annualized'}
                   </span>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 sm:pl-4 sm:border-l border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  data-testid="terminal-sync-nav-btn"
-                  disabled={refreshingNav}
-                  onClick={handleSyncLiveNav}
-                  className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-emerald-500 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ${refreshingNav ? 'animate-spin' : ''}`} />
-                  <span>{liveNavNote ?? 'Sync NAV'}</span>
-                </button>
+              <div className="px-4 py-2.5">
+                <div className="text-[10px] font-mono uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Sharpe / Vol
+                </div>
+                <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums">
+                  <span className="text-sm font-mono font-bold text-slate-900 dark:text-white">
+                    {headerSharpe !== null ? headerSharpe.toFixed(2) : '—'}
+                  </span>
+                  {activeAnalytics?.riskMetrics.annualizedVolatilityPct !== null &&
+                    activeAnalytics?.riskMetrics.annualizedVolatilityPct !== undefined && (
+                      <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                        · σ {activeAnalytics.riskMetrics.annualizedVolatilityPct.toFixed(1)}%
+                      </span>
+                    )}
+                </div>
+              </div>
 
-                <button
-                  type="button"
-                  data-testid="terminal-pin-active-btn"
-                  onClick={() => handleTogglePin(activeStock.ticker)}
-                  className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    isPinnedActive
-                      ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500'
-                  }`}
-                >
-                  {isPinnedActive ? (
-                    <BookmarkCheck className="w-3.5 h-3.5" />
-                  ) : (
-                    <Bookmark className="w-3.5 h-3.5" />
-                  )}
-                  <span>{isPinnedActive ? 'Pinned' : 'Pin'}</span>
-                </button>
+              <div className="px-4 py-2.5">
+                <div className="text-[10px] font-mono uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Max DD / Risk
+                </div>
+                <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
+                  <span className="text-sm font-mono font-bold text-rose-600 dark:text-rose-400">
+                    {headerMaxDd !== null ? `${headerMaxDd.toFixed(2)}%` : '—'}
+                  </span>
+                  <span className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                    {activeDossier?.riskometer || 'SEBI Risk'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
 
-                {onOpenSetAlert && (
+          {/* MAIN WORKSPACE CONTENT CANVAS (Chart & Analytics Immediately Above the Fold) */}
+          <div className="p-4 sm:p-5 space-y-5 flex-1">
+            {/* Wave 4: Compact Held Position Summary Pill (Only When Viewing a Held Scheme) */}
+            {activeHeldPosition && (
+              <div
+                data-testid="held-position-summary-pill"
+                className="rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums"
+              >
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Held Position</span>
+                  </span>
+                  <span className="font-mono text-slate-700 dark:text-slate-200">
+                    Units:{' '}
+                    <strong className="text-slate-950 dark:text-white">
+                      {activeHeldPosition.holding.unitsHeld.toFixed(4)}
+                    </strong>
+                  </span>
+                  <span className="font-mono text-slate-700 dark:text-slate-200">
+                    Avg NAV:{' '}
+                    <strong className="text-slate-950 dark:text-white">
+                      ₹{activeHeldPosition.holding.weightedAvgCostNav.toFixed(2)}
+                    </strong>
+                  </span>
+                  <span className="font-mono text-slate-700 dark:text-slate-200">
+                    Unrealized:{' '}
+                    <strong
+                      className={
+                        activeHeldPosition.holding.unrealizedPnlPct >= 0
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-rose-700 dark:text-rose-400'
+                      }
+                    >
+                      {activeHeldPosition.holding.unrealizedPnlPct >= 0 ? '+' : ''}
+                      {activeHeldPosition.holding.unrealizedPnlPct.toFixed(2)}%
+                    </strong>
+                  </span>
+                  <span className="font-mono text-slate-700 dark:text-slate-200">
+                    Exit-Load Free:{' '}
+                    <strong className="text-slate-950 dark:text-white">
+                      {activeHeldPosition.tax.exitLoadFreeUnits.toFixed(2)}u (
+                      {activeHeldPosition.tax.exitLoadFreePct.toFixed(0)}%)
+                    </strong>
+                  </span>
+                </div>
+                {terminalTab !== 'chart' && (
                   <button
                     type="button"
-                    data-testid="terminal-alert-active-btn"
-                    onClick={() => onOpenSetAlert(activeStock)}
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-blue-500 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    data-testid="held-pill-open-chart"
+                    onClick={() => setTerminalTab('chart')}
+                    className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:underline cursor-pointer whitespace-nowrap"
                   >
-                    <Bell className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Alert</span>
+                    View Avg Cost &amp; SIP Markers on Chart →
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  data-testid="terminal-compare-active-btn"
-                  onClick={() => {
-                    setAnalysisMode('multi');
-                    if (
-                      onComparisonTickersChange &&
-                      (!comparisonTickers || comparisonTickers.length === 0)
-                    ) {
-                      onComparisonTickersChange(
-                        selectPeerComparisonSymbols(activeStock.ticker, SCREENER_FUNDS, 2)
-                      );
-                    }
-                    setTerminalTab('compare');
-                  }}
-                  className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <GitCompare className="w-3.5 h-3.5" />
-                  <span>Compare</span>
-                </button>
               </div>
-            </div>
-          </div>
-
-          {/* 5-Column Institutional KPI Ribbon */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 border-t border-slate-200 dark:border-slate-800 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 bg-slate-50/70 dark:bg-slate-950/60">
-            <div className="px-4 py-3">
-              <div className="text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">
-                AUM / Category Cohort
-              </div>
-              <div className="mt-0.5 text-sm font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                {headerAumLabel}
-              </div>
-              <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                {activeAnalytics?.peerBenchmark.cohortSize
-                  ? `${activeAnalytics.peerBenchmark.cohortSize} schemes in category`
-                  : headerSubCategory}
-              </div>
-            </div>
-
-            <div className="px-4 py-3">
-              <div className="text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">
-                Expense Ratio (TER)
-              </div>
-              <div className="mt-0.5 text-sm font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                {headerTer !== null ? `${headerTer.toFixed(2)}%` : '—'}
-              </div>
-              <div className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
-                {activeAnalytics?.peerBenchmark.medianTerPct !== null &&
-                activeAnalytics?.peerBenchmark.medianTerPct !== undefined
-                  ? `Cat Median ${activeAnalytics.peerBenchmark.medianTerPct.toFixed(2)}%`
-                  : 'Annual net fee'}
-              </div>
-            </div>
-
-            <div className="px-4 py-3">
-              <div className="text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">
-                3Y Trailing CAGR
-              </div>
-              <div
-                className={`mt-0.5 text-sm font-mono font-bold tabular-nums ${
-                  header3yCagr === null
-                    ? 'text-slate-400'
-                    : header3yCagr >= 0
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-                }`}
-              >
-                {header3yCagr !== null ? `${header3yCagr >= 0 ? '+' : ''}${header3yCagr.toFixed(2)}%` : '—'}
-              </div>
-              <div className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
-                {activeAnalytics?.peerBenchmark.median3yPct !== null &&
-                activeAnalytics?.peerBenchmark.median3yPct !== undefined
-                  ? `Cat Median ${activeAnalytics.peerBenchmark.median3yPct >= 0 ? '+' : ''}${activeAnalytics.peerBenchmark.median3yPct.toFixed(2)}%`
-                  : 'Annualized NAV return'}
-              </div>
-            </div>
-
-            <div className="px-4 py-3">
-              <div className="text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">
-                Sharpe / Volatility
-              </div>
-              <div className="mt-0.5 text-sm font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                {headerSharpe !== null ? headerSharpe.toFixed(2) : '—'}
-                {activeAnalytics?.riskMetrics.annualizedVolatilityPct !== null &&
-                  activeAnalytics?.riskMetrics.annualizedVolatilityPct !== undefined && (
-                    <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-1.5">
-                      · σ {activeAnalytics.riskMetrics.annualizedVolatilityPct.toFixed(1)}%
-                    </span>
-                  )}
-              </div>
-              <div className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
-                {activeAnalytics?.peerBenchmark.medianSharpe !== null &&
-                activeAnalytics?.peerBenchmark.medianSharpe !== undefined
-                  ? `Cat Median ${activeAnalytics.peerBenchmark.medianSharpe.toFixed(2)}`
-                  : 'Risk-adjusted return'}
-              </div>
-            </div>
-
-            <div className="px-4 py-3">
-              <div className="text-[10.5px] font-mono uppercase text-slate-500 dark:text-slate-400">
-                Max Drawdown / Risk
-              </div>
-              <div className="mt-0.5 text-sm font-mono font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-                {headerMaxDd !== null ? `${headerMaxDd.toFixed(2)}%` : '—'}
-              </div>
-              <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
-                {activeDossier?.riskometer || 'SEBI Riskometer'}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* CLEAN SINGLE-ROW WORKSPACE TABS (Zero clipped tabs, zero badge clutter) */}
-        <div
-          data-testid="terminal-tab-bar"
-          role="tablist"
-          aria-label="Terminal workspace views"
-          className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-0"
-        >
-          {(
-            [
-              { id: 'individual', label: 'Overview', icon: PieChart },
-              { id: 'chart', label: 'Chart & Technicals', icon: BarChart3 },
-              { id: 'compare', label: 'Compare & Overlap', icon: GitCompare },
-              { id: 'allocator', label: 'Portfolio Allocator', icon: Layers },
-              { id: 'backtest', label: 'Backtest Lab', icon: Activity },
-              { id: 'risk', label: 'Risk & Disclosures', icon: ShieldAlert },
-              { id: 'bulk', label: 'Catalog Data', icon: Table2 },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = terminalTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`terminal-tab-${tab.id}`}
-                onClick={() => {
-                  setTerminalTab(tab.id);
-                  if (
-                    tab.id === 'compare' &&
-                    analysisMode === 'multi' &&
-                    onComparisonTickersChange &&
-                    (!comparisonTickers || comparisonTickers.length === 0)
-                  ) {
-                    onComparisonTickersChange(
-                      selectPeerComparisonSymbols(activeStock.ticker, SCREENER_FUNDS, 2)
-                    );
-                  }
-                }}
-                className={`h-10 px-3.5 text-xs font-semibold inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 -mb-px ${
-                  active
-                    ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400'
-                    : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:border-slate-300 dark:hover:border-slate-700'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Wave 4: Compact Held Position Summary Pill (Strictly Non-Trading, Only When Viewing a Held Scheme) */}
-        {activeHeldPosition && (
-          <div
-            data-testid="held-position-summary-pill"
-            className="mb-5 rounded-[10px] border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums"
-          >
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Held Position</span>
-              </span>
-              <span className="font-mono text-slate-700 dark:text-slate-200">
-                Units:{' '}
-                <strong className="text-slate-950 dark:text-white">
-                  {activeHeldPosition.holding.unitsHeld.toFixed(4)}
-                </strong>
-              </span>
-              <span className="font-mono text-slate-700 dark:text-slate-200">
-                Avg NAV:{' '}
-                <strong className="text-slate-950 dark:text-white">
-                  ₹{activeHeldPosition.holding.weightedAvgCostNav.toFixed(2)}
-                </strong>
-              </span>
-              <span className="font-mono text-slate-700 dark:text-slate-200">
-                Unrealized:{' '}
-                <strong
-                  className={
-                    activeHeldPosition.holding.unrealizedPnlPct >= 0
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-rose-700 dark:text-rose-400'
-                  }
-                >
-                  {activeHeldPosition.holding.unrealizedPnlPct >= 0 ? '+' : ''}
-                  {activeHeldPosition.holding.unrealizedPnlPct.toFixed(2)}%
-                </strong>
-              </span>
-              <span className="font-mono text-slate-700 dark:text-slate-200">
-                Exit-Load Free:{' '}
-                <strong className="text-slate-950 dark:text-white">
-                  {activeHeldPosition.tax.exitLoadFreeUnits.toFixed(2)}u (
-                  {activeHeldPosition.tax.exitLoadFreePct.toFixed(0)}%)
-                </strong>
-              </span>
-            </div>
-            {terminalTab !== 'chart' && (
-              <button
-                type="button"
-                data-testid="held-pill-open-chart"
-                onClick={() => setTerminalTab('chart')}
-                className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:underline cursor-pointer whitespace-nowrap"
-              >
-                View Avg Cost &amp; SIP Markers on Chart →
-              </button>
             )}
-          </div>
-        )}
-
-        {/* Collapsible Live Watchlist Panel (All Hydrated Instruments with 24-Hour Sparklines) */}
-        {showWatchlistDrawer && (
-        <div
-          data-testid="terminal-watchlist-panel"
-          className="glass-card-light rounded-[12px] border border-[#e3e8ee] mb-7 overflow-hidden"
-        >
-          {/* Watchlist Toolbar */}
-          <div className="px-4 py-3 bg-white/80 border-b border-[#e3e8ee] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-display font-semibold text-[#0f172a] mr-1">
-                Active Watchlist ({displayedStocks.length})
-              </h3>
-              <div
-                role="group"
-                aria-label="Filter watchlist by asset class"
-                className="inline-flex items-center p-0.5 rounded-[7px] bg-[#f1f5f9] border border-[#e2e8f0]"
-              >
-                {(
-                  [
-                    { id: 'all', label: 'All' },
-                    { id: 'mf', label: 'Mutual Funds' },
-                    { id: 'gold', label: 'Gold' },
-                    { id: 'debt', label: 'Debt & ETFs' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setAssetClassFilter(tab.id)}
-                    className={`px-2.5 py-1 rounded-[5px] text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      assetClassFilter === tab.id
-                        ? 'bg-[#0f172a] text-white font-semibold'
-                        : 'text-[#475569] hover:text-[#0f172a]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="watchlist-sort-select" className="sr-only">
-                Sort watchlist
-              </label>
-              <select
-                id="watchlist-sort-select"
-                value={watchlistSort}
-                onChange={(e) =>
-                  setWatchlistSort(e.target.value as 'default' | 'gainers' | 'losers' | 'rating')
-                }
-                className="h-8 px-2.5 rounded-[7px] bg-white border border-[#cbd5e1] text-xs font-medium text-[#334155] focus:outline-none focus:border-[#2563eb] cursor-pointer"
-              >
-                <option value="default">Sort: Watchlist Order</option>
-                <option value="gainers">24H Change: High → Low</option>
-                <option value="losers">24H Change: Low → High</option>
-                <option value="rating">Composite Rating</option>
-              </select>
-
-              <div
-                role="group"
-                aria-label="Watchlist layout view"
-                className="inline-flex items-center p-0.5 rounded-[7px] bg-[#f1f5f9] border border-[#e2e8f0]"
-              >
-                <button
-                  type="button"
-                  data-testid="watchlist-view-rows"
-                  aria-pressed={watchlistView === 'rows'}
-                  onClick={() => setWatchlistView('rows')}
-                  className={`px-2.5 py-1 rounded-[5px] text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                    watchlistView === 'rows'
-                      ? 'bg-white text-[#0f172a] shadow-xs font-semibold'
-                      : 'text-[#64748b] hover:text-[#0f172a]'
-                  }`}
-                >
-                  <List className="w-3.5 h-3.5" />
-                  <span>Rows</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="watchlist-view-cards"
-                  aria-pressed={watchlistView === 'cards'}
-                  onClick={() => setWatchlistView('cards')}
-                  className={`px-2.5 py-1 rounded-[5px] text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                    watchlistView === 'cards'
-                      ? 'bg-white text-[#0f172a] shadow-xs font-semibold'
-                      : 'text-[#64748b] hover:text-[#0f172a]'
-                  }`}
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>Cards</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleExportWatchlistCsv}
-                data-testid="watchlist-export-csv"
-                className="h-8 px-2.5 rounded-[7px] bg-white hover:bg-[#f8fafc] border border-[#cbd5e1] text-xs font-medium text-[#334155] hover:text-[#0f172a] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5 text-[#2563eb]" />
-                <span>CSV</span>
-              </button>
-            </div>
-          </div>
-
-          {watchlistView === 'rows' ? (
-            /* Institutional Watchlist Rows with Inline 24-Hour SVG Sparklines */
-            <div data-testid="terminal-watchlist-rows" className="overflow-x-auto max-h-[380px] overflow-y-auto bg-white/95">
-              <table className="w-full text-left border-collapse min-w-[820px]">
-                <thead>
-                  <tr className="border-b border-[#e2e8f0] bg-[#f8fafc] text-[11px] font-mono uppercase tracking-wider text-[#64748b]">
-                    <th className="py-2.5 pl-4 pr-3 font-semibold">Instrument</th>
-                    <th className="py-2.5 px-3 font-semibold">24H Trend</th>
-                    <th className="py-2.5 px-3 font-semibold">24H Range</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Spot / NAV</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">24H Change</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Rating</th>
-                    <th className="py-2.5 pl-3 pr-4 font-semibold text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#f1f5f9]">
-                  {displayedStocks.map((item) => {
-                    const active = item.ticker === activeStock.ticker;
-                    const alertCount = alerts.filter((a) => a.ticker === item.ticker).length;
-                    const isCompared = (comparisonTickers || []).includes(item.ticker);
-                    const sparkData = build24hSparklineSeries(
-                      item,
-                      tickHistoryByTicker[item.ticker] || []
-                    );
-                    const pos = sparkData.isPositive;
-
-                    return (
-                      <tr
-                        key={item.ticker}
-                        data-testid={`watchlist-row-${item.ticker}`}
-                        className={`transition-colors ${
-                          active ? 'bg-[#eff6ff]/70' : 'hover:bg-[#f8fafc]'
-                        }`}
-                      >
-                        <td className="py-2.5 pl-4 pr-3">
-                          <button
-                            type="button"
-                            onClick={() => onSelectTicker(item.ticker)}
-                            className="text-left group cursor-pointer block w-full"
-                          >
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`w-1.5 h-5 rounded-full shrink-0 ${
-                                  active ? 'bg-[#2563eb]' : 'bg-transparent group-hover:bg-[#cbd5e1]'
-                                }`}
-                              />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono font-bold text-sm text-[#0f172a] group-hover:text-[#2563eb] transition-colors">
-                                    {item.ticker}
-                                  </span>
-                                  <span className="text-[11px] text-[#64748b] truncate max-w-[140px]">
-                                    {item.sector}
-                                  </span>
-                                  {alertCount > 0 && (
-                                    <span
-                                      className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#2563eb]"
-                                      title={`${alertCount} active alert${alertCount > 1 ? 's' : ''}`}
-                                    >
-                                      <Bell className="w-2.5 h-2.5" />
-                                      {alertCount}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-xs text-[#475569] truncate max-w-[230px]">
-                                  {item.name}
-                                </div>
-                              </div>
-                            </div>
-                          </button>
-                        </td>
-
-                        {/* Performant Pure-SVG 24H Sparkline */}
-                        <td className="py-2.5 px-3">
-                          <TickerSparklineSvg
-                            ticker={item.ticker}
-                            values={sparkData.points}
-                            isPositive={pos}
-                            width={116}
-                            height={30}
-                          />
-                        </td>
-
-                        {/* 24H Low-High Range Indicator */}
-                        <td className="py-2.5 px-3">
-                          <div className="w-28">
-                            <div className="flex items-center justify-between text-[10px] font-mono text-[#64748b] tabular-nums mb-1">
-                              <span>{sparkData.min.toFixed(1)}</span>
-                              <span>{sparkData.max.toFixed(1)}</span>
-                            </div>
-                            <div className="h-1.5 w-full rounded-full bg-[#e2e8f0] relative overflow-hidden">
-                              <div
-                                className="absolute top-0 bottom-0 left-0 rounded-full"
-                                style={{
-                                  width: `${Math.max(8, sparkData.rangePositionPct)}%`,
-                                  backgroundColor: pos ? '#059669' : '#dc2626',
-                                }}
-                              />
-                            </div>
-                          </div>
-                        </td>
-
-                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-sm text-[#0f172a] tabular-nums whitespace-nowrap">
-                          {formatCurrency(item.price, 2, item.currencyUnit || 'INR')}
-                        </td>
-
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center justify-end gap-1 font-mono text-xs font-semibold tabular-nums ${
-                              pos ? 'text-[#059669]' : 'text-[#dc2626]'
-                            }`}
-                          >
-                            {pos ? (
-                              <TrendingUp className="w-3.5 h-3.5" />
-                            ) : (
-                              <TrendingDown className="w-3.5 h-3.5" />
-                            )}
-                            {pos ? '+' : ''}
-                            {item.changePercent.toFixed(2)}%
-                          </span>
-                        </td>
-
-                        <td className="py-2.5 px-3 text-right font-mono text-xs font-semibold text-[#2563eb] tabular-nums whitespace-nowrap">
-                          {item.convictionScore}
-                          <span className="text-[#94a3b8] font-normal">/100</span>
-                        </td>
-
-                        <td className="py-2.5 pl-3 pr-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            {onComparisonTickersChange && (
-                              <button
-                                type="button"
-                                disabled={active}
-                                onClick={() => handleToggleCompare(item.ticker)}
-                                aria-label={`Compare ${item.ticker} against ${activeStock.ticker}`}
-                                title={
-                                  active
-                                    ? 'Primary chart instrument'
-                                    : isCompared
-                                      ? `Remove ${item.ticker} from comparison overlay`
-                                      : `Overlay ${item.ticker} on chart`
-                                }
-                                className={`h-7 px-2 rounded-[6px] border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default ${
-                                  isCompared
-                                    ? 'bg-[#2563eb] text-white border-[#2563eb]'
-                                    : 'bg-white text-[#475569] border-[#cbd5e1] hover:border-[#2563eb] hover:text-[#2563eb]'
-                                }`}
-                              >
-                                <GitCompare className="w-3 h-3" />
-                                <span>{isCompared ? 'Added' : 'Compare'}</span>
-                              </button>
-                            )}
-                            {onOpenSetAlert && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenSetAlert(item)}
-                                aria-label={`Set price alert for ${item.ticker}`}
-                                title={`Set price alert for ${item.ticker}`}
-                                className="h-7 w-7 rounded-[6px] bg-white hover:bg-[#eff6ff] border border-[#cbd5e1] hover:border-[#2563eb] text-[#475569] hover:text-[#2563eb] inline-flex items-center justify-center transition-colors cursor-pointer"
-                              >
-                                <Bell className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            /* Cards View — Also Embedding 24H SVG Sparklines */
-            <div
-              data-testid="terminal-watchlist-cards"
-              className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 bg-[#f8fafc]/60"
-            >
-              {displayedStocks.map((item) => {
-                const active = item.ticker === activeStock.ticker;
-                const alertCount = alerts.filter((a) => a.ticker === item.ticker).length;
-                const sparkData = build24hSparklineSeries(
-                  item,
-                  tickHistoryByTicker[item.ticker] || []
-                );
-                const pos = sparkData.isPositive;
-
-                return (
-                  <button
-                    key={item.ticker}
-                    type="button"
-                    onClick={() => onSelectTicker(item.ticker)}
-                    className={`p-4 rounded-[10px] bg-white border text-left transition-all cursor-pointer ${
-                      active
-                        ? 'border-[#2563eb] ring-1 ring-[#2563eb]/25'
-                        : 'border-[#e2e8f0] hover:border-[#94a3b8]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono font-bold text-sm text-[#0f172a]">
-                            {item.ticker}
-                          </span>
-                          {alertCount > 0 && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#2563eb]">
-                              <Bell className="w-2.5 h-2.5" />
-                              {alertCount}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-[#64748b] truncate">{item.name}</div>
-                      </div>
-                      <span
-                        className={`text-xs font-mono font-semibold tabular-nums flex items-center gap-0.5 shrink-0 ${
-                          pos ? 'text-[#059669]' : 'text-[#dc2626]'
-                        }`}
-                      >
-                        {pos ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                        {pos ? '+' : ''}
-                        {item.changePercent.toFixed(2)}%
-                      </span>
-                    </div>
-
-                    <div className="my-2.5 flex items-center justify-between gap-3">
-                      <TickerSparklineSvg
-                        ticker={item.ticker}
-                        values={sparkData.points}
-                        isPositive={pos}
-                        width={156}
-                        height={34}
-                      />
-                      <div className="text-right shrink-0">
-                        <div className="font-mono font-semibold text-sm text-[#0f172a] tabular-nums">
-                          {formatCurrency(item.price, 2, item.currencyUnit || 'INR')}
-                        </div>
-                        <div className="text-[11px] font-mono text-[#2563eb] tabular-nums">
-                          Rating {item.convictionScore}/100
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        )}
 
         {/* TAB 1: CHART & TECHNICALS */}
         {terminalTab === 'chart' && (
@@ -1942,10 +1803,16 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
             />
 
             {/* Interactive 30-Day Historical Performance Chart (Lightweight Charts v5 Canvas) */}
-            <TerminalPriceTrendChart stock={activeStock} />
+            <TerminalPriceTrendChart
+              stock={activeStock}
+              analyticsNavHistory={activeAnalytics?.navHistory ?? null}
+            />
 
             {/* Trailing 4-Quarter Authentic NAV Returns & Drawdown Ledger (Live AMFI / SQLite) */}
-            <LiveQuarterlyLedgerCard activeStock={activeStock} />
+            <LiveQuarterlyLedgerCard
+              activeStock={activeStock}
+              analytics={activeAnalytics}
+            />
           </div>
 
           {/* Right 4 Columns: Factual Scheme Mandate & Trailing Telemetry (Zero Synthetic Audio) */}
@@ -2040,6 +1907,8 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
             }}
             onComparePeer={handleCompareWithPeer}
             onOpenBacktest={() => setTerminalTab('backtest')}
+            controlledSubTab={dossierSubTab}
+            hideInternalSubTabBar
             embeddedChart={
               <TerminalMainChartCard
                 activeStock={activeStock}
@@ -2103,6 +1972,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
         {terminalTab === 'allocator' && (
           <TerminalPortfolioAllocator
             initialSymbols={[activeStock.ticker, ...(comparisonTickers || [])]}
+            extraFunds={Object.values(hydratedFundsBySymbol)}
             onSyncSymbols={(syms) => {
               if (syms.length > 0 && syms[0] !== activeStock.ticker) {
                 onAnalyzeCustomTicker(syms[0], agentMode);
@@ -2129,6 +1999,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
           <TerminalBulkDataPanel
             primarySymbol={activeStock.ticker}
             comparisonTickers={comparisonTickers || []}
+            extraFunds={Object.values(hydratedFundsBySymbol)}
             onSelectPrimary={(sym) => onAnalyzeCustomTicker(sym, agentMode)}
             onChangeComparisonTickers={(next) => onComparisonTickersChange?.(next)}
             onJumpToCompare={() => {
@@ -2145,96 +2016,109 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
             <TerminalRiskStressPanel
               primarySymbol={activeStock.ticker}
               comparisonTickers={comparisonTickers || []}
+              extraFunds={Object.values(hydratedFundsBySymbol)}
               analysisMode={analysisMode}
               onSelectInstrument={(sym) => onAnalyzeCustomTicker(sym, agentMode)}
             />
 
             {/* Upside, Downside & Base Scenarios */}
-            <div className="glass-card-light rounded-[12px] border border-[#e3e8ee] p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 mb-6 border-b border-[#E5E7EB]">
-            <div>
-              <h3 className="text-lg font-display font-semibold text-[#131722]">
-                Upside, Downside &amp; Base Scenarios — {activeStock.ticker}
-              </h3>
-              <p className="text-xs text-[#6B7280] mt-0.5">
-                Structured Bull, Bear, and Base outlooks benchmarked against AMFI &amp; custodial disclosures
-              </p>
-            </div>
-            <div
-              role="group"
-              aria-label="Filter scenario cases"
-              className="inline-flex items-center p-1 rounded-lg bg-[#F4F5F7] border border-[#E5E7EB]"
-            >
-              {(['all', 'bull', 'bear', 'base'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => setActiveCaseTab(tab)}
-                  className={`px-3 py-1 rounded text-xs font-medium capitalize transition-colors cursor-pointer ${
-                    activeCaseTab === tab
-                      ? 'bg-[#131722] text-white font-semibold'
-                      : 'text-[#4B5563] hover:text-[#131722]'
-                  }`}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 mb-6 border-b border-slate-200 dark:border-slate-800">
+                <div>
+                  <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-white">
+                    Upside, Downside &amp; Base Scenarios — {activeStock.ticker}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Structured Bull, Bear, and Base outlooks benchmarked against AMFI &amp; custodial disclosures
+                  </p>
+                </div>
+                <div
+                  role="group"
+                  aria-label="Filter scenario cases"
+                  className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
                 >
-                  {tab === 'all' ? 'All Scenarios' : `${tab} Case`}
-                </button>
-              ))}
+                  {(['all', 'bull', 'bear', 'base'] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setActiveCaseTab(tab)}
+                      className={`px-3 py-1 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer ${
+                        activeCaseTab === tab
+                          ? 'bg-slate-900 dark:bg-blue-600 text-white font-semibold'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {tab === 'all' ? 'All Scenarios' : `${tab} Case`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                {(activeCaseTab === 'all' || activeCaseTab === 'bull') && (
+                  <div className="rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-900/50 p-5">
+                    <div className="flex items-center gap-2 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400 mb-4">
+                      <TrendingUp className="w-4 h-4" />
+                      <span>UPSIDE BULL CASE</span>
+                    </div>
+                    <div className="space-y-4">
+                      {report.bull_case.map((c, idx) => (
+                        <div key={idx}>
+                          <div className="text-sm font-semibold text-slate-900 dark:text-white mb-1">
+                            {c.point}
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {c.evidence}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(activeCaseTab === 'all' || activeCaseTab === 'bear') && (
+                  <div className="rounded-xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/80 dark:border-rose-900/50 p-5">
+                    <div className="flex items-center gap-2 text-xs font-mono font-semibold text-rose-700 dark:text-rose-400 mb-4">
+                      <TrendingDown className="w-4 h-4" />
+                      <span>DOWNSIDE BEAR RISKS</span>
+                    </div>
+                    <div className="space-y-4">
+                      {report.bear_case.map((c, idx) => (
+                        <div key={idx}>
+                          <div className="text-sm font-semibold text-slate-900 dark:text-white mb-1">
+                            {c.point}
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {c.evidence}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(activeCaseTab === 'all' || activeCaseTab === 'base') && (
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-5">
+                    <div className="flex items-center gap-2 text-xs font-mono font-semibold text-slate-700 dark:text-slate-300 mb-4">
+                      <Clock className="w-4 h-4" />
+                      <span>BASE CASE OUTLOOK</span>
+                    </div>
+                    <div className="space-y-4">
+                      {report.base_case.map((c, idx) => (
+                        <div key={idx}>
+                          <div className="text-sm font-semibold text-slate-900 dark:text-white mb-1">
+                            {c.point}
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {c.evidence}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {(activeCaseTab === 'all' || activeCaseTab === 'bull') && (
-              <div className="rounded-xl bg-[#F9FAFB] border border-[#089981]/30 p-5">
-                <div className="flex items-center gap-2 text-xs font-mono font-semibold text-[#089981] mb-4">
-                  <TrendingUp className="w-4 h-4" />
-                  <span>UPSIDE BULL CASE</span>
-                </div>
-                <div className="space-y-4">
-                  {report.bull_case.map((c, idx) => (
-                    <div key={idx}>
-                      <div className="text-sm font-semibold text-[#131722] mb-1">{c.point}</div>
-                      <p className="text-xs text-[#4B5563] leading-relaxed">{c.evidence}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {(activeCaseTab === 'all' || activeCaseTab === 'bear') && (
-              <div className="rounded-xl bg-[#FEF2F2]/50 border border-[#F23645]/30 p-5">
-                <div className="flex items-center gap-2 text-xs font-mono font-semibold text-[#F23645] mb-4">
-                  <TrendingDown className="w-4 h-4" />
-                  <span>DOWNSIDE BEAR RISKS</span>
-                </div>
-                <div className="space-y-4">
-                  {report.bear_case.map((c, idx) => (
-                    <div key={idx}>
-                      <div className="text-sm font-semibold text-[#131722] mb-1">{c.point}</div>
-                      <p className="text-xs text-[#4B5563] leading-relaxed">{c.evidence}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {(activeCaseTab === 'all' || activeCaseTab === 'base') && (
-              <div className="rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-5">
-                <div className="flex items-center gap-2 text-xs font-mono font-semibold text-[#374151] mb-4">
-                  <Clock className="w-4 h-4" />
-                  <span>BASE CASE OUTLOOK</span>
-                </div>
-                <div className="space-y-4">
-                  {report.base_case.map((c, idx) => (
-                    <div key={idx}>
-                      <div className="text-sm font-semibold text-[#131722] mb-1">{c.point}</div>
-                      <p className="text-xs text-[#4B5563] leading-relaxed">{c.evidence}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
           </div>
         )}
 
@@ -2251,17 +2135,17 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                 synthesizeScreenerFundFromQuote(activeStock);
               const intel = getFundIntelligence(matchedFund);
               return (
-                <div className="rounded-[12px] bg-white border border-[#e2e8f0] p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-[#e2e8f0]">
+                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-200 dark:border-slate-800">
                     <div>
-                      <h3 className="text-lg font-display font-semibold text-[#0f172a]">
+                      <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-white">
                         Portfolio Holdings &amp; Mandate Concentration — {matchedFund.symbol}
                       </h3>
-                      <p className="text-xs text-[#64748b] mt-0.5">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                         {matchedFund.name} · Lead Manager: {intel.manager.leadManager} ({intel.manager.tenureYears.toFixed(1)}Y tenure) · {matchedFund.keyStats.totalHoldings} Total Holdings
                       </p>
                     </div>
-                    <span className="text-xs font-mono font-semibold text-[#2563eb] tabular-nums">
+                    <span className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
                       TER {matchedFund.about.expenseRatioPct.toFixed(2)}% · AUM {matchedFund.keyStats.aumLabel}
                     </span>
                   </div>
@@ -2269,20 +2153,22 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                     {intel.topHoldings.slice(0, 6).map((h) => (
                       <div
                         key={h.ticker}
-                        className="rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc] p-3.5"
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5"
                       >
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-semibold text-[#0f172a] truncate">{h.name}</span>
-                          <span className="font-mono font-bold text-[#2563eb] tabular-nums shrink-0">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {h.name}
+                          </span>
+                          <span className="font-mono font-bold text-blue-600 dark:text-blue-400 tabular-nums shrink-0">
                             {h.weightPct.toFixed(1)}%
                           </span>
                         </div>
-                        <div className="text-[11px] font-mono text-[#64748b] mt-0.5">
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
                           {h.ticker} · {h.sector}
                         </div>
-                        <div className="mt-2 h-1.5 rounded-full bg-[#e2e8f0] overflow-hidden">
+                        <div className="mt-2 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-[#2563eb]"
+                            className="h-full rounded-full bg-blue-600 dark:bg-blue-500"
                             style={{ width: `${Math.min(100, h.weightPct * 2.2)}%` }}
                           />
                         </div>
@@ -2295,124 +2181,132 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
 
             {/* Key Research Notes & Scheme Filings Split */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Key Research Notes with Category Filter */}
-          <div className="glass-card-light lg:col-span-7 rounded-[12px] border border-[#e3e8ee] p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-[#E5E7EB]">
-              <h3 className="text-lg font-display font-semibold text-[#131722]">
-                Key Research Notes
-              </h3>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {['All', 'Fund Flow', 'Yield & Duration', 'Factsheet & AMFI', 'Technical', 'Macro'].map(
-                  (cat) => (
+              {/* Key Research Notes with Category Filter */}
+              <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-200 dark:border-slate-800">
+                  <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-white">
+                    Key Research Notes
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {['All', 'Fund Flow', 'Yield & Duration', 'Factsheet & AMFI', 'Technical', 'Macro'].map(
+                      (cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setInsightCategory(cat)}
+                          className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${
+                            insightCategory === cat
+                              ? 'bg-slate-900 dark:bg-blue-600 text-white font-semibold'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {filteredInsights.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/60 rounded-xl border border-slate-200 dark:border-slate-800">
+                    No notes in the &ldquo;{insightCategory}&rdquo; category for {activeStock.ticker}.{' '}
                     <button
-                      key={cat}
                       type="button"
-                      onClick={() => setInsightCategory(cat)}
-                      className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
-                        insightCategory === cat
-                          ? 'bg-[#131722] text-white font-semibold'
-                          : 'bg-[#F4F5F7] text-[#4B5563] hover:text-[#131722]'
-                      }`}
+                      onClick={() => setInsightCategory('All')}
+                      className="text-blue-600 dark:text-blue-400 underline ml-1 cursor-pointer"
                     >
-                      {cat}
+                      Show all categories
                     </button>
-                  )
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {filteredInsights.map((ins, i) => (
+                      <div
+                        key={i}
+                        className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      >
+                        <div>
+                          <div className="text-xs font-mono font-medium text-blue-600 dark:text-blue-400 mb-1">
+                            {ins.category} · Impact Score {ins.impact_score}/10
+                          </div>
+                          <h4 className="text-sm font-semibold text-slate-900 dark:text-white mb-1">
+                            {ins.title}
+                          </h4>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {ins.description}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right font-mono">
+                          <span className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                            {ins.impact_score}
+                          </span>
+                          <span className="text-xs text-slate-400">/10</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
-            </div>
 
-            {filteredInsights.length === 0 ? (
-              <div className="p-8 text-center text-sm text-[#6B7280] bg-[#F9FAFB] rounded-lg border border-[#E5E7EB]">
-                No notes in the &ldquo;{insightCategory}&rdquo; category for {activeStock.ticker}.{' '}
-                <button
-                  type="button"
-                  onClick={() => setInsightCategory('All')}
-                  className="text-[#2563eb] underline ml-1 cursor-pointer"
-                >
-                  Show all categories
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredInsights.map((ins, i) => (
-                  <div
-                    key={i}
-                    className="p-4 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  >
-                    <div>
-                      <div className="text-xs font-mono font-medium text-[#2563eb] mb-1">
-                        {ins.category} · Impact Score {ins.impact_score}/10
-                      </div>
-                      <h4 className="text-sm font-semibold text-[#131722] mb-1">{ins.title}</h4>
-                      <p className="text-xs text-[#4B5563] leading-relaxed">{ins.description}</p>
-                    </div>
-                    <div className="shrink-0 text-right font-mono">
-                      <span className="text-lg font-bold text-[#131722] tabular-nums">
-                        {ins.impact_score}
-                      </span>
-                      <span className="text-xs text-[#9CA3AF]">/10</span>
-                    </div>
+              {/* Scheme Disclosures & Filings */}
+              <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
+                <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-200 dark:border-slate-800">
+                  <div>
+                    <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-white">
+                      Scheme Disclosures &amp; Filings
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Direct extracts from AMFI mfapi.in, SIDs, and bullion audits
+                    </p>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Scheme Disclosures & Filings */}
-          <div className="glass-card-light lg:col-span-5 rounded-[12px] border border-[#e3e8ee] p-6">
-            <div className="flex items-center justify-between pb-4 mb-5 border-b border-[#E5E7EB]">
-              <div>
-                <h3 className="text-lg font-display font-semibold text-[#131722]">
-                  Scheme Disclosures &amp; Filings
-                </h3>
-                <p className="text-xs text-[#6B7280] mt-0.5">
-                  Direct extracts from AMFI mfapi.in, SIDs, and bullion audits
-                </p>
-              </div>
-              <FileText className="w-5 h-5 text-[#2563eb]" />
-            </div>
-
-            <div className="space-y-4">
-              {report.findings.map((finding, idx) => (
-                <div
-                  key={idx}
-                  className="p-4 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]"
-                >
-                  <div className="flex items-start justify-between gap-2 mb-3">
-                    <div>
-                      <div className="text-sm font-semibold text-[#131722]">{finding.documentType}</div>
-                      <div className="text-xs font-mono text-[#6B7280] mt-0.5">
-                        Updated: {finding.date}
-                      </div>
-                    </div>
-                    <a
-                      href={finding.sourceUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs font-mono text-[#2962FF] hover:underline inline-flex items-center gap-1 shrink-0"
-                    >
-                      <span>SOURCE</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                  <ul className="space-y-2">
-                    {finding.keyInsights.map((ki, kIdx) => (
-                      <li
-                        key={kIdx}
-                        className="flex items-start gap-2 text-xs text-[#374151] leading-relaxed"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5 text-[#2962FF] shrink-0 mt-0.5" />
-                        <span>{ki}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <FileText className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                 </div>
-              ))}
+
+                <div className="space-y-4">
+                  {report.findings.map((finding, idx) => (
+                    <div
+                      key={idx}
+                      className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800"
+                    >
+                      <div className="flex items-start justify-between gap-2 mb-3">
+                        <div>
+                          <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                            {finding.documentType}
+                          </div>
+                          <div className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                            Updated: {finding.date}
+                          </div>
+                        </div>
+                        <a
+                          href={finding.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-mono text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 shrink-0"
+                        >
+                          <span>SOURCE</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                      <ul className="space-y-2">
+                        {finding.keyInsights.map((ki, kIdx) => (
+                          <li
+                            key={kIdx}
+                            className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                            <span>{ki}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
           </div>
         )}
+          </div>
+        </div>
       </div>
 
       {/* Wave 3 1-Click ML Feature Dataset Export Modal */}

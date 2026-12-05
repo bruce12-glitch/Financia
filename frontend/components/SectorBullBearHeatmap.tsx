@@ -152,38 +152,38 @@ const SectorTooltipContent: React.FC<{ active?: boolean; payload?: TreemapToolti
   if (!active || !payload || !payload[0]?.payload) return null;
   const node = payload[0].payload;
   return (
-    <div className="rounded-[9px] border border-[#cbd5e1] bg-white/95 backdrop-blur-sm shadow-lg px-3.5 py-2.5 text-[12px] text-[#0f172a] max-w-[240px]">
+    <div className="rounded-[9px] border border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm shadow-lg px-3.5 py-2.5 text-[12px] text-slate-900 dark:text-slate-100 max-w-[240px]">
       <div className="flex items-center justify-between gap-3 mb-1">
-        <span className="font-semibold text-[#0f172a]">{node.name}</span>
+        <span className="font-semibold text-slate-900 dark:text-slate-100">{node.name}</span>
         <span
           className={`font-mono text-[11px] font-bold ${
             node.stance === 'Bullish'
-              ? 'text-[#059669]'
+              ? 'text-emerald-600 dark:text-emerald-400'
               : node.stance === 'Bearish'
-                ? 'text-[#dc2626]'
-                : 'text-[#475569]'
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-slate-600 dark:text-slate-400'
           }`}
         >
           {node.stance}
         </span>
       </div>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11.5px] pt-1 border-t border-[#f1f5f9]">
-        <span className="text-[#64748b]">Portfolio Weight</span>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11.5px] pt-1 border-t border-slate-100 dark:border-slate-800/80">
+        <span className="text-slate-500 dark:text-slate-400">Portfolio Weight</span>
         <span className="text-right font-mono font-bold tabular-nums">{node.weightPct.toFixed(1)}%</span>
-        <span className="text-[#64748b]">1M Momentum</span>
+        <span className="text-slate-500 dark:text-slate-400">1M Momentum</span>
         <span
           className={`text-right font-mono font-semibold tabular-nums ${
-            node.change1MPct >= 0 ? 'text-[#059669]' : 'text-[#dc2626]'
+            node.change1MPct >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
           }`}
         >
           {node.change1MPct >= 0 ? '+' : ''}
           {node.change1MPct.toFixed(1)}%
         </span>
-        <span className="text-[#64748b]">Bull / Bear Tilt</span>
+        <span className="text-slate-500 dark:text-slate-400">Bull / Bear Tilt</span>
         <span className="text-right font-mono tabular-nums">
           {node.bullContributionPct.toFixed(1)}% / {node.bearContributionPct.toFixed(1)}%
         </span>
-        <span className="text-[#64748b]">Top Holding</span>
+        <span className="text-slate-500 dark:text-slate-400">Top Holding</span>
         <span className="text-right font-medium truncate">{node.topHolding}</span>
       </div>
     </div>
@@ -208,16 +208,16 @@ export const SectorBullBearHeatmap: React.FC<SectorBullBearHeatmapProps> = ({
   return (
     <div
       data-testid="recharts-sector-bull-bear-heatmap"
-      className="rounded-[12px] border border-[#e5e9f0] bg-white p-4 space-y-4"
+      className="rounded-[12px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4"
     >
       {/* Header & Stance Filters */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h4 className="text-[16px] font-display font-bold text-[#0f172a] tracking-tight flex items-center gap-2">
-            <Grid3X3 className="w-4 h-4 text-[#2563eb]" />
+          <h4 className="text-[16px] font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
+            <Grid3X3 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             Sector Distribution &amp; Bull / Bear Weighting Heatmap
           </h4>
-          <p className="text-[12px] text-[#64748b] mt-0.5">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
             Proportional holdings treemap for {symbol} colored by bullish and bearish sector momentum
           </p>
         </div>
@@ -225,7 +225,7 @@ export const SectorBullBearHeatmap: React.FC<SectorBullBearHeatmapProps> = ({
         <div
           role="tablist"
           aria-label="Filter sector heatmap by bull or bear stance"
-          className="inline-flex items-center p-0.5 rounded-[8px] bg-[#f8fafc] border border-[#e2e8f0]"
+          className="inline-flex items-center p-0.5 rounded-[8px] bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800"
         >
           {(
             [
@@ -243,7 +243,7 @@ export const SectorBullBearHeatmap: React.FC<SectorBullBearHeatmapProps> = ({
               className={`px-2.5 py-1 rounded-[6px] text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 stanceFilter === tab.id
                   ? 'bg-[#0f172a] text-white'
-                  : 'text-[#475569] hover:text-[#0f172a]'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100'
               }`}
             >
               {tab.label}
@@ -253,30 +253,30 @@ export const SectorBullBearHeatmap: React.FC<SectorBullBearHeatmapProps> = ({
       </div>
 
       {/* Bull vs Neutral vs Bear Weighting Meter */}
-      <div className="rounded-[9px] bg-[#f8fafc] border border-[#eef2f6] p-3">
+      <div className="rounded-[9px] bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] mb-2">
           <div className="flex items-center gap-4">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#047857]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
               <TrendingUp className="w-3.5 h-3.5" />
               Bull Weight: <span className="font-mono tabular-nums">{summary.bullWeightPct.toFixed(1)}%</span>
             </span>
             {summary.neutralWeightPct > 0 && (
-              <span className="text-[#475569] font-medium">
+              <span className="text-slate-600 dark:text-slate-400 font-medium">
                 Neutral: <span className="font-mono tabular-nums">{summary.neutralWeightPct.toFixed(1)}%</span>
               </span>
             )}
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#be123c]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-rose-700 dark:text-rose-400">
               <TrendingDown className="w-3.5 h-3.5" />
               Bear Weight: <span className="font-mono tabular-nums">{summary.bearWeightPct.toFixed(1)}%</span>
             </span>
           </div>
-          <span className="font-mono text-[11.5px] font-semibold text-[#0f172a] tabular-nums">
+          <span className="font-mono text-[11.5px] font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
             Net Tilt: {summary.netTiltPct >= 0 ? '+' : ''}
             {summary.netTiltPct.toFixed(1)}% ({summary.dominantStance})
           </span>
         </div>
 
-        <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[#e2e8f0]">
+        <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-slate-200 dark:bg-slate-800">
           {summary.bullWeightPct > 0 && (
             <div
               style={{ width: `${Math.min(100, summary.bullWeightPct)}%` }}
@@ -324,23 +324,23 @@ export const SectorBullBearHeatmap: React.FC<SectorBullBearHeatmapProps> = ({
 
       {/* Active Sector Detail Strip */}
       {activeNode && (
-        <div className="rounded-[9px] border border-[#e5e9f0] bg-[#fbfcfe] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[12px]">
+        <div className="rounded-[9px] border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[12px]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-semibold text-[#0f172a]">{activeNode.name}</span>
-            <span className="font-mono font-bold text-[#0f172a] tabular-nums">
+            <span className="font-semibold text-slate-900 dark:text-slate-100">{activeNode.name}</span>
+            <span className="font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
               {activeNode.weightPct.toFixed(1)}% weight
             </span>
             <span
               className={`font-mono font-semibold tabular-nums ${
-                activeNode.change1MPct >= 0 ? 'text-[#059669]' : 'text-[#dc2626]'
+                activeNode.change1MPct >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
               }`}
             >
               {activeNode.stance} ({activeNode.change1MPct >= 0 ? '+' : ''}
               {activeNode.change1MPct.toFixed(1)}% 1M)
             </span>
           </div>
-          <div className="text-[#475569] font-mono text-[11.5px] tabular-nums">
-            Anchor: <strong className="font-sans text-[#0f172a]">{activeNode.topHolding}</strong>
+          <div className="text-slate-600 dark:text-slate-400 font-mono text-[11.5px] tabular-nums">
+            Anchor: <strong className="font-sans text-slate-900 dark:text-slate-100">{activeNode.topHolding}</strong>
             {activeNode.peMultiple !== null ? ` · ${activeNode.peMultiple.toFixed(1)}x P/E` : ''}
           </div>
         </div>
