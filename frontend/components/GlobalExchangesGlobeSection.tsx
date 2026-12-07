@@ -736,8 +736,23 @@ export const GlobalExchangesGlobeSection: React.FC<GlobalExchangesGlobeSectionPr
       frameId = window.setTimeout(poll, 6);
     };
 
+    let isVisibleInViewport = true;
+    let isTabVisible = typeof document !== 'undefined' ? !document.hidden : true;
+    let loopRunning = false;
+
+    const shouldRender = () => !isDisposed && isVisibleInViewport && isTabVisible;
+
+    const stopLoop = () => {
+      loopRunning = false;
+      window.cancelAnimationFrame(frameId);
+      window.clearTimeout(frameId);
+    };
+
     const tick = () => {
-      if (isDisposed) return;
+      if (!shouldRender()) {
+        loopRunning = false;
+        return;
+      }
       const now = performance.now();
       const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
       lastFrameTime = now;
@@ -767,14 +782,52 @@ export const GlobalExchangesGlobeSection: React.FC<GlobalExchangesGlobeSectionPr
       }
     };
 
-    // Align initial halo and start render loop
+    const startLoopIfVisible = () => {
+      if (loopRunning || !shouldRender()) return;
+      loopRunning = true;
+      lastFrameTime = performance.now();
+      tick();
+    };
+
+    const handleVisibilityChange = () => {
+      isTabVisible = !document.hidden;
+      if (isTabVisible) {
+        startLoopIfVisible();
+      } else {
+        stopLoop();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          isVisibleInViewport = Boolean(entry?.isIntersecting);
+          if (isVisibleInViewport) {
+            startLoopIfVisible();
+          } else {
+            stopLoop();
+          }
+        },
+        { rootMargin: '200px 0px' }
+      );
+      intersectionObserver.observe(container);
+    }
+
+    // Align initial halo and render first frame immediately, then gate continuous loop on visibility
     alignHaloToExchange(selectedIdRef.current);
-    tick();
+    globeGroup.updateMatrixWorld(true);
+    updateProjectedOverlays();
+    renderer.render(scene, camera);
+    startLoopIfVisible();
 
     return () => {
       isDisposed = true;
-      window.cancelAnimationFrame(frameId);
-      window.clearTimeout(frameId);
+      stopLoop();
+      intersectionObserver?.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
       controls.removeEventListener('start', onControlStart);
       controls.removeEventListener('end', onControlEnd);

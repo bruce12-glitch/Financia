@@ -1,14 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRightLeft,
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
+  Download,
   FileSpreadsheet,
+  FileText,
   Layers,
   Lock,
   Plus,
   RefreshCw,
+  Scissors,
   ShieldCheck,
   Trash2,
   TrendingDown,
@@ -32,7 +36,49 @@ import {
   evaluatePortfolioTaxAndExitLoad,
   TAX_AND_EXIT_LOAD_DISCLAIMER,
 } from '../utils/taxAndExitLoadEngine.ts';
+import {
+  buildScheduleCgHarvestCsv,
+  evaluateTaxHarvestingAndSwitchPlan,
+} from '../utils/taxHarvestingEngine.ts';
 import { PortfolioBenchmarkCard } from './PortfolioBenchmarkCard.tsx';
+import type { LedgerTransaction as CasLedgerTransaction } from '../features/portfolio/portfolioLedgerEngine.ts';
+
+const CasPdfUploadCard = lazy(() =>
+  import('../features/portfolio/CasPdfUploadCard.tsx').then((m) => ({
+    default: m.CasPdfUploadCard,
+  }))
+);
+
+function makeLedgerIdempotencyKey(prefix: string): string {
+  const random =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}_${random}`;
+}
+
+function mapCasTxTypeToLedgerType(txType: CasLedgerTransaction['txType']): PortfolioTxType {
+  switch (txType) {
+    case 'SIP':
+      return 'sip';
+    case 'BUY':
+    case 'SWITCH_IN':
+    case 'DIVIDEND':
+      return 'lump_sum';
+    case 'SELL':
+    case 'SWITCH_OUT':
+      return 'redemption';
+    default:
+      return 'lump_sum';
+  }
+}
+
+function mapCasAssetClassToLedgerAssetClass(
+  assetClass: CasLedgerTransaction['assetClass']
+): PortfolioAssetClass {
+  if (assetClass === 'Global ETF') return 'International';
+  return assetClass;
+}
 
 interface PortfolioLedgerPanelProps {
   onJumpToAnalysis?: (ticker: string) => void;
@@ -87,8 +133,8 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
   const [serverError, setServerError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
-  // Active drawer: null | 'buy' | 'redemption' | 'csv'
-  const [activeDrawer, setActiveDrawer] = useState<'buy' | 'redemption' | 'csv' | null>(null);
+  // Active drawer: null | 'buy' | 'redemption' | 'csv' | 'cas_pdf'
+  const [activeDrawer, setActiveDrawer] = useState<'buy' | 'redemption' | 'csv' | 'cas_pdf' | null>(null);
   const [expandedScheme, setExpandedScheme] = useState<string | null>(null);
 
   // Single Transaction Form State
@@ -109,15 +155,96 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
 
   const valuationDateIso = useMemo(() => getTodayIso(), []);
 
-  // Build Latest NAV lookup from SCREENER_FUNDS catalog (in INR)
-  const latestNavByScheme = useMemo<Record<string, number>>(() => {
+  // Live AMFI SQLite batch mark-to-market NAV cache for all 11,500+ Indian schemes
+  const [liveAmfiNavs, setLiveAmfiNavs] = useState<Record<string, { nav: number; navDate: string | null }>>({});
+  const [amfiSyncMeta, setAmfiSyncMeta] = useState<{ resolved: number; total: number } | null>(null);
+
+  const uniqueSchemesPayload = useMemo(() => {
+    const codeSet = new Set<string>();
+    const isins: Record<string, string> = {};
+    for (const t of transactions) {
+      const code = t.schemeCode.trim().toUpperCase();
+      if (!code) continue;
+      codeSet.add(code);
+      if (!isins[code] && t.notes) {
+        const match = t.notes.toUpperCase().match(/\b(IN[A-Z0-9]{10})\b/);
+        if (match) isins[code] = match[1];
+      }
+    }
+    const codes = Array.from(codeSet).sort();
+    return { key: `${codes.join(',')}|${Object.values(isins).sort().join(',')}`, codes, isins };
+  }, [transactions]);
+
+  useEffect(() => {
+    if (uniqueSchemesPayload.codes.length === 0) {
+      setLiveAmfiNavs({});
+      setAmfiSyncMeta(null);
+      return;
+    }
+    const controller = new AbortController();
+    fetch('/api/funds/batch-nav', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        codes: uniqueSchemesPayload.codes,
+        isins: uniqueSchemesPayload.isins,
+      }),
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            navs?: Record<string, { nav: number; navDate: string | null }>;
+            resolvedCount?: number;
+            requestedCount?: number;
+          } | null
+        ) => {
+          if (!data || !data.navs) return;
+          setLiveAmfiNavs(data.navs);
+          setAmfiSyncMeta({
+            resolved: data.resolvedCount ?? Object.keys(data.navs).length,
+            total: data.requestedCount ?? uniqueSchemesPayload.codes.length,
+          });
+        }
+      )
+      .catch(() => {
+        // Fallback silently to SCREENER_FUNDS catalog NAVs if batch lookup fails or is aborted
+      });
+    return () => controller.abort();
+  }, [uniqueSchemesPayload]);
+
+  // Build Latest NAV lookup merging verified 11,500+ SQLite AMFI NAVs over core SCREENER_FUNDS catalog
+  // with an institutional 0.2x–5.0x MTM sanity guard to prevent unadjusted split/seed anomalies
+  const { latestNavByScheme, verifiedAmfiMtmCount } = useMemo(() => {
+    const lastTxNavByScheme: Record<string, number> = {};
+    for (const tx of transactions) {
+      const code = tx.schemeCode.trim().toUpperCase();
+      if (code && Number.isFinite(tx.nav) && tx.nav > 0) {
+        lastTxNavByScheme[code] = tx.nav;
+      }
+    }
+
     const map: Record<string, number> = {};
     for (const f of SCREENER_FUNDS) {
       map[f.symbol.toUpperCase()] = f.price;
       if (f.amfiCode) map[f.amfiCode.toUpperCase()] = f.price;
     }
-    return map;
-  }, []);
+
+    let verifiedCount = 0;
+    for (const [code, entry] of Object.entries(liveAmfiNavs)) {
+      const upper = code.toUpperCase();
+      if (!Number.isFinite(entry.nav) || entry.nav <= 0) continue;
+      const refNav = lastTxNavByScheme[upper];
+      if (refNav && (entry.nav < refNav * 0.2 || entry.nav > refNav * 5.0)) {
+        // Quarantine anomalous NAV deviation (e.g. unadjusted face-value split or seed mismatch)
+        continue;
+      }
+      map[upper] = entry.nav;
+      verifiedCount++;
+    }
+    return { latestNavByScheme: map, verifiedAmfiMtmCount: verifiedCount };
+  }, [liveAmfiNavs, transactions]);
 
   const fetchLedger = useCallback(async () => {
     const session = loadStoredAuthSession();
@@ -196,6 +323,25 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
       exitLoadDaysByScheme: exitLoadOverrides,
     });
   }, [evaluation.holdings, valuationDateIso]);
+
+  const taxHarvestReport = useMemo(
+    () => evaluateTaxHarvestingAndSwitchPlan(evaluation.holdings, taxSummary),
+    [evaluation.holdings, taxSummary]
+  );
+
+  const handleDownloadScheduleCgCsv = useCallback(() => {
+    const csv = buildScheduleCgHarvestCsv(taxHarvestReport);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `financia-schedule-cg-harvest-${valuationDateIso}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    setStatusBanner(`Exported Schedule CG & Tax-Harvesting CSV (${valuationDateIso}).`);
+  }, [taxHarvestReport, valuationDateIso]);
 
   const csvPreview = useMemo(() => {
     if (!csvText.trim()) return null;
@@ -277,6 +423,7 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.token}`,
+          'Idempotency-Key': makeLedgerIdempotencyKey('ptx'),
         },
         credentials: 'include',
         body: JSON.stringify(payload),
@@ -326,6 +473,7 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.token}`,
+          'Idempotency-Key': makeLedgerIdempotencyKey('csv'),
         },
         credentials: 'include',
         body: JSON.stringify({ csv: csvText }),
@@ -358,6 +506,75 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
       setImportingCsv(false);
     }
   };
+
+  const casExistingKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const tx of transactions) {
+      keys.add(`${tx.schemeCode.toUpperCase()}|${tx.date}|${Number(tx.units).toFixed(4)}|${Number(tx.nav).toFixed(4)}`);
+    }
+    return keys;
+  }, [transactions]);
+
+  const handleCommitCasTransactions = useCallback(
+    async (casTransactions: CasLedgerTransaction[]): Promise<{ added: number; duplicates: number }> => {
+      const session = loadStoredAuthSession();
+      if (!session?.token) {
+        setServerError('Please sign in to commit CAS PDF transactions to your portfolio ledger.');
+        throw new Error('Authentication required.');
+      }
+      setServerError(null);
+      setStatusBanner(null);
+
+      const mapped = casTransactions.map((tx) => ({
+        schemeCode: tx.symbol.trim().toUpperCase(),
+        schemeName: tx.schemeName.trim(),
+        assetClass: mapCasAssetClassToLedgerAssetClass(tx.assetClass),
+        type: mapCasTxTypeToLedgerType(tx.txType),
+        date: tx.tradeDate,
+        nav: Number(tx.price),
+        units: Number(tx.units),
+        amountInr: Number(tx.amount),
+        notes: tx.isin ? `CAS PDF (${tx.isin})` : 'Imported from CAS PDF',
+      }));
+
+      const res = await fetch('/api/portfolio-ledger/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+          'Idempotency-Key': makeLedgerIdempotencyKey('cas'),
+        },
+        credentials: 'include',
+        body: JSON.stringify({ transactions: mapped }),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        importedCount?: number;
+        skippedDuplicates?: number;
+        transactions?: PortfolioTransaction[];
+      };
+
+      if (!res.ok) {
+        const msg = body.error || 'CAS PDF import failed.';
+        setServerError(msg);
+        throw new Error(msg);
+      }
+
+      if (Array.isArray(body.transactions)) {
+        setTransactions(body.transactions);
+      } else {
+        await fetchLedger();
+      }
+      const added = body.importedCount ?? 0;
+      const duplicates = body.skippedDuplicates ?? 0;
+      setStatusBanner(
+        `Committed ${added} CAS PDF transaction${added === 1 ? '' : 's'} (${duplicates} duplicate${duplicates === 1 ? '' : 's'} skipped).`
+      );
+      return { added, duplicates };
+    },
+    [fetchLedger]
+  );
 
   const handleDeleteTransaction = async (txId: string) => {
     const session = loadStoredAuthSession();
@@ -568,6 +785,25 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
           >
             <Upload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             <span>Import CSV</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="btn-open-cas-pdf-import"
+            disabled={!authToken}
+            onClick={() => {
+              setServerError(null);
+              setStatusBanner(null);
+              setActiveDrawer(activeDrawer === 'cas_pdf' ? null : 'cas_pdf');
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border text-xs font-semibold disabled:opacity-40 cursor-pointer transition-colors ${
+              activeDrawer === 'cas_pdf'
+                ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:border-blue-500/60'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>Import CAS PDF</span>
           </button>
         </div>
 
@@ -947,6 +1183,43 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
         </div>
       )}
 
+      {/* Drawer 3: Encrypted NSDL / CDSL / CAMS CAS PDF Parser & Reconciliation */}
+      {activeDrawer === 'cas_pdf' && (
+        <div
+          data-testid="portfolio-cas-pdf-drawer"
+          className="rounded-[12px] border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-900/90 p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-sm font-display font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+              <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>Import NSDL / CDSL / CAMS CAS PDF (In-Memory Decryption)</span>
+            </h4>
+            <button
+              type="button"
+              onClick={() => setActiveDrawer(null)}
+              aria-label="Close CAS PDF drawer"
+              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <Suspense
+            fallback={
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 text-xs font-mono text-slate-500">
+                Loading CAS PDF Parser module…
+              </div>
+            }
+          >
+            <CasPdfUploadCard
+              existingKeys={casExistingKeys}
+              syncingCloud={loading}
+              isCloudSignedIn={Boolean(authToken)}
+              onCommitTransactions={handleCommitCasTransactions}
+            />
+          </Suspense>
+        </div>
+      )}
+
       {/* Holdings Table (Indian FIFO Accounting + Exit-Load & LTCG/STCG Badges) */}
       <div className="rounded-[12px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1220] overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
@@ -958,7 +1231,15 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
               Click any row to inspect individual FIFO purchase lots, exit-load unlock dates, realized disposals, and ledger entries.
             </p>
           </div>
-          <div className="flex items-center gap-3 text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+            {amfiSyncMeta && amfiSyncMeta.total > 0 && (
+              <span
+                data-testid="amfi-mtm-badge"
+                className="px-2 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold"
+              >
+                AMFI MTM · {verifiedAmfiMtmCount}/{amfiSyncMeta.total}
+              </span>
+            )}
             <span>
               LTCG Eligible: <strong className="text-slate-800 dark:text-slate-200">{formatInr(taxSummary.totals.ltcgEligibleValueInr, 0)}</strong>
             </span>
@@ -1286,6 +1567,225 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Indian Tax-Harvesting (Sec 112A ₹1.25L) & Regular-to-Direct Switch Intelligence */}
+      {evaluation.holdings.length > 0 && (
+        <div
+          data-testid="tax-harvesting-panel"
+          className="rounded-[12px] border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1220] overflow-hidden"
+        >
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-display font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                <Scissors className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Tax-Harvesting &amp; Direct Switch Intelligence</span>
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Sec 112A ₹1,25,000 annual Equity LTCG exemption tracker, exit-load-free lot splitting, and Regular-plan TER drag detector.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="btn-export-schedule-cg"
+              onClick={handleDownloadScheduleCgCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500/60 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span>Export Schedule CG CSV</span>
+            </button>
+          </div>
+
+          <div className="p-4 space-y-4">
+            {/* 3 Institutional Summary Metrics */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 tabular-nums">
+              {/* 1. Sec 112A ₹1.25L Exemption Utilization */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-medium">Sec 112A LTCG Headroom</span>
+                  <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                    {taxHarvestReport.exemptionUtilizationPct.toFixed(1)}% usable
+                  </span>
+                </div>
+                <div className="text-lg font-mono font-bold text-slate-900 dark:text-white mt-1">
+                  {formatInr(taxHarvestReport.harvestableTaxFreeGainInr, 0)}{' '}
+                  <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                    / {formatInr(taxHarvestReport.annualLtcgExemptionLimitInr, 0)}
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 rounded-full transition-all"
+                    style={{ width: `${Math.min(100, Math.max(0, taxHarvestReport.exemptionUtilizationPct))}%` }}
+                  />
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1.5">
+                  {formatInr(taxHarvestReport.remainingExemptionHeadroomInr, 0)} unused exemption ·{' '}
+                  {formatInr(taxHarvestReport.totalEquityLtcgUnrealizedGainInr, 0)} total Equity LTCG
+                </div>
+              </div>
+
+              {/* 2. Estimated 12.5% LTCG Tax Savings */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3.5">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Est. Tax Saved via Harvest (12.5%)
+                </div>
+                <div
+                  data-testid="tax-harvest-savings-value"
+                  className="text-lg font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-1"
+                >
+                  {formatInr(taxHarvestReport.estimatedLtcgTaxSavedInr, 2)}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1.5">
+                  {taxHarvestReport.taxFreeHarvestCandidates.length} exit-load-free lot
+                  {taxHarvestReport.taxFreeHarvestCandidates.length === 1 ? '' : 's'} · Redeem{' '}
+                  {formatInr(taxHarvestReport.harvestableTaxFreeRedemptionValueInr, 0)}
+                </div>
+              </div>
+
+              {/* 3. Loss Harvesting & Regular Plan Commission Drag */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3.5">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                  <span>Direct vs Regular &amp; Loss Offset</span>
+                  {taxHarvestReport.regularPlanAlerts.length > 0 && (
+                    <ArrowRightLeft className="w-3.5 h-3.5 text-amber-500" />
+                  )}
+                </div>
+                {taxHarvestReport.regularPlanAlerts.length > 0 ? (
+                  <>
+                    <div className="text-lg font-mono font-bold text-amber-600 dark:text-amber-400 mt-1">
+                      -{formatInr(taxHarvestReport.totalAnnualCommissionDragInr, 0)}/yr
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1.5">
+                      {taxHarvestReport.regularPlanAlerts.length} Regular scheme
+                      {taxHarvestReport.regularPlanAlerts.length === 1 ? '' : 's'} · Est. 5Y drag{' '}
+                      {formatInr(taxHarvestReport.totalFiveYearCommissionDragInr, 0)}
+                    </div>
+                  </>
+                ) : taxHarvestReport.totalHarvestableLossInr > 0 ? (
+                  <>
+                    <div className="text-lg font-mono font-bold text-blue-600 dark:text-blue-400 mt-1">
+                      {formatInr(taxHarvestReport.totalHarvestableLossInr, 0)} Loss Offset
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1.5">
+                      {taxHarvestReport.lossHarvestCandidates.length} underwater exit-load-free lot
+                      {taxHarvestReport.lossHarvestCandidates.length === 1 ? '' : 's'} · 0 Regular plans
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-lg font-mono font-bold text-slate-900 dark:text-white mt-1">
+                      100% Direct / ETF
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1.5">
+                      ₹0 Regular commission drag · ₹0 harvestable losses
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Actionable Harvestable Lots Table */}
+            {(taxHarvestReport.taxFreeHarvestCandidates.length > 0 ||
+              taxHarvestReport.lossHarvestCandidates.length > 0) && (
+              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left border-collapse text-[11px] font-mono tabular-nums">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <th className="py-2 px-3">Action</th>
+                      <th className="py-2 px-2.5">Scheme &amp; Buy Date</th>
+                      <th className="py-2 px-2.5 text-right">Redeem Units</th>
+                      <th className="py-2 px-2.5 text-right">Redemption Value</th>
+                      <th className="py-2 px-2.5 text-right">Gain / Loss</th>
+                      <th className="py-2 px-3 text-right">Est. Tax Benefit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {[
+                      ...taxHarvestReport.taxFreeHarvestCandidates,
+                      ...taxHarvestReport.lossHarvestCandidates,
+                    ]
+                      .slice(0, 6)
+                      .map((item) => (
+                        <tr key={`${item.actionType}-${item.lotId}`}>
+                          <td className="py-2 px-3">
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                item.actionType === 'LTCG_TAX_FREE_HARVEST'
+                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                  : 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400'
+                              }`}
+                            >
+                              {item.actionType === 'LTCG_TAX_FREE_HARVEST'
+                                ? 'LTCG Harvest'
+                                : 'Loss Offset'}
+                            </span>
+                          </td>
+                          <td className="py-2 px-2.5">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              {item.schemeCode}
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {item.buyDate} ({item.holdingDays}d)
+                              {item.isPartialLotSplit ? ' · Pro-rata split' : ''}
+                            </div>
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-semibold text-slate-800 dark:text-slate-200">
+                            {item.unitsToRedeem.toFixed(4)}
+                          </td>
+                          <td className="py-2 px-2.5 text-right text-slate-700 dark:text-slate-300">
+                            {formatInr(item.redemptionValueInr, 2)}
+                          </td>
+                          <td
+                            className={`py-2 px-2.5 text-right font-semibold ${
+                              item.harvestableGainInr >= 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {item.harvestableGainInr >= 0 ? '+' : ''}
+                            {formatInr(item.harvestableGainInr, 2)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
+                            +{formatInr(item.estimatedTaxSavedInr, 2)}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Regular-to-Direct Switch Alerts (shown when Regular plans detected) */}
+            {taxHarvestReport.regularPlanAlerts.length > 0 && (
+              <div className="rounded-lg border border-amber-300/60 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/25 p-3 space-y-2">
+                <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  <span>Regular Plan Switch Opportunities Detected</span>
+                </div>
+                <div className="space-y-1.5">
+                  {taxHarvestReport.regularPlanAlerts.map((alert) => (
+                    <div
+                      key={alert.schemeCode}
+                      className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-700 dark:text-slate-300"
+                    >
+                      <span className="truncate max-w-[340px]">
+                        <strong className="text-slate-900 dark:text-white">{alert.schemeCode}</strong> — {alert.schemeName}
+                      </span>
+                      <span>
+                        Free to switch: <strong>{formatInr(alert.exitLoadFreeValueInr, 0)}</strong> · Est.{' '}
+                        <strong className="text-amber-700 dark:text-amber-400">
+                          {formatInr(alert.estimatedAnnualDragInr, 0)}/yr
+                        </strong>{' '}
+                        TER drag ({alert.estimatedTerDeltaPct}%)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Shadow Benchmark & Allocation Drift Card */}
       <PortfolioBenchmarkCard

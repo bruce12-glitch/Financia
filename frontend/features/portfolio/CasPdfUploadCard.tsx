@@ -104,9 +104,15 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
   const [parsedResult, setParsedResult] = useState<CasApiParseResponse | null>(null);
   const [commitBanner, setCommitBanner] = useState<{ added: number; duplicates: number } | null>(null);
 
+  const isTransactionAlreadyInLedger = (tx: LedgerTransaction): boolean => {
+    if (existingKeys.has(tx.idempotencyKey)) return true;
+    const fp = `${tx.symbol.trim().toUpperCase()}|${tx.tradeDate}|${Number(tx.units).toFixed(4)}|${Number(tx.price).toFixed(4)}`;
+    return existingKeys.has(fp);
+  };
+
   const newTransactions = useMemo(() => {
     if (!parsedResult) return [];
-    return parsedResult.transactions.filter((tx) => !existingKeys.has(tx.idempotencyKey));
+    return parsedResult.transactions.filter((tx) => !isTransactionAlreadyInLedger(tx));
   }, [parsedResult, existingKeys]);
 
   const duplicateCount = parsedResult
@@ -218,7 +224,7 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
           </div>
           <p className="text-xs text-[#64748b] dark:text-[#94a3b8] mt-0.5">
             In-memory backend PDF extraction with password decryption, PII masking, Decimal.js
-            opening/closing unit reconciliation, and idempotent Firestore ledger sync.
+            opening/closing unit reconciliation, and idempotent private ledger sync.
           </p>
         </div>
 
@@ -343,7 +349,7 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
           <span>
             Committed <strong>{commitBanner.added}</strong> CAS transactions to the immutable
             portfolio ledger
-            {isCloudSignedIn ? ' and synced to Firestore' : ''} ({commitBanner.duplicates}{' '}
+            {isCloudSignedIn ? ' and synced to your private account' : ''} ({commitBanner.duplicates}{' '}
             duplicates skipped).
           </span>
         </div>
@@ -470,7 +476,7 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
               </thead>
               <tbody className="divide-y divide-[#e2e8f0] dark:divide-[#1f2937] font-mono tabular-nums">
                 {parsedResult.transactions.slice(0, 20).map((tx) => {
-                  const alreadyExists = existingKeys.has(tx.idempotencyKey);
+                  const alreadyExists = isTransactionAlreadyInLedger(tx);
                   return (
                     <tr key={tx.idempotencyKey}>
                       <td className="py-2 px-3 text-[#475569] dark:text-[#94a3b8]">{tx.tradeDate}</td>
@@ -501,7 +507,7 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
                       <td className="py-2 px-3 text-right">
                         {alreadyExists ? (
                           <span className="text-[10px] text-[#64748b] dark:text-[#94a3b8]">
-                            Duplicate
+                            In Ledger
                           </span>
                         ) : (
                           <span className="text-[10px] font-semibold text-[#059669] dark:text-[#10b981]">

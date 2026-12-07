@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, Volume2, VolumeX, X } from 'lucide-react';
 import {
   EarthHeroSection,
@@ -8,17 +8,54 @@ import {
   RocketFooterSection,
 } from '../landing';
 import { FrontendWorkspaceHeader } from './components/FrontendWorkspaceHeader';
-import { FrontendCapabilityHub } from './components/FrontendCapabilityHub';
-import { GlobalExchangesGlobeSection } from './components/GlobalExchangesGlobeSection';
-import { InvestorToolsWorkbench } from './components/InvestorToolsWorkbench';
-import { LiveStockTerminal, TerminalTabId } from './components/LiveStockTerminal';
-import { MarketSummaryAndIdeas } from './components/MarketSummaryAndIdeas';
-import { MarketsSections } from './components/MarketsSections';
-import { MutualFundEtfScreenerSection } from './components/MutualFundEtfScreenerSection';
-import { AccountSecurityModal } from './components/AccountSecurityModal';
-import { CommandSearchModal } from './components/CommandSearchModal';
+import { MobileWorkspaceBottomNav } from './components/MobileWorkspaceBottomNav';
+import type { TerminalTabId } from './components/LiveStockTerminal';
 import { GlobalModals } from './components/GlobalModals';
 import { AlertTargetAsset } from './components/SetAlertModal';
+
+const FrontendCapabilityHub = lazy(() =>
+  import('./components/FrontendCapabilityHub').then((m) => ({ default: m.FrontendCapabilityHub }))
+);
+const GlobalExchangesGlobeSection = lazy(() =>
+  import('./components/GlobalExchangesGlobeSection').then((m) => ({
+    default: m.GlobalExchangesGlobeSection,
+  }))
+);
+const InvestorToolsWorkbench = lazy(() =>
+  import('./components/InvestorToolsWorkbench').then((m) => ({ default: m.InvestorToolsWorkbench }))
+);
+const LiveStockTerminal = lazy(() =>
+  import('./components/LiveStockTerminal').then((m) => ({ default: m.LiveStockTerminal }))
+);
+const MarketSummaryAndIdeas = lazy(() =>
+  import('./components/MarketSummaryAndIdeas').then((m) => ({ default: m.MarketSummaryAndIdeas }))
+);
+const MarketsSections = lazy(() =>
+  import('./components/MarketsSections').then((m) => ({ default: m.MarketsSections }))
+);
+const MutualFundEtfScreenerSection = lazy(() =>
+  import('./components/MutualFundEtfScreenerSection').then((m) => ({
+    default: m.MutualFundEtfScreenerSection,
+  }))
+);
+const AccountSecurityModal = lazy(() =>
+  import('./components/AccountSecurityModal').then((m) => ({ default: m.AccountSecurityModal }))
+);
+const CommandSearchModal = lazy(() =>
+  import('./components/CommandSearchModal').then((m) => ({ default: m.CommandSearchModal }))
+);
+
+function SectionChunkFallback({ label }: { label: string }) {
+  return (
+    <div className="max-w-[1320px] mx-auto px-4 md:px-6 py-10">
+      <div className="rounded-[12px] border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1220] p-6 animate-pulse">
+        <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
+          Loading {label}…
+        </div>
+      </div>
+    </div>
+  );
+}
 import { INITIAL_STOCKS } from './data/marketData';
 import { ALL_SEARCHABLE_SYMBOLS } from './data/tradingViewData';
 import {
@@ -286,22 +323,38 @@ export default function App() {
     persistAlertAudioPreferences(alertAudioPrefs);
   }, [alertAudioPrefs]);
 
-  const enterFrontend = useCallback((targetSectionId?: string | null) => {
-    setActiveView('frontend');
-    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/frontend')) {
-      window.history.pushState(null, '', '/frontend');
+  const [activeSectionHint, setActiveSectionHint] = useState<string>('workspace-overview');
+
+  const scrollToSectionWithRetry = useCallback((sectionId: string, attemptsLeft = 12) => {
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth' });
+      return;
     }
-    window.setTimeout(() => {
-      if (targetSectionId) {
-        const el = document.getElementById(targetSectionId);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth' });
+    if (attemptsLeft > 0) {
+      window.setTimeout(() => scrollToSectionWithRetry(sectionId, attemptsLeft - 1), 50);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const enterFrontend = useCallback(
+    (targetSectionId?: string | null) => {
+      setActiveView('frontend');
+      setActiveSectionHint(targetSectionId || 'workspace-overview');
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/frontend')) {
+        window.history.pushState(null, '', '/frontend');
+      }
+      window.setTimeout(() => {
+        if (targetSectionId && targetSectionId !== 'workspace-overview') {
+          scrollToSectionWithRetry(targetSectionId);
           return;
         }
-      }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 60);
-  }, []);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 60);
+    },
+    [scrollToSectionWithRetry]
+  );
 
   const enterTerminal = useCallback((initialTab: TerminalTabId = 'individual') => {
     setActiveView('terminal');
@@ -402,6 +455,7 @@ export default function App() {
           enterFrontend(sectionId);
           return;
         }
+        setActiveSectionHint(sectionId);
       }
 
       const el = document.getElementById(sectionId);
@@ -457,10 +511,11 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [executeShortcutAction]);
 
-  // Subtle live tick telemetry pulse for the Stock Analysis Terminal
+  // Subtle live tick telemetry pulse for the Stock Analysis Terminal (paused when hidden or on landing)
   useEffect(() => {
-    if (!liveFeedActive) return;
+    if (!liveFeedActive || !authSession || activeView === 'landing') return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setStocks((prev) =>
         prev.map((s) => {
           const jitter = (Math.random() - 0.49) * 0.0012;
@@ -478,7 +533,7 @@ export default function App() {
       );
     }, 3500);
     return () => window.clearInterval(timer);
-  }, [liveFeedActive]);
+  }, [liveFeedActive, authSession, activeView]);
 
   // Evaluate armed price alerts against live stock ticks & play priority-routed acoustic cues
   useEffect(() => {
@@ -754,7 +809,11 @@ export default function App() {
   const showTerminalWorkspace = Boolean(authSession && activeView === 'terminal');
 
   return (
-    <div className="min-h-screen bg-white dark:bg-[#050914] text-[#0d253d] dark:text-slate-100 flex flex-col">
+    <div
+      className={`min-h-screen bg-white dark:bg-[#050914] text-[#0d253d] dark:text-slate-100 flex flex-col ${
+        showAuthenticatedShell ? 'pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0' : ''
+      }`}
+    >
       {showAuthenticatedShell && authSession ? (
         <>
           <FrontendWorkspaceHeader
@@ -789,75 +848,98 @@ export default function App() {
           {showTerminalWorkspace ? (
             <main id="terminal-section" data-testid="terminal-workspace" className="flex-1">
               {/* Separate Dedicated Multi-Fund Analysis, Comparison, Allocator & Bulk Data Terminal (/terminal) */}
-              <LiveStockTerminal
-                stocks={stocks}
-                selectedTicker={selectedTicker}
-                onSelectTicker={handleSelectPrimaryTicker}
-                onAnalyzeCustomTicker={handleAnalyzeCustomTicker}
-                liveFeedActive={liveFeedActive}
-                onToggleLiveFeed={() => setLiveFeedActive((prev) => !prev)}
-                alerts={alerts}
-                comparisonTickers={comparisonTickers}
-                onComparisonTickersChange={handleComparisonTickersChange}
-                initialTab={terminalTabRequest.tab}
-                tabRequestNonce={terminalTabRequest.nonce}
-                onBackToWorkspace={() => enterFrontend('workspace-overview')}
-                onOpenSetAlert={(stock) =>
-                  setAlertTarget({
-                    ticker: stock.ticker,
-                    name: stock.name,
-                    currentPrice: stock.price,
-                    unit: stock.currencyUnit || 'INR',
-                  })
-                }
-              />
+              <Suspense fallback={<SectionChunkFallback label="Dedicated Analysis Terminal" />}>
+                <LiveStockTerminal
+                  stocks={stocks}
+                  selectedTicker={selectedTicker}
+                  onSelectTicker={handleSelectPrimaryTicker}
+                  onAnalyzeCustomTicker={handleAnalyzeCustomTicker}
+                  liveFeedActive={liveFeedActive}
+                  onToggleLiveFeed={() => setLiveFeedActive((prev) => !prev)}
+                  alerts={alerts}
+                  comparisonTickers={comparisonTickers}
+                  onComparisonTickersChange={handleComparisonTickersChange}
+                  initialTab={terminalTabRequest.tab}
+                  tabRequestNonce={terminalTabRequest.nonce}
+                  onBackToWorkspace={() => enterFrontend('workspace-overview')}
+                  onOpenSetAlert={(stock) =>
+                    setAlertTarget({
+                      ticker: stock.ticker,
+                      name: stock.name,
+                      currentPrice: stock.price,
+                      unit: stock.currencyUnit || 'INR',
+                    })
+                  }
+                />
+              </Suspense>
             </main>
           ) : (
             <main id="frontend-section" data-testid="frontend-workspace" className="flex-1">
               {/* 1. Application Capabilities Hub — Showcases everything Financia does + launches Dedicated Terminal */}
-              <FrontendCapabilityHub
-                activeRegion={activeRegion}
-                onLaunchTerminal={(tab) => enterTerminal(tab || 'individual')}
-                onJumpToSection={handleJumpToSection}
-              />
+              <Suspense fallback={<SectionChunkFallback label="Capabilities Hub" />}>
+                <FrontendCapabilityHub
+                  activeRegion={activeRegion}
+                  onLaunchTerminal={(tab) => enterTerminal(tab || 'individual')}
+                  onJumpToSection={handleJumpToSection}
+                />
+              </Suspense>
 
               {/* 2. Mutual Fund & ETF Screener with Deep 9-Panel Dossier & Interactive Terminal Mode */}
-              <MutualFundEtfScreenerSection
-                externalSelectedSymbol={selectedTicker}
-                onJumpToAnalysis={handleOpenInTerminal}
-                onJumpToCommunity={() => handleJumpToSection('market-summary')}
-              />
+              <Suspense fallback={<SectionChunkFallback label="Mutual Fund & ETF Screener" />}>
+                <MutualFundEtfScreenerSection
+                  externalSelectedSymbol={selectedTicker}
+                  onJumpToAnalysis={handleOpenInTerminal}
+                  onJumpToCommunity={() => handleJumpToSection('market-summary')}
+                />
+              </Suspense>
 
               {/* 3. Market Summary, ETFs, Gold Allocation, Debt Yields, NFOs & Top Stories */}
-              <MarketSummaryAndIdeas
-                onSelectSymbol={(row) => handleOpenInTerminal(row.symbol)}
-                onSelectNews={setSelectedNews}
-                onSelectIdea={setSelectedIdea}
-                onJumpToAnalysis={handleOpenInTerminal}
-                liveFeedActive={liveFeedActive}
-              />
+              <Suspense fallback={<SectionChunkFallback label="Market Summary & Ideas" />}>
+                <MarketSummaryAndIdeas
+                  onSelectSymbol={(row) => handleOpenInTerminal(row.symbol)}
+                  onSelectNews={setSelectedNews}
+                  onSelectIdea={setSelectedIdea}
+                  onJumpToAnalysis={handleOpenInTerminal}
+                  liveFeedActive={liveFeedActive}
+                />
+              </Suspense>
 
               {/* 4. Direct Mutual Funds, Gold & Bullion, Debt Funds, FX Hedging & Macro Inflation */}
-              <MarketsSections
-                onSelectSymbol={(row) => handleOpenInTerminal(row.symbol)}
-                onSelectNews={setSelectedNews}
-                onSelectIdea={setSelectedIdea}
-                onOpenFxRatesModal={() => setFxRatesOpen(true)}
-                onJumpToAnalysis={handleOpenInTerminal}
-              />
+              <Suspense fallback={<SectionChunkFallback label="Multi-Asset Markets" />}>
+                <MarketsSections
+                  onSelectSymbol={(row) => handleOpenInTerminal(row.symbol)}
+                  onSelectNews={setSelectedNews}
+                  onSelectIdea={setSelectedIdea}
+                  onOpenFxRatesModal={() => setFxRatesOpen(true)}
+                  onJumpToAnalysis={handleOpenInTerminal}
+                />
+              </Suspense>
 
               {/* 5. Step-Up SIP & Direct Plan Savings Calculator + Multi-Asset Portfolio Planner */}
-              <InvestorToolsWorkbench onJumpToAnalysis={handleOpenInTerminal} />
+              <Suspense fallback={<SectionChunkFallback label="Investor Planning Workbench" />}>
+                <InvestorToolsWorkbench onJumpToAnalysis={handleOpenInTerminal} />
+              </Suspense>
 
               {/* 6. Global Exchanges & Market Hubs Directory */}
-              <GlobalExchangesGlobeSection
-                onJumpToAnalysis={(ticker) => handleOpenInTerminal(ticker, undefined, 'individual')}
-                onCompareExchangeBenchmarks={(primary, peers) =>
-                  handleOpenInTerminal(primary, peers, 'compare')
-                }
-              />
+              <Suspense fallback={<SectionChunkFallback label="Global Exchanges Directory" />}>
+                <GlobalExchangesGlobeSection
+                  onJumpToAnalysis={(ticker) => handleOpenInTerminal(ticker, undefined, 'individual')}
+                  onCompareExchangeBenchmarks={(primary, peers) =>
+                    handleOpenInTerminal(primary, peers, 'compare')
+                  }
+                />
+              </Suspense>
             </main>
           )}
+
+          {/* Thumb-zone Mobile Bottom Navigation Bar (hidden on lg+ desktop viewports) */}
+          <MobileWorkspaceBottomNav
+            activeView={showTerminalWorkspace ? 'terminal' : 'frontend'}
+            activeSectionHint={activeSectionHint}
+            onOpenFrontend={() => enterFrontend('workspace-overview')}
+            onJumpToSection={handleJumpToSection}
+            onOpenTerminal={() => enterTerminal('individual')}
+          />
         </>
       ) : (
         <main data-testid="landing-workspace" className="flex-1">
@@ -933,7 +1015,11 @@ export default function App() {
           <div
             role="status"
             data-testid="triggered-alert-toast"
-            className="fixed bottom-5 right-5 z-40 w-[340px] max-w-[calc(100vw-2.5rem)] rounded-[12px] bg-[#050914] text-white p-4 shadow-2xl border border-white/[0.14] flex items-start gap-3"
+            className={`fixed right-4 sm:right-5 z-40 w-[340px] max-w-[calc(100vw-2rem)] rounded-[12px] bg-[#050914] text-white p-4 shadow-2xl border border-white/[0.14] flex items-start gap-3 ${
+              showAuthenticatedShell
+                ? 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5'
+                : 'bottom-5'
+            }`}
           >
             <span
               className="w-8 h-8 rounded-[8px] flex items-center justify-center shrink-0 mt-0.5 border border-white/[0.1]"
@@ -978,11 +1064,15 @@ export default function App() {
       })()}
 
       {/* Interactive Modals */}
-      <CommandSearchModal
-        open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        onSelectScheme={(code, mode) => handleOpenInTerminal(code, undefined, mode ?? 'individual')}
-      />
+      {searchOpen && (
+        <Suspense fallback={null}>
+          <CommandSearchModal
+            open={searchOpen}
+            onClose={() => setSearchOpen(false)}
+            onSelectScheme={(code, mode) => handleOpenInTerminal(code, undefined, mode ?? 'individual')}
+          />
+        </Suspense>
+      )}
 
       <GlobalModals
         searchOpen={false}
@@ -1014,11 +1104,15 @@ export default function App() {
         onTriggerShortcut={executeShortcutAction}
       />
 
-      <AccountSecurityModal
-        open={securityModalOpen}
-        token={authSession?.token || null}
-        onClose={() => setSecurityModalOpen(false)}
-      />
+      {securityModalOpen && (
+        <Suspense fallback={null}>
+          <AccountSecurityModal
+            open={securityModalOpen}
+            token={authSession?.token || null}
+            onClose={() => setSecurityModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

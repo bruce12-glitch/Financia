@@ -62,7 +62,7 @@ export const FrontendWorkspaceHeader: React.FC<FrontendWorkspaceHeaderProps> = (
       data-testid="frontend-workspace-header"
       className="sticky top-0 z-30 w-full bg-[#050914]/95 backdrop-blur-xl border-b border-white/[0.1] text-white"
     >
-      <div className="max-w-[1400px] mx-auto px-4 md:px-8 h-16 flex items-center justify-between gap-4">
+      <div className="max-w-[1400px] mx-auto px-3 sm:px-4 md:px-8 h-14 lg:h-16 flex items-center justify-between gap-2 sm:gap-4">
         {/* Zone 1: Clean Single-Line Brand Wordmark */}
         <button
           type="button"
@@ -205,7 +205,7 @@ export const FrontendWorkspaceHeader: React.FC<FrontendWorkspaceHeaderProps> = (
             type="button"
             onClick={onOpenShortcuts}
             aria-label="Open keyboard shortcuts"
-            className="h-8.5 w-8.5 rounded-[8px] bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.11] text-[#cbd5e1] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="hidden sm:flex h-8.5 w-8.5 rounded-[8px] bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.11] text-[#cbd5e1] hover:text-white items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <HelpCircle className="w-3.5 h-3.5" />
           </button>

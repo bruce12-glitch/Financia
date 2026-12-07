@@ -5,7 +5,7 @@
   --font-display: sohne-var, 'SF Pro Display', system-ui, -apple-system, sans-serif;
   --font-editorial: sohne-var, 'SF Pro Display', system-ui, -apple-system, sans-serif;
   --font-sans: sohne-var, 'SF Pro Display', system-ui, -apple-system, sans-serif;
-  --font-mono: sohne-var, 'SF Pro Display', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Obsidian & Alabaster Institutional Reserve Palette */
   --color-obsidian-950: #040711;
@@ -42,7 +42,7 @@
     --font-display: sohne-var, 'SF Pro Display', system-ui, -apple-system, sans-serif;
     --font-editorial: sohne-var, 'SF Pro Display', system-ui, -apple-system, sans-serif;
     --font-sans: sohne-var, 'SF Pro Display', system-ui, -apple-system, sans-serif;
-    --font-mono: sohne-var, 'SF Pro Display', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
   html {
@@ -486,5 +486,27 @@
     break-inside: avoid;
     page-break-inside: avoid;
   }
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+.dark ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dark ::-webkit-scrollbar-track {
+  background: #070d1c;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 9999px;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #334155;
 }
 
