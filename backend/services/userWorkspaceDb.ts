@@ -79,6 +79,17 @@ export interface WorkspacePragmaState {
   foreignKeys: number;
 }
 
+export interface PersistedIdempotencyRecord {
+  userId: string;
+  scope: string;
+  key: string;
+  payloadHash: string;
+  statusCode: number;
+  responseJson: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
 const DEFAULT_WATCHLIST_TICKERS = [
   'GOLDBEES',
   'PPFAS',
@@ -255,6 +266,21 @@ export class UserWorkspaceDb {
 
       CREATE INDEX IF NOT EXISTS idx_security_audit_user_ts
         ON security_audit_log(user_id, timestamp_utc DESC);
+
+      CREATE TABLE IF NOT EXISTS idempotency_keys (
+        user_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        status_code INTEGER NOT NULL,
+        response_json TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        expires_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (user_id, scope, idempotency_key)
+      ) STRICT;
+
+      CREATE INDEX IF NOT EXISTS idx_idempotency_expires
+        ON idempotency_keys(expires_at_ms ASC);
     `);
   }
 
@@ -1590,5 +1616,80 @@ export class UserWorkspaceDb {
       detail: r.detail,
       severity: r.severity,
     }));
+  }
+
+  // -------------------- Durable Idempotency Keys --------------------
+  public getIdempotencyRecord(
+    userId: string,
+    scope: string,
+    key: string,
+    nowMs: number = Date.now()
+  ): PersistedIdempotencyRecord | null {
+    const row = this.db
+      .prepare(
+        `
+        SELECT user_id, scope, idempotency_key, payload_hash, status_code, response_json, created_at_ms, expires_at_ms
+        FROM idempotency_keys
+        WHERE user_id = ? AND scope = ? AND idempotency_key = ?
+      `
+      )
+      .get(userId, scope, key) as
+      | {
+          user_id: string;
+          scope: string;
+          idempotency_key: string;
+          payload_hash: string;
+          status_code: number;
+          response_json: string;
+          created_at_ms: number;
+          expires_at_ms: number;
+        }
+      | undefined;
+
+    if (!row) return null;
+    if (row.expires_at_ms <= nowMs) {
+      this.db
+        .prepare('DELETE FROM idempotency_keys WHERE user_id = ? AND scope = ? AND idempotency_key = ?')
+        .run(userId, scope, key);
+      return null;
+    }
+
+    return {
+      userId: row.user_id,
+      scope: row.scope,
+      key: row.idempotency_key,
+      payloadHash: row.payload_hash,
+      statusCode: row.status_code,
+      responseJson: row.response_json,
+      createdAtMs: row.created_at_ms,
+      expiresAtMs: row.expires_at_ms,
+    };
+  }
+
+  public saveIdempotencyRecord(record: PersistedIdempotencyRecord): void {
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare('DELETE FROM idempotency_keys WHERE expires_at_ms <= ?')
+        .run(record.createdAtMs);
+      this.db
+        .prepare(
+          `
+          INSERT OR REPLACE INTO idempotency_keys (
+            user_id, scope, idempotency_key, payload_hash, status_code, response_json, created_at_ms, expires_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `
+        )
+        .run(
+          record.userId,
+          record.scope,
+          record.key,
+          record.payloadHash,
+          record.statusCode,
+          record.responseJson,
+          record.createdAtMs,
+          record.expiresAtMs
+        );
+    });
+    tx.immediate();
   }
 }

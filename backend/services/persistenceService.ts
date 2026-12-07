@@ -11,6 +11,7 @@ import {
   DEFAULT_WORKSPACE_DB_PATH,
   type FinanciaDatabaseSchema,
   LEGACY_JSON_STORE_PATH,
+  type PersistedIdempotencyRecord,
   type ResearchInquiry,
   type StoredAccountRecord,
   UserWorkspaceDb,
@@ -19,6 +20,7 @@ import {
 
 export type {
   FinanciaDatabaseSchema,
+  PersistedIdempotencyRecord,
   ResearchInquiry,
   StoredAccountRecord,
   UserWatchlistState,
@@ -206,6 +208,19 @@ export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
     },
     listAuditEntriesForUser(userId: string, limit = 20): SecurityAuditEntry[] {
       return workspaceDb.listAuditEntriesForUser(userId, limit);
+    },
+
+    // Durable Idempotency Keys
+    getIdempotencyRecord(
+      userId: string,
+      scope: string,
+      key: string,
+      nowMs?: number
+    ): PersistedIdempotencyRecord | null {
+      return workspaceDb.getIdempotencyRecord(userId, scope, key, nowMs);
+    },
+    saveIdempotencyRecord(record: PersistedIdempotencyRecord): void {
+      workspaceDb.saveIdempotencyRecord(record);
     },
   };
 }

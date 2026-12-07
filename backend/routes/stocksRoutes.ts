@@ -266,7 +266,8 @@ export function createStocksRouter(
                 : 'Mutual Funds';
         stock = {
           ...stock,
-          ticker: uniform.scheme_code,
+          ticker: check.normalized || uniform.scheme_code,
+          amfiSchemeCode: uniform.scheme_code,
           name: uniform.scheme_name,
           sector: mappedSector,
           price: navPrice,
@@ -288,6 +289,121 @@ export function createStocksRouter(
 
   router.get('/funds/analyze', handleAnalyze);
   router.get('/stocks/analyze', handleAnalyze);
+
+  // Batch live AMFI Mark-to-Market NAV resolver across 11,500+ SQLite schemes + nav_master + core screener catalog
+  router.post('/funds/batch-nav', (req, res) => {
+    const body = (req.body || {}) as { codes?: unknown; isins?: unknown };
+    const rawCodes = body.codes;
+    if (!Array.isArray(rawCodes) || rawCodes.length === 0) {
+      res.status(400).json({ error: 'Provide a non-empty codes array (up to 100 scheme codes or tickers).' });
+      return;
+    }
+    if (rawCodes.length > 100) {
+      res.status(400).json({ error: 'Batch NAV lookup supports up to 100 scheme codes per request.' });
+      return;
+    }
+
+    const ISIN_RE = /^IN[A-Z0-9]{10}$/;
+    const isinMap = new Map<string, string>();
+    if (body.isins && typeof body.isins === 'object' && !Array.isArray(body.isins)) {
+      for (const [k, v] of Object.entries(body.isins as Record<string, unknown>)) {
+        if (typeof v === 'string') {
+          const cleanIsin = v.trim().toUpperCase();
+          if (ISIN_RE.test(cleanIsin)) {
+            isinMap.set(k.trim().toUpperCase(), cleanIsin);
+          }
+        }
+      }
+    }
+
+    const CODE_RE = /^[A-Za-z0-9._-]{1,32}$/;
+    const uniqueCodes: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of rawCodes) {
+      if (typeof raw !== 'string') continue;
+      const code = raw.trim().toUpperCase();
+      if (!code || !CODE_RE.test(code) || seen.has(code)) continue;
+      seen.add(code);
+      uniqueCodes.push(code);
+    }
+
+    if (uniqueCodes.length === 0) {
+      res.status(400).json({ error: 'No valid scheme codes or tickers provided.' });
+      return;
+    }
+
+    const db = resolveNavDb();
+    const navs: Record<
+      string,
+      {
+        nav: number;
+        navDate: string | null;
+        schemeName: string;
+        schemeCode: string;
+        source: 'amfi-sqlite' | 'nav-master' | 'catalog';
+      }
+    > = {};
+
+    const screenerByCode = new Map<string, (typeof SCREENER_FUNDS)[number]>();
+    for (const f of SCREENER_FUNDS) {
+      screenerByCode.set(f.symbol.toUpperCase(), f);
+      if (f.amfiCode) screenerByCode.set(f.amfiCode.toUpperCase(), f);
+    }
+
+    for (const code of uniqueCodes) {
+      // 1. Primary: 11,500+ AMFI SQLite terminal catalog (exact 6-digit AMFI code, ticker alias, or exact 12-char ISIN — never fuzzy name match)
+      if (mfDb) {
+        const exactIsin = isinMap.get(code) ?? null;
+        const dossier =
+          mfDb.getTerminalFundDossier(code) ??
+          (exactIsin ? mfDb.findSchemeByIsinOrName(exactIsin, null) : null);
+        if (dossier && Number.isFinite(dossier.nav) && dossier.nav > 0) {
+          navs[code] = {
+            nav: Number(dossier.nav.toFixed(4)),
+            navDate: dossier.nav_date || null,
+            schemeName: dossier.scheme_name,
+            schemeCode: dossier.scheme_code,
+            source: 'amfi-sqlite',
+          };
+          continue;
+        }
+      }
+
+      // 2. Secondary: SQLite nav_master database
+      if (db && db.isConnected()) {
+        const detail = db.getSchemeDetail(code);
+        if (detail && Number.isFinite(detail.latest_nav) && detail.latest_nav > 0) {
+          navs[code] = {
+            nav: Number(detail.latest_nav.toFixed(4)),
+            navDate: detail.latest_date || null,
+            schemeName: detail.scheme_name,
+            schemeCode: String(detail.scheme_code),
+            source: 'nav-master',
+          };
+          continue;
+        }
+      }
+
+      // 3. Fallback: Core curated screener catalog
+      const catalogFund = screenerByCode.get(code);
+      if (catalogFund && Number.isFinite(catalogFund.price) && catalogFund.price > 0) {
+        navs[code] = {
+          nav: Number(catalogFund.price.toFixed(4)),
+          navDate: null,
+          schemeName: catalogFund.name,
+          schemeCode: catalogFund.symbol,
+          source: 'catalog',
+        };
+      }
+    }
+
+    res.json({
+      navs,
+      requestedCount: uniqueCodes.length,
+      resolvedCount: Object.keys(navs).length,
+      asOfUtc: new Date().toISOString(),
+    });
+  });
 
   // Unified Fund Terminal database autocomplete suggestions (Core 20 ETFs/MFs + SQLite nav_master schemes)
   router.get('/terminal/suggest', (req, res) => {

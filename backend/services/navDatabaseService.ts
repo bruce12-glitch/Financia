@@ -83,7 +83,6 @@ export interface NavDatabaseStatus {
 const DEFAULT_DEV_DB_FILENAME = 'amfi_nav_dev.db';
 const DEFAULT_SQL_CANDIDATES = [
   'amfi_nav_dev.sql',
-  path.join('public', 'assets', 'aistudio', 'amfi_nav_dev_f20a04b6.sql'),
 ];
 
 function roundTo(value: number, decimals: number): number {

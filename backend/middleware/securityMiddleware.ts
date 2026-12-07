@@ -72,6 +72,7 @@ export function applySecurityHeaders(
     req.path.startsWith('/api/chart-layouts') ||
     req.path.startsWith('/api/screener-presets') ||
     req.path.startsWith('/api/portfolio-ledger') ||
+    req.path.startsWith('/api/portfolio/cas') ||
     req.path.startsWith('/api/security')
   ) {
     res.setHeader('Cache-Control', 'no-store, max-age=0');

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import crypto from 'crypto';
 import {
   PriceAlert,
@@ -548,12 +548,67 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
     res.json({ transactions });
   });
 
+  // SQLite-persisted user-scoped Idempotency-Key store for mutating portfolio ledger endpoints
+  const LEDGER_IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._-]{8,64}$/;
+  const LEDGER_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
+  const hashLedgerPayload = (payload: unknown): string => {
+    const raw = JSON.stringify(payload ?? {});
+    return crypto.createHash('sha256').update(raw).digest('hex');
+  };
+
+  const checkLedgerIdempotency = (
+    req: Request,
+    res: Response,
+    userId: string,
+    scope: string,
+    payload: unknown
+  ): { idempotencyKey: string | null; payloadHash: string; handled: boolean } => {
+    const rawHeader = req.headers['idempotency-key'];
+    const rawKey = typeof rawHeader === 'string' ? rawHeader.trim() : '';
+    const payloadHash = hashLedgerPayload(payload);
+    if (!rawKey) {
+      return { idempotencyKey: null, payloadHash, handled: false };
+    }
+    if (!LEDGER_IDEMPOTENCY_KEY_RE.test(rawKey)) {
+      res.status(400).json({
+        error: 'Invalid Idempotency-Key header format (8-64 alphanumeric, dot, dash, or underscore characters).',
+        code: 'INVALID_IDEMPOTENCY_KEY',
+      });
+      return { idempotencyKey: null, payloadHash, handled: true };
+    }
+    const existingRec = store.getIdempotencyRecord(userId, scope, rawKey);
+    if (existingRec) {
+      if (existingRec.payloadHash !== payloadHash) {
+        res.status(422).json({
+          error: 'Idempotency-Key was already used with a different request payload.',
+          code: 'IDEMPOTENCY_CONFLICT',
+        });
+        return { idempotencyKey: rawKey, payloadHash, handled: true };
+      }
+      let parsedBody: unknown = {};
+      try {
+        parsedBody = JSON.parse(existingRec.responseJson);
+      } catch {
+        parsedBody = {};
+      }
+      res.setHeader('X-Idempotency-Replayed', 'true');
+      res.status(existingRec.statusCode).json(parsedBody);
+      return { idempotencyKey: rawKey, payloadHash, handled: true };
+    }
+    return { idempotencyKey: rawKey, payloadHash, handled: false };
+  };
+
   router.post('/portfolio-ledger', (req, res) => {
     const user = getAuthenticatedUser(req);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to log portfolio transactions.' });
       return;
     }
+
+    const body = (req.body || {}) as PortfolioTransactionInput;
+    const idem = checkLedgerIdempotency(req, res, user.id, 'create', body);
+    if (idem.handled) return;
 
     const existing = store.getUserPortfolioTransactions(user.id);
     if (existing.length >= PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER) {
@@ -563,7 +618,6 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
       return;
     }
 
-    const body = (req.body || {}) as PortfolioTransactionInput;
     const validation = validatePortfolioTransactionInput(body);
     if (!validation.valid || !validation.sanitized) {
       res.status(400).json({ error: validation.error || 'Invalid portfolio transaction payload.' });
@@ -593,7 +647,22 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
       detail: `Logged ${candidate.type} transaction for ${candidate.schemeCode} (${candidate.assetClass}, ${candidate.date})`,
     });
 
-    res.status(201).json({ transaction: candidate, transactions });
+    const responseBody = { transaction: candidate, transactions };
+    if (idem.idempotencyKey) {
+      const nowMs = Date.now();
+      store.saveIdempotencyRecord({
+        userId: user.id,
+        scope: 'create',
+        key: idem.idempotencyKey,
+        payloadHash: idem.payloadHash,
+        statusCode: 201,
+        responseJson: JSON.stringify(responseBody),
+        createdAtMs: nowMs,
+        expiresAtMs: nowMs + LEDGER_IDEMPOTENCY_TTL_MS,
+      });
+    }
+
+    res.status(201).json(responseBody);
   });
 
   router.post('/portfolio-ledger/import', (req, res) => {
@@ -607,6 +676,8 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
       csv?: unknown;
       transactions?: unknown;
     };
+    const idem = checkLedgerIdempotency(req, res, user.id, 'import', body);
+    if (idem.handled) return;
 
     let validRows: Array<Omit<PortfolioTransaction, 'id' | 'createdAt'>> = [];
     const rowErrors: Array<{ rowNumber: number; error: string }> = [];
@@ -702,12 +773,28 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
       detail: `Imported ${candidates.length} portfolio transactions (${skippedDuplicates} duplicates, ${rowErrors.length} invalid rows)`,
     });
 
-    res.status(candidates.length > 0 ? 201 : 200).json({
+    const statusCode = candidates.length > 0 ? 201 : 200;
+    const responseBody = {
       importedCount: candidates.length,
       skippedDuplicates,
       errors: rowErrors,
       transactions,
-    });
+    };
+    if (idem.idempotencyKey) {
+      const nowMs = Date.now();
+      store.saveIdempotencyRecord({
+        userId: user.id,
+        scope: 'import',
+        key: idem.idempotencyKey,
+        payloadHash: idem.payloadHash,
+        statusCode,
+        responseJson: JSON.stringify(responseBody),
+        createdAtMs: nowMs,
+        expiresAtMs: nowMs + LEDGER_IDEMPOTENCY_TTL_MS,
+      });
+    }
+
+    res.status(statusCode).json(responseBody);
   });
 
   router.delete('/portfolio-ledger/:id', (req, res) => {

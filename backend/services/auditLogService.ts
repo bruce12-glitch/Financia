@@ -19,6 +19,8 @@ export type AuditEventType =
   | 'portfolio_tx.create'
   | 'portfolio_tx.delete'
   | 'portfolio_tx.import'
+  | 'portfolio.cas_pdf_parsed'
+  | 'portfolio.cas_pdf_error'
   | 'db_inspector.query'
   | 'db_inspector.denied'
   | 'security.rate_limited';
@@ -35,8 +37,18 @@ export interface SecurityAuditEntry {
 
 const MAX_AUDIT_ENTRIES = 300;
 
+export interface AuditPersistenceSink {
+  appendAuditEntry(entry: SecurityAuditEntry): void;
+  listAuditEntriesForUser(userId: string, limit?: number): SecurityAuditEntry[];
+}
+
 export class AuditLogService {
   private entries: SecurityAuditEntry[] = [];
+  private persistentSink: AuditPersistenceSink | null = null;
+
+  setPersistentSink(sink: AuditPersistenceSink | null): void {
+    this.persistentSink = sink;
+  }
 
   record(input: {
     event: AuditEventType;
@@ -58,11 +70,24 @@ export class AuditLogService {
     if (this.entries.length > MAX_AUDIT_ENTRIES) {
       this.entries.length = MAX_AUDIT_ENTRIES;
     }
+    try {
+      this.persistentSink?.appendAuditEntry(entry);
+    } catch {
+      // Non-fatal: keep in-memory audit ring intact if sink is closed during test teardown
+    }
     return entry;
   }
 
   listForUser(userId: string, limit = 20): SecurityAuditEntry[] {
     const safeLimit = Math.max(1, Math.min(50, limit));
+    try {
+      if (this.persistentSink) {
+        const persisted = this.persistentSink.listAuditEntriesForUser(userId, safeLimit);
+        if (persisted.length > 0) return persisted;
+      }
+    } catch {
+      // Fallback to in-memory ring buffer
+    }
     return this.entries.filter((e) => e.userId === userId).slice(0, safeLimit);
   }
 }

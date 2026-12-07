@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -10,6 +11,7 @@ import { createMarketsRouter } from './routes/marketsRoutes.ts';
 import { createWorkspaceRouter } from './routes/workspaceRoutes.ts';
 import { createAiRouter } from './routes/aiRoutes.ts';
 import { createScreenerRouter } from './routes/screenerRoutes.ts';
+import { createCasParserRouter } from './routes/casParserRoutes.ts';
 import {
   apiErrorHandler,
   applySecurityHeaders,
@@ -113,6 +115,7 @@ export async function createBackendApp(
   options: BackendAppOptions = {}
 ): Promise<express.Express> {
   const store = options.store ?? financiaStore;
+  securityAuditLog.setPersistentSink(store);
   const navDb = options.navDb ?? initNavDatabase({ cwd: ROOT_DIR });
   const engine = options.mfDb
     ? {
@@ -126,6 +129,7 @@ export async function createBackendApp(
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use(compression({ threshold: 1024 }));
   app.use(applySecurityHeaders);
   app.use(express.json({ limit: '2.5mb' }));
 
@@ -165,6 +169,7 @@ export async function createBackendApp(
   );
   app.use('/api/v1', createV1Router(engine.mfDb, navDb));
   app.use('/api/global', createGlobalExchangeRouter(engine.finnhubService));
+  app.use('/api/portfolio/cas', createCasParserRouter(engine.mfDb));
   app.use('/api', createScreenerRouter());
   app.use('/api', createStocksRouter(navDb, engine.mfDb));
   app.use('/api', createMarketsRouter());
@@ -180,8 +185,24 @@ export async function createBackendApp(
   // 2. Mount Vite Middlewares in Dev or Static dist/ in Production
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(ROOT_DIR, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distPath, {
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
