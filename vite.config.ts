@@ -49,6 +49,23 @@ export default defineConfig(() => {
         '@backend': path.resolve(__dirname, 'backend'),
       },
     },
+    build: {
+      chunkSizeWarningLimit: 700,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('three')) return 'vendor-three';
+            if (id.includes('lightweight-charts') || id.includes('recharts')) return 'vendor-charts';
+            if (id.includes('d3') || id.includes('topojson') || id.includes('world-atlas')) return 'vendor-d3';
+            if (id.includes('firebase')) return 'vendor-firebase';
+            if (id.includes('pdfjs-dist')) return 'vendor-pdf';
+            if (id.includes('motion') || id.includes('framer-motion')) return 'vendor-motion';
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
