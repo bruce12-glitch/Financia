@@ -111,8 +111,8 @@ export const InstrumentAnalysisSection: React.FC<InstrumentAnalysisSectionProps>
       return;
     }
 
-    // Attempt live AMFI lookup if numeric scheme code
-    if (/^\d{4,8}$/.test(upper)) {
+    // Attempt live AMFI / SIF lookup if numeric scheme code
+    if (/^\d{1,8}$/.test(upper)) {
       fetch(`/api/nav-master/fund/${encodeURIComponent(upper)}`)
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
@@ -150,7 +150,11 @@ export const InstrumentAnalysisSection: React.FC<InstrumentAnalysisSectionProps>
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
-        const rows = data?.payload?.history || data?.payload?.rows || data?.payload?.navs;
+        const rows =
+          data?.payload?.data ||
+          data?.payload?.history ||
+          data?.payload?.rows ||
+          data?.payload?.navs;
         if (Array.isArray(rows) && rows.length >= 12) {
           const mapped: HistoricalNavInput[] = rows
             .map((r: { nav_date?: string; date?: string; nav?: number | string }) => ({

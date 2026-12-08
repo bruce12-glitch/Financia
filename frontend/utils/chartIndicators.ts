@@ -21,6 +21,7 @@ export interface IndicatorInputBar {
 }
 
 function roundTo(value: number, decimals = 4): number {
+  if (!Number.isFinite(value)) return 0;
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
 }
@@ -36,19 +37,23 @@ export function calculateEmaSeries(
   if (!Number.isInteger(period) || period < 1 || bars.length < period) {
     return [];
   }
+  const cleanBars = bars.filter((b) => Number.isFinite(b.close));
+  if (cleanBars.length < period) {
+    return [];
+  }
 
   const out: TimeValuePoint[] = [];
   let sum = 0;
   for (let i = 0; i < period; i++) {
-    sum += bars[i].close;
+    sum += cleanBars[i].close;
   }
   let ema = sum / period;
-  out.push({ time: bars[period - 1].time, value: roundTo(ema, 4) });
+  out.push({ time: cleanBars[period - 1].time, value: roundTo(ema, 4) });
 
   const multiplier = 2 / (period + 1);
-  for (let i = period; i < bars.length; i++) {
-    ema = (bars[i].close - ema) * multiplier + ema;
-    out.push({ time: bars[i].time, value: roundTo(ema, 4) });
+  for (let i = period; i < cleanBars.length; i++) {
+    ema = (cleanBars[i].close - ema) * multiplier + ema;
+    out.push({ time: cleanBars[i].time, value: roundTo(ema, 4) });
   }
 
   return out;
@@ -163,7 +168,7 @@ export function calculateMacdSeries(
     fastPeriod < 1 ||
     slowPeriod <= fastPeriod ||
     signalPeriod < 1 ||
-    bars.length < slowPeriod + signalPeriod
+    bars.length < slowPeriod + signalPeriod - 1
   ) {
     return { macd: [], signal: [], histogram: [] };
   }

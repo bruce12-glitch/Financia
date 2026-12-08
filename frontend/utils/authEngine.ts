@@ -9,7 +9,10 @@ export interface AuthUser {
   provider: AuthProvider;
   initials: string;
   createdAt: string;
+  role?: 'investor' | 'admin';
 }
+
+export const MAX_PASSWORD_LENGTH = 128;
 
 export interface AuthSession {
   user: AuthUser;
@@ -106,6 +109,19 @@ export function validateAuthCredentials(input: {
       input.mode === 'signup'
         ? 'Password must be at least 8 characters.'
         : 'Enter your password (minimum 8 characters).';
+  } else if (input.password.length > MAX_PASSWORD_LENGTH) {
+    fieldErrors.password = `Password must be ${MAX_PASSWORD_LENGTH} characters or fewer.`;
+  } else if (input.mode === 'signup') {
+    const classes = [
+      /[a-z]/.test(input.password),
+      /[A-Z]/.test(input.password),
+      /\d/.test(input.password),
+      /[^A-Za-z0-9]/.test(input.password),
+    ].filter(Boolean).length;
+    if (classes < 2 && input.password.length < 12) {
+      fieldErrors.password =
+        'Use at least 2 character types (letters, numbers, or symbols) or 12+ characters.';
+    }
   }
 
   if (input.mode === 'signup' && input.name !== undefined && input.name.trim().length > 60) {

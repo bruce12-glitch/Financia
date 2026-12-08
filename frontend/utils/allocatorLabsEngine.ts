@@ -741,18 +741,52 @@ export function computeTaxAwareRebalanceSummary(
   const totalSell = rebalancePlan.totalSellAmount;
   const gainRatio = Math.max(5, Math.min(80, assumedGainRatioPct)) / 100;
   const realizedGain = totalSell * gainRatio;
+  const sellRows = rebalancePlan.rows.filter((r) => r.action === 'SELL' && r.tradeAmount < 0);
   const isInr = rebalancePlan.rows.some((r) => r.currency === 'INR');
 
-  let taxRate = holdingPeriod === 'ltcg' ? 12.5 : 20.0;
-  let exemption = 0;
-  if (holdingPeriod === 'ltcg' && isInr) {
-    exemption = Math.min(realizedGain, 125_000);
-  } else if (holdingPeriod === 'ltcg' && !isInr) {
-    taxRate = 15.0;
+  let equitySellShare = 0;
+  let debtSellShare = 0;
+  let otherSellShare = 0;
+  const sellWeightSum = sellRows.reduce((s, r) => s + Math.abs(r.tradeAmount), 0);
+
+  if (sellWeightSum > 0) {
+    for (const r of sellRows) {
+      const share = Math.abs(r.tradeAmount) / sellWeightSum;
+      const descriptor = `${r.symbol} ${r.name}`;
+      if (/\b(debt|gilt|liquid|bond|overnight|treasury|agg)\b|gilt/i.test(descriptor)) {
+        debtSellShare += share;
+      } else if (/\b(gold|commod|silver|international|global|nasdaq|qqq|spx)\b|goldbees|silverbees/i.test(descriptor)) {
+        otherSellShare += share;
+      } else {
+        equitySellShare += share;
+      }
+    }
+  } else {
+    equitySellShare = 1;
   }
 
-  const taxable = Math.max(0, realizedGain - exemption);
-  const tax = (taxable * taxRate) / 100;
+  let tax = 0;
+  let exemption = 0;
+  if (!isInr) {
+    const rate = holdingPeriod === 'ltcg' ? 15.0 : 22.0;
+    tax = (realizedGain * rate) / 100;
+  } else {
+    const eqGain = realizedGain * equitySellShare;
+    const debtGain = realizedGain * debtSellShare;
+    const otherGain = realizedGain * otherSellShare;
+    if (holdingPeriod === 'ltcg') {
+      exemption = Math.min(eqGain, 125_000);
+      const taxableEq = Math.max(0, eqGain - exemption);
+      const baseTax =
+        (taxableEq * 12.5) / 100 + (otherGain * 12.5) / 100 + (debtGain * 30.0) / 100;
+      tax = baseTax * 1.04; // Include 4% Indian Health & Education Cess
+    } else {
+      const baseTax =
+        (eqGain * 20.0) / 100 + ((debtGain + otherGain) * 30.0) / 100;
+      tax = baseTax * 1.04;
+    }
+  }
+
   const exitLoad = holdingPeriod === 'stcg' ? totalSell * 0.005 : 0;
   const totalFriction = tax + exitLoad;
 

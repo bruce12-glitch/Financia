@@ -127,6 +127,10 @@ export interface CategoryPeerCohort {
   peers: TerminalSchemeRecord[];
 }
 
+export function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 export class FinanciaMutualFundDatabase {
   private readonly db: Database.Database;
   private readonly dbPath: string;
@@ -557,7 +561,7 @@ export class FinanciaMutualFundDatabase {
   }
 
   public upsertHygieneWhitelist(schemeCode: string, reason: string, addedBy: string): HygieneWhitelistEntry {
-    const cleanCode = schemeCode.trim();
+    const cleanCode = schemeCode.trim().toUpperCase();
     const cleanReason = reason.trim().slice(0, 200) || 'Manually whitelisted by analyst';
     const createdAt = new Date().toISOString();
     this.db
@@ -581,7 +585,7 @@ export class FinanciaMutualFundDatabase {
 
   public deleteHygieneWhitelist(schemeCode: string): boolean {
     const info = this.db
-      .prepare('DELETE FROM scheme_hygiene_whitelist WHERE scheme_code = ?')
+      .prepare('DELETE FROM scheme_hygiene_whitelist WHERE UPPER(scheme_code) = UPPER(?)')
       .run(schemeCode.trim());
     if (info.changes > 0) {
       this.runHygieneAudit();
@@ -1023,11 +1027,11 @@ export class FinanciaMutualFundDatabase {
     return { schemesHydrated, holdingsHydrated, ftsIndexed };
   }
 
-  public hydrateSchemeHoldingsFromPortfolio(): number {
+  public hydrateSchemeHoldingsFromPortfolio(force = false): number {
     const existingCount = (
       this.db.prepare('SELECT COUNT(*) AS cnt FROM scheme_holdings').get() as { cnt: number }
     ).cnt;
-    if (existingCount > 0) return 0;
+    if (!force && existingCount > 0) return 0;
 
     const latestRows = this.db
       .prepare(
@@ -1070,6 +1074,9 @@ export class FinanciaMutualFundDatabase {
     `);
 
     return this.db.transaction(() => {
+      if (force) {
+        this.db.prepare('DELETE FROM scheme_holdings').run();
+      }
       let inserted = 0;
       const rankByScheme = new Map<string, number>();
       for (const r of latestRows) {
@@ -1094,13 +1101,18 @@ export class FinanciaMutualFundDatabase {
   public updateSchemeNavLive(schemeCode: string, nav: number, navDate: string): boolean {
     const nowIso = new Date().toISOString();
     return this.db.transaction(() => {
+      const existing = this.db
+        .prepare('SELECT scheme_code FROM terminal_schemes WHERE UPPER(scheme_code) = UPPER(?) LIMIT 1')
+        .get(schemeCode.trim()) as { scheme_code: string } | undefined;
+      if (!existing) return false;
+
       const res = this.db
         .prepare(
           `UPDATE terminal_schemes
            SET nav = ?, nav_date = ?, is_active = 1
-           WHERE UPPER(scheme_code) = UPPER(?)`
+           WHERE scheme_code = ?`
         )
-        .run(nav, navDate, schemeCode);
+        .run(nav, navDate, existing.scheme_code);
       if (res.changes > 0) {
         this.db
           .prepare(
@@ -1113,7 +1125,7 @@ export class FinanciaMutualFundDatabase {
                business_days_stale = 0,
                checked_at = excluded.checked_at`
           )
-          .run(schemeCode, navDate, nowIso);
+          .run(existing.scheme_code, navDate, nowIso);
       }
       return res.changes > 0;
     })();
@@ -1259,11 +1271,12 @@ export class FinanciaMutualFundDatabase {
         clauses.push('terminal_schemes_fts MATCH @ftsQuery');
         bindings.ftsQuery = ftsQuery;
       } else {
+        const escapedQ = escapeLikePattern(cleanQ);
         clauses.push(
-          '(c.scheme_code LIKE @qPrefix OR LOWER(c.scheme_name) LIKE @qLike OR LOWER(c.amc) LIKE @qLike OR LOWER(c.sub_category) LIKE @qLike OR UPPER(COALESCE(c.isin, \'\')) = @qExact)'
+          '(c.scheme_code LIKE @qPrefix ESCAPE \'\\\' OR LOWER(c.scheme_name) LIKE @qLike ESCAPE \'\\\' OR LOWER(c.amc) LIKE @qLike ESCAPE \'\\\' OR LOWER(c.sub_category) LIKE @qLike ESCAPE \'\\\' OR UPPER(COALESCE(c.isin, \'\')) = @qExact)'
         );
-        bindings.qPrefix = `${cleanQ}%`;
-        bindings.qLike = `%${cleanQ.toLowerCase()}%`;
+        bindings.qPrefix = `${escapedQ}%`;
+        bindings.qLike = `%${escapedQ.toLowerCase()}%`;
         bindings.qExact = cleanQ.toUpperCase();
       }
     }
@@ -1274,10 +1287,11 @@ export class FinanciaMutualFundDatabase {
     }
 
     if (params.category && params.category !== 'ALL') {
+      const escapedCat = escapeLikePattern(params.category.toLowerCase());
       clauses.push(
-        '(LOWER(c.sub_category) LIKE @catLike OR LOWER(c.asset_class) LIKE @catLike OR LOWER(COALESCE(c.sebi_2026_category, \'\')) LIKE @catLike)'
+        '(LOWER(c.sub_category) LIKE @catLike ESCAPE \'\\\' OR LOWER(c.asset_class) LIKE @catLike ESCAPE \'\\\' OR LOWER(COALESCE(c.sebi_2026_category, \'\')) LIKE @catLike ESCAPE \'\\\')'
       );
-      bindings.catLike = `%${params.category.toLowerCase()}%`;
+      bindings.catLike = `%${escapedCat}%`;
     }
 
     if (params.planType && params.planType !== 'ALL') {
@@ -1290,8 +1304,10 @@ export class FinanciaMutualFundDatabase {
     }
 
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const limit = Math.max(1, Math.min(200, Number(params.limit ?? 25)));
-    const offset = Math.max(0, Math.floor(Number(params.offset ?? 0)));
+    const rawLimit = Number(params.limit ?? 25);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.floor(rawLimit))) : 25;
+    const rawOffset = Number(params.offset ?? 0);
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
     bindings.limit = limit;
     bindings.offset = offset;
 
@@ -1311,17 +1327,18 @@ export class FinanciaMutualFundDatabase {
       )
       .all(bindings) as TerminalSchemeRecord[];
 
-    // Automatic LIKE fallback if FTS returned 0 (e.g., partial middle substring or punctuation code)
-    if (useFts && rows.length === 0) {
+    // Automatic LIKE fallback only when offset == 0 and FTS returned 0 (e.g., partial middle substring or punctuation code)
+    if (useFts && offset === 0 && rows.length === 0) {
+      const escapedQ = escapeLikePattern(cleanQ);
       const fallbackClauses = clauses
         .filter((cl) => !cl.includes('terminal_schemes_fts MATCH'))
         .concat(
-          '(c.scheme_code LIKE @qPrefix OR LOWER(c.scheme_name) LIKE @qLike OR LOWER(c.amc) LIKE @qLike OR UPPER(COALESCE(c.isin, \'\')) = @qExact)'
+          '(c.scheme_code LIKE @qPrefix ESCAPE \'\\\' OR LOWER(c.scheme_name) LIKE @qLike ESCAPE \'\\\' OR LOWER(c.amc) LIKE @qLike ESCAPE \'\\\' OR UPPER(COALESCE(c.isin, \'\')) = @qExact)'
         );
       const fallbackBindings: Record<string, unknown> = {
         ...bindings,
-        qPrefix: `${cleanQ}%`,
-        qLike: `%${cleanQ.toLowerCase()}%`,
+        qPrefix: `${escapedQ}%`,
+        qLike: `%${escapedQ.toLowerCase()}%`,
         qExact: cleanQ.toUpperCase(),
       };
       delete fallbackBindings.ftsQuery;
@@ -1360,11 +1377,12 @@ export class FinanciaMutualFundDatabase {
         clauses.push('terminal_schemes_fts MATCH @ftsQuery');
         bindings.ftsQuery = ftsQuery;
       } else {
+        const escapedQ = escapeLikePattern(cleanQ);
         clauses.push(
-          '(c.scheme_code LIKE @qPrefix OR LOWER(c.scheme_name) LIKE @qLike OR LOWER(c.amc) LIKE @qLike OR UPPER(COALESCE(c.isin, \'\')) = @qExact)'
+          '(c.scheme_code LIKE @qPrefix ESCAPE \'\\\' OR LOWER(c.scheme_name) LIKE @qLike ESCAPE \'\\\' OR LOWER(c.amc) LIKE @qLike ESCAPE \'\\\' OR UPPER(COALESCE(c.isin, \'\')) = @qExact)'
         );
-        bindings.qPrefix = `${cleanQ}%`;
-        bindings.qLike = `%${cleanQ.toLowerCase()}%`;
+        bindings.qPrefix = `${escapedQ}%`;
+        bindings.qLike = `%${escapedQ.toLowerCase()}%`;
         bindings.qExact = cleanQ.toUpperCase();
       }
     }
@@ -1373,10 +1391,11 @@ export class FinanciaMutualFundDatabase {
       bindings.instrumentType = params.instrumentType;
     }
     if (params.category && params.category !== 'ALL') {
+      const escapedCat = escapeLikePattern(params.category.toLowerCase());
       clauses.push(
-        '(LOWER(c.sub_category) LIKE @catLike OR LOWER(c.asset_class) LIKE @catLike OR LOWER(COALESCE(c.sebi_2026_category, \'\')) LIKE @catLike)'
+        '(LOWER(c.sub_category) LIKE @catLike ESCAPE \'\\\' OR LOWER(c.asset_class) LIKE @catLike ESCAPE \'\\\' OR LOWER(COALESCE(c.sebi_2026_category, \'\')) LIKE @catLike ESCAPE \'\\\')'
       );
-      bindings.catLike = `%${params.category.toLowerCase()}%`;
+      bindings.catLike = `%${escapedCat}%`;
     }
     if (params.planType && params.planType !== 'ALL') {
       clauses.push('LOWER(c.plan_type) = LOWER(@planType)');
@@ -1392,10 +1411,30 @@ export class FinanciaMutualFundDatabase {
     const row = this.db
       .prepare(`SELECT COUNT(*) AS cnt ${fromSql} ${whereSql}`)
       .get(bindings) as { cnt: number };
-    return Number(row?.cnt ?? 0);
+    const ftsCount = Number(row?.cnt ?? 0);
+    if (useFts && ftsCount === 0) {
+      const escapedQ = escapeLikePattern(cleanQ);
+      const fallbackClauses = clauses
+        .filter((cl) => !cl.includes('terminal_schemes_fts MATCH'))
+        .concat(
+          '(c.scheme_code LIKE @qPrefix ESCAPE \'\\\' OR LOWER(c.scheme_name) LIKE @qLike ESCAPE \'\\\' OR LOWER(c.amc) LIKE @qLike ESCAPE \'\\\' OR UPPER(COALESCE(c.isin, \'\')) = @qExact)'
+        );
+      const fallbackBindings: Record<string, unknown> = {
+        ...bindings,
+        qPrefix: `${escapedQ}%`,
+        qLike: `%${escapedQ.toLowerCase()}%`,
+        qExact: cleanQ.toUpperCase(),
+      };
+      delete fallbackBindings.ftsQuery;
+      const fbRow = this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM fund_terminal_catalog c WHERE ${fallbackClauses.join(' AND ')}`)
+        .get(fallbackBindings) as { cnt: number };
+      return Number(fbRow?.cnt ?? 0);
+    }
+    return ftsCount;
   }
 
-  public getTerminalFundDossier(codeOrSymbol: string): TerminalSchemeRecord | null {
+  public getExactTerminalFund(codeOrSymbol: string): TerminalSchemeRecord | null {
     const clean = codeOrSymbol.trim();
     if (!clean) return null;
 
@@ -1416,16 +1455,25 @@ export class FinanciaMutualFundDatabase {
       if (byCode) return byCode;
     }
 
+    return null;
+  }
+
+  public getTerminalFundDossier(codeOrSymbol: string): TerminalSchemeRecord | null {
+    const exactOrMapped = this.getExactTerminalFund(codeOrSymbol);
+    if (exactOrMapped) return exactOrMapped;
+
+    const clean = codeOrSymbol.trim();
+    if (!clean) return null;
     const fuzzy = this.db
-      .prepare('SELECT * FROM fund_terminal_catalog WHERE LOWER(scheme_name) LIKE ? LIMIT 1')
-      .get(`%${clean.toLowerCase()}%`) as TerminalSchemeRecord | undefined;
+      .prepare("SELECT * FROM fund_terminal_catalog WHERE LOWER(scheme_name) LIKE ? ESCAPE '\\' LIMIT 1")
+      .get(`%${escapeLikePattern(clean.toLowerCase())}%`) as TerminalSchemeRecord | undefined;
     return fuzzy ?? null;
   }
 
   public getHoldings(schemeCode: string): HoldingRow[] {
     return this.db
-      .prepare('SELECT * FROM scheme_holdings WHERE scheme_code = ? ORDER BY rank ASC LIMIT 25')
-      .all(schemeCode) as HoldingRow[];
+      .prepare('SELECT * FROM scheme_holdings WHERE UPPER(scheme_code) = UPPER(?) ORDER BY rank ASC LIMIT 25')
+      .all(schemeCode.trim()) as HoldingRow[];
   }
 
   public getCategoryPeerCohort(
@@ -1633,6 +1681,46 @@ export class FinanciaMutualFundDatabase {
   public replacePortfolioHoldingsFromCsv(rawCsv: string): number {
     const { headers, rows } = parseCsvRows(rawCsv);
     const idx = Object.fromEntries(headers.map((h, i) => [h, i]));
+    if (
+      idx.fund_code === undefined ||
+      idx.isin === undefined ||
+      idx.month_end === undefined ||
+      rows.length === 0
+    ) {
+      throw new Error('Invalid or empty portfolio_holdings CSV payload.');
+    }
+
+    const preparedRows: Array<Array<string | number | null>> = [];
+    for (const r of rows) {
+      const fundCode = (r[idx.fund_code] || '').trim();
+      const isin = (r[idx.isin] || '').trim();
+      const monthEnd = (r[idx.month_end] || '').trim();
+      if (!fundCode || !isin || !monthEnd) continue;
+      preparedRows.push([
+        fundCode,
+        (r[idx.fund_name] || '').trim(),
+        (r[idx.fund_category] || '').trim() || null,
+        monthEnd,
+        isin,
+        (r[idx.security_name] || '').trim(),
+        (r[idx.nse_symbol] || '').trim() || null,
+        parseNullableFloat(r[idx.market_value_lakh]) ?? 0,
+        parseNullableFloat(r[idx.quantity]) ?? 0,
+        parseNullableFloat(r[idx.pct_of_fund]) ?? 0,
+        (r[idx.asset_group] || '').trim() || null,
+        (r[idx.asset_subgroup] || '').trim() || null,
+        (r[idx.mapping_category] || '').trim() || null,
+        (r[idx.mapping_reason] || '').trim() || null,
+        (r[idx.isin_as_filed] || '').trim() || null,
+        (r[idx.instrument_name_as_filed] || '').trim() || null,
+        (r[idx.amfi_ssd_fund_id] || '').trim() || null,
+        (r[idx.isin_type] || '').trim() || null,
+      ]);
+    }
+    if (preparedRows.length === 0) {
+      throw new Error('Portfolio holdings CSV contained 0 valid rows.');
+    }
+
     const insert = this.db.prepare(`
       INSERT INTO portfolio_holdings (
         fund_code, fund_name, fund_category, month_end, isin, security_name, nse_symbol,
@@ -1644,35 +1732,10 @@ export class FinanciaMutualFundDatabase {
 
     const tx = this.db.transaction(() => {
       this.db.prepare('DELETE FROM portfolio_holdings').run();
-      let inserted = 0;
-      for (const r of rows) {
-        const fundCode = (r[idx.fund_code] || '').trim();
-        const isin = (r[idx.isin] || '').trim();
-        const monthEnd = (r[idx.month_end] || '').trim();
-        if (!fundCode || !isin || !monthEnd) continue;
-        insert.run(
-          fundCode,
-          (r[idx.fund_name] || '').trim(),
-          (r[idx.fund_category] || '').trim() || null,
-          monthEnd,
-          isin,
-          (r[idx.security_name] || '').trim(),
-          (r[idx.nse_symbol] || '').trim() || null,
-          parseNullableFloat(r[idx.market_value_lakh]) ?? 0,
-          parseNullableFloat(r[idx.quantity]) ?? 0,
-          parseNullableFloat(r[idx.pct_of_fund]) ?? 0,
-          (r[idx.asset_group] || '').trim() || null,
-          (r[idx.asset_subgroup] || '').trim() || null,
-          (r[idx.mapping_category] || '').trim() || null,
-          (r[idx.mapping_reason] || '').trim() || null,
-          (r[idx.isin_as_filed] || '').trim() || null,
-          (r[idx.instrument_name_as_filed] || '').trim() || null,
-          (r[idx.amfi_ssd_fund_id] || '').trim() || null,
-          (r[idx.isin_type] || '').trim() || null
-        );
-        inserted++;
+      for (const rowArgs of preparedRows) {
+        insert.run(...rowArgs);
       }
-      return inserted;
+      return preparedRows.length;
     });
 
     return tx();
@@ -1681,6 +1744,45 @@ export class FinanciaMutualFundDatabase {
   public replaceSchemeDetailsFromCsv(rawCsv: string): number {
     const { headers, rows } = parseCsvRows(rawCsv);
     const idx = Object.fromEntries(headers.map((h, i) => [h, i]));
+    if (idx.scheme_code === undefined || rows.length === 0) {
+      throw new Error('Invalid or empty scheme_details CSV payload.');
+    }
+
+    const preparedRows: Array<Array<string | number | null>> = [];
+    for (const r of rows) {
+      const code = (r[idx.scheme_code] || '').trim();
+      if (!code) continue;
+      preparedRows.push([
+        code,
+        (r[idx.isin] || '').trim() || null,
+        (r[idx.scheme_name] || '').trim() || null,
+        (r[idx.fund_name_latest] || '').trim() || null,
+        (r[idx.amc] || '').trim() || null,
+        (r[idx.category_group_clean] || '').trim() || null,
+        (r[idx.category_sub] || '').trim() || null,
+        (r[idx.scheme_plan] || '').trim() || null,
+        parseBoolFlag(r[idx.is_active]),
+        (r[idx.amfi_ssd_fund_id] || '').trim() || null,
+        parseBoolFlag(r[idx.fund_dedup_flag]),
+        (r[idx.amfi_daily_fund_name] || '').trim() || null,
+        parseNullableFloat(r[idx.amfi_daily_fund_aum_cr_all_plans]),
+        (r[idx.amfi_daily_aum_date] || '').trim() || null,
+        (r[idx.amfi_daily_riskometer] || '').trim() || null,
+        (r[idx.amfi_daily_benchmark] || '').trim() || null,
+        (r[idx.ssd_fund_managers] || '').trim() || null,
+        (r[idx.ssd_allotment_date] || '').trim() || null,
+        (r[idx.ssd_exit_load] || '').trim() || null,
+        (r[idx.ssd_objective] || '').trim() || null,
+        (r[idx.ter_date] || '').trim() || null,
+        parseNullableFloat(r[idx.ter_regular]),
+        parseNullableFloat(r[idx.ter_direct]),
+        (r[idx.source] || 'MF').trim() || 'MF',
+      ]);
+    }
+    if (preparedRows.length === 0) {
+      throw new Error('Scheme details CSV contained 0 valid rows.');
+    }
+
     const insert = this.db.prepare(`
       INSERT OR REPLACE INTO scheme_details (
         scheme_code, isin, scheme_name, fund_name_latest, amc,
@@ -1695,39 +1797,10 @@ export class FinanciaMutualFundDatabase {
 
     const tx = this.db.transaction(() => {
       this.db.prepare('DELETE FROM scheme_details').run();
-      let inserted = 0;
-      for (const r of rows) {
-        const code = (r[idx.scheme_code] || '').trim();
-        if (!code) continue;
-        insert.run(
-          code,
-          (r[idx.isin] || '').trim() || null,
-          (r[idx.scheme_name] || '').trim() || null,
-          (r[idx.fund_name_latest] || '').trim() || null,
-          (r[idx.amc] || '').trim() || null,
-          (r[idx.category_group_clean] || '').trim() || null,
-          (r[idx.category_sub] || '').trim() || null,
-          (r[idx.scheme_plan] || '').trim() || null,
-          parseBoolFlag(r[idx.is_active]),
-          (r[idx.amfi_ssd_fund_id] || '').trim() || null,
-          parseBoolFlag(r[idx.fund_dedup_flag]),
-          (r[idx.amfi_daily_fund_name] || '').trim() || null,
-          parseNullableFloat(r[idx.amfi_daily_fund_aum_cr_all_plans]),
-          (r[idx.amfi_daily_aum_date] || '').trim() || null,
-          (r[idx.amfi_daily_riskometer] || '').trim() || null,
-          (r[idx.amfi_daily_benchmark] || '').trim() || null,
-          (r[idx.ssd_fund_managers] || '').trim() || null,
-          (r[idx.ssd_allotment_date] || '').trim() || null,
-          (r[idx.ssd_exit_load] || '').trim() || null,
-          (r[idx.ssd_objective] || '').trim() || null,
-          (r[idx.ter_date] || '').trim() || null,
-          parseNullableFloat(r[idx.ter_regular]),
-          parseNullableFloat(r[idx.ter_direct]),
-          (r[idx.source] || 'MF').trim() || 'MF'
-        );
-        inserted++;
+      for (const rowArgs of preparedRows) {
+        insert.run(...rowArgs);
       }
-      return inserted;
+      return preparedRows.length;
     });
 
     return tx();
@@ -1802,14 +1875,18 @@ export class FinanciaMutualFundDatabase {
       args.push(params.assetGroup);
     }
     if (params.q && params.q.trim()) {
-      const pat = `%${params.q.trim()}%`;
-      where.push('(security_name LIKE ? OR isin LIKE ? OR nse_symbol LIKE ? OR fund_name LIKE ?)');
+      const pat = `%${escapeLikePattern(params.q.trim())}%`;
+      where.push(
+        "(security_name LIKE ? ESCAPE '\\' OR isin LIKE ? ESCAPE '\\' OR nse_symbol LIKE ? ESCAPE '\\' OR fund_name LIKE ? ESCAPE '\\')"
+      );
       args.push(pat, pat, pat, pat);
     }
 
     const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-    const limit = Math.min(500, Math.max(1, Math.floor(params.limit || 60)));
-    const offset = Math.max(0, Math.floor(params.offset || 0));
+    const rawLimit = Number(params.limit ?? 60);
+    const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.floor(rawLimit))) : 60;
+    const rawOffset = Number(params.offset ?? 0);
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
 
     const totalRow = this.db
       .prepare(`SELECT COUNT(*) AS cnt FROM ${sourceTable} ${whereClause}`)
@@ -1861,7 +1938,11 @@ export class FinanciaMutualFundDatabase {
       }
       const rows: Array<Record<string, unknown>> = [];
       let truncated = false;
+      const deadlineMs = Date.now() + 1500;
       for (const row of stmt.iterate()) {
+        if (Date.now() > deadlineMs) {
+          throw new Error('SQL_INSPECTOR_TIMEOUT');
+        }
         if (rows.length >= cap) {
           truncated = true;
           break;

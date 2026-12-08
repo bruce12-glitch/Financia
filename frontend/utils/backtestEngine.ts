@@ -36,6 +36,8 @@ export interface BacktestStrategyConfig {
   terAnnualPct: number;
   exitLoadPct: number;
   exitLoadWindowDays: number;
+  /** Set true when backtesting AMFI daily NAVs (already net of TER per SEBI Reg 52) to avoid double-deducting TER */
+  triAdjustedNetNav?: boolean;
   // Indian ETF / Commodity cost model (ohlcv)
   brokerageBps: number;
   sttBps: number;
@@ -56,6 +58,7 @@ export const DEFAULT_BACKTEST_CONFIG: BacktestStrategyConfig = {
   bbPeriod: 20,
   bbStdDev: 2,
   terAnnualPct: 0.65,
+  triAdjustedNetNav: false,
   exitLoadPct: 1.0,
   exitLoadWindowDays: 365,
   brokerageBps: 5,
@@ -209,12 +212,22 @@ function buildSignalArray(
     const midMap = new Map(bb.middle.map((p) => [p.time, p.value]));
     const lowerMap = new Map(bb.lower.map((p) => [p.time, p.value]));
     for (let i = 1; i < bars.length; i++) {
+      const prevClose = bars[i - 1].close;
       const close = bars[i].close;
+      const prevLower = lowerMap.get(bars[i - 1].time);
       const lower = lowerMap.get(bars[i].time);
       const upper = upperMap.get(bars[i].time);
       const mid = midMap.get(bars[i].time);
-      if (lower === undefined || upper === undefined || mid === undefined) continue;
-      if (close <= lower) signals[i] = 'BUY';
+      if (
+        prevLower === undefined ||
+        lower === undefined ||
+        upper === undefined ||
+        mid === undefined
+      ) {
+        continue;
+      }
+      // Enter only when closing back above the lower Bollinger band (mean-reversion confirmation) and exit at upper band
+      if (prevClose <= prevLower && close > lower) signals[i] = 'BUY';
       else if (close >= upper) signals[i] = 'SELL';
     }
     return signals;
@@ -295,13 +308,14 @@ export function runZeroLookaheadBacktest(
   let totalExitLoadPaid = new FinDecimal(0);
   let totalTerDragPaid = new FinDecimal(0);
 
-  // Benchmark Buy & Hold tracker (identical cash inflows for apples-to-apples alpha)
-  const firstBenchPrice = new FinDecimal(bars[0].close);
-  let benchUnits = cash.div(firstBenchPrice);
+  // Benchmark Buy & Hold tracker (enters at bar[1] execution price to align with T+1 strategy execution)
+  let benchUnits = new FinDecimal(0);
+  const benchCash = new FinDecimal(cash);
 
   const equityCurve: Array<{ time: string; value: number }> = [];
   const benchmarkCurve: Array<{ time: string; value: number }> = [];
   const drawdownCurve: Array<{ time: string; value: number }> = [];
+  const sipAddedPerBar: number[] = [];
   const trades: BacktestTrade[] = [];
   const markers: BacktestChartMarker[] = [];
 
@@ -309,9 +323,10 @@ export function runZeroLookaheadBacktest(
   let maxDrawdownPct = new FinDecimal(0);
   let lastSipMonth = bars[0].time.slice(0, 7);
 
-  const dailyTerRate = isNavOnly
-    ? new FinDecimal(Math.max(0, config.terAnnualPct)).div(100).div(252)
-    : new FinDecimal(0);
+  const dailyTerRate =
+    isNavOnly && !config.triAdjustedNetNav
+      ? new FinDecimal(Math.max(0, config.terAnnualPct)).div(100).div(252)
+      : new FinDecimal(0);
   const exitLoadRate = new FinDecimal(Math.max(0, config.exitLoadPct)).div(100);
   const exitWindowMs = Math.max(0, config.exitLoadWindowDays) * 86_400_000;
 
@@ -338,6 +353,14 @@ export function runZeroLookaheadBacktest(
     const bar = bars[i];
     const barMs = toMs(bar.time);
     const curMonth = bar.time.slice(0, 7);
+    let sipAddedThisBar = 0;
+
+    if (i === 1) {
+      const alignedBenchPx = new FinDecimal(isNavOnly ? bar.close : bar.open);
+      if (alignedBenchPx.gt(0)) {
+        benchUnits = benchCash.div(alignedBenchPx);
+      }
+    }
 
     // Monthly SIP inflow on first trading day of each new month
     if (config.allocationMode === 'sip' && i > 0 && curMonth !== lastSipMonth) {
@@ -346,10 +369,16 @@ export function runZeroLookaheadBacktest(
       if (sipAmt.gt(0)) {
         cash = cash.plus(sipAmt);
         totalInvested = totalInvested.plus(sipAmt);
+        sipAddedThisBar = sipAmt.toNumber();
         const benchExecPx = new FinDecimal(isNavOnly ? bar.close : bar.open);
-        benchUnits = benchUnits.plus(sipAmt.div(benchExecPx));
-        // If already in a position or buy_and_hold, deploy SIP installment immediately at bar execution price
-        if (config.strategyId === 'buy_and_hold' || totalUnitsHeld().gt(0)) {
+        if (benchExecPx.gt(0)) {
+          benchUnits = benchUnits.plus(sipAmt.div(benchExecPx));
+        }
+        // Only auto-deploy SIP via BUY when there is NOT a pending SELL signal on the same bar
+        if (
+          pendingSignal?.side !== 'SELL' &&
+          (config.strategyId === 'buy_and_hold' || totalUnitsHeld().gt(0))
+        ) {
           pendingSignal = { side: 'BUY', signalTime: bars[i - 1].time };
         }
       }
@@ -481,7 +510,7 @@ export function runZeroLookaheadBacktest(
     // 3. Mark-to-market at bar close
     const closePrice = new FinDecimal(bar.close);
     const equity = cash.plus(totalUnitsHeld().mul(closePrice));
-    const benchEq = benchUnits.mul(closePrice);
+    const benchEq = i === 0 ? benchCash : benchUnits.mul(closePrice);
 
     if (equity.gt(peakEquity)) {
       peakEquity = equity;
@@ -496,6 +525,7 @@ export function runZeroLookaheadBacktest(
     equityCurve.push({ time: bar.time, value: roundNum(equity, 2) });
     benchmarkCurve.push({ time: bar.time, value: roundNum(benchEq, 2) });
     drawdownCurve.push({ time: bar.time, value: roundNum(ddPct, 2) });
+    sipAddedPerBar.push(sipAddedThisBar);
 
     // 4. Queue close-of-bar signal strictly for bar t + 1 (zero look-ahead)
     const sig = signals[i];
@@ -509,12 +539,15 @@ export function runZeroLookaheadBacktest(
     }
   }
 
-  // Compute institutional risk-adjusted ratios from daily equity curve
+  // Compute institutional risk-adjusted ratios from cashflow-adjusted TWRR daily returns
   const dailyReturns: number[] = [];
   for (let i = 1; i < equityCurve.length; i++) {
     const prev = equityCurve[i - 1].value;
-    if (prev > 0) {
-      dailyReturns.push((equityCurve[i].value - prev) / prev);
+    const inflow = sipAddedPerBar[i] || 0;
+    const cur = equityCurve[i].value;
+    const denom = isNavOnly ? prev : prev + inflow;
+    if (denom > 0) {
+      dailyReturns.push((cur - prev - inflow) / denom);
     }
   }
 
@@ -643,9 +676,11 @@ export function runBacktestParameterSweep(
         });
       }
     }
+    const qualified = grid.filter((g) => g.roundTrips >= 2);
+    const pool = qualified.length > 0 ? qualified : grid;
     const best =
-      grid.length > 0
-        ? grid.reduce((b, c) => (c.sharpeRatio > b.sharpeRatio ? c : b))
+      pool.length > 0
+        ? pool.reduce((b, c) => (c.sharpeRatio > b.sharpeRatio ? c : b))
         : null;
     return {
       strategyId: baseConfig.strategyId,
@@ -679,9 +714,11 @@ export function runBacktestParameterSweep(
       });
     }
   }
+  const qualified = grid.filter((g) => g.roundTrips >= 2);
+  const pool = qualified.length > 0 ? qualified : grid;
   const best =
-    grid.length > 0
-      ? grid.reduce((b, c) => (c.sharpeRatio > b.sharpeRatio ? c : b))
+    pool.length > 0
+      ? pool.reduce((b, c) => (c.sharpeRatio > b.sharpeRatio ? c : b))
       : null;
 
   return {

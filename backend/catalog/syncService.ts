@@ -71,6 +71,37 @@ function classifyAmfiScheme(
   return { instrumentType, assetClass, subCategory, planType, optionType };
 }
 
+const MAX_DATASET_BYTES = 64 * 1024 * 1024;
+const AMFI_MONTHS: Record<string, string> = {
+  jan: '01',
+  feb: '02',
+  mar: '03',
+  apr: '04',
+  may: '05',
+  jun: '06',
+  jul: '07',
+  aug: '08',
+  sep: '09',
+  oct: '10',
+  nov: '11',
+  dec: '12',
+};
+
+function normalizeAmfiDateToIso(rawDate: string): string {
+  const clean = rawDate.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  const m = clean.match(/^(\d{1,2})[-/]([A-Za-z]{3})[-/](\d{4})$/);
+  if (m) {
+    const mon = AMFI_MONTHS[m[2].toLowerCase()];
+    if (mon) return `${m[3]}-${mon}-${m[1].padStart(2, '0')}`;
+  }
+  const slash = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (slash) {
+    return `${slash[3]}-${slash[2].padStart(2, '0')}-${slash[1].padStart(2, '0')}`;
+  }
+  return clean;
+}
+
 export function parseAmfiNavText(rawText: string): TerminalSchemeRecord[] {
   const lines = rawText.split(/\r?\n/);
   const rows: TerminalSchemeRecord[] = [];
@@ -99,7 +130,7 @@ export function parseAmfiNavText(rawText: string): TerminalSchemeRecord[] {
     const isin2 = parts[2].trim();
     const schemeName = parts[3].trim();
     const navVal = Number(parts[4].trim());
-    const navDate = parts[5].trim();
+    const navDate = normalizeAmfiDateToIso(parts[5].trim());
     if (!schemeName || !Number.isFinite(navVal) || navVal <= 0) continue;
 
     const meta = classifyAmfiScheme(schemeName, currentCategory);
@@ -160,7 +191,12 @@ export class DatasetSyncService {
         throw new Error(`Upstream HTTP ${res.status} for ${url}`);
       }
       const rawBuf = Buffer.from(await res.arrayBuffer());
-      return gunzip ? zlib.gunzipSync(rawBuf).toString('utf8') : rawBuf.toString('utf8');
+      if (rawBuf.byteLength > MAX_DATASET_BYTES) {
+        throw new Error(`Dataset payload exceeds ${MAX_DATASET_BYTES} bytes limit.`);
+      }
+      return gunzip
+        ? zlib.gunzipSync(rawBuf, { maxOutputLength: MAX_DATASET_BYTES }).toString('utf8')
+        : rawBuf.toString('utf8');
     } finally {
       clearTimeout(timer);
     }
@@ -169,7 +205,12 @@ export class DatasetSyncService {
   public async syncPortfolioHoldings(): Promise<number> {
     if (this.holdingsSyncPromise) return this.holdingsSyncPromise;
     this.holdingsSyncPromise = this.fetchDatasetText(MF_PORTFOLIO_HOLDINGS_URL, false)
-      .then((csv) => this.mfDb.replacePortfolioHoldingsFromCsv(csv))
+      .then((csv) => {
+        const count = this.mfDb.replacePortfolioHoldingsFromCsv(csv);
+        this.mfDb.hydrateSchemeHoldingsFromPortfolio(true);
+        marketApiGateway.invalidatePrefix('amfi:');
+        return count;
+      })
       .finally(() => {
         this.holdingsSyncPromise = null;
       });
@@ -179,7 +220,12 @@ export class DatasetSyncService {
   public async syncSchemeDetails(): Promise<number> {
     if (this.schemeDetailsSyncPromise) return this.schemeDetailsSyncPromise;
     this.schemeDetailsSyncPromise = this.fetchDatasetText(MF_SCHEME_DETAILS_URL, true)
-      .then((csv) => this.mfDb.replaceSchemeDetailsFromCsv(csv))
+      .then((csv) => {
+        const count = this.mfDb.replaceSchemeDetailsFromCsv(csv);
+        this.mfDb.hydrateSchemeHoldingsFromPortfolio(true);
+        marketApiGateway.invalidatePrefix('amfi:');
+        return count;
+      })
       .finally(() => {
         this.schemeDetailsSyncPromise = null;
       });

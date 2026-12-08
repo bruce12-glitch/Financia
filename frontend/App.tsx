@@ -178,11 +178,24 @@ export default function App() {
     return 'signup';
   });
 
+  const scrollTimersRef = useRef<Set<number>>(new Set());
+  const deletedTempAlertIdsRef = useRef<Set<string>>(new Set());
+  const pendingToggleTempIdsRef = useRef<Map<string, boolean>>(new Map());
   const pendingSectionRef = useRef<string | null>(
     typeof window !== 'undefined' && window.location.pathname.startsWith('/terminal')
       ? 'live-terminal'
       : null
   );
+
+  useEffect(() => {
+    const timers = scrollTimersRef.current;
+    return () => {
+      for (const timerId of timers) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const [fxRatesOpen, setFxRatesOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -326,13 +339,18 @@ export default function App() {
   const [activeSectionHint, setActiveSectionHint] = useState<string>('workspace-overview');
 
   const scrollToSectionWithRetry = useCallback((sectionId: string, attemptsLeft = 12) => {
-    const el = document.getElementById(sectionId);
+    const resolvedId = sectionId === 'live-nav-explorer' ? 'live-explorer' : sectionId;
+    const el = document.getElementById(resolvedId);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth' });
       return;
     }
     if (attemptsLeft > 0) {
-      window.setTimeout(() => scrollToSectionWithRetry(sectionId, attemptsLeft - 1), 50);
+      const id = window.setTimeout(() => {
+        scrollTimersRef.current.delete(id);
+        scrollToSectionWithRetry(resolvedId, attemptsLeft - 1);
+      }, 50);
+      scrollTimersRef.current.add(id);
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -340,18 +358,22 @@ export default function App() {
 
   const enterFrontend = useCallback(
     (targetSectionId?: string | null) => {
+      const resolvedId =
+        targetSectionId === 'live-nav-explorer' ? 'live-explorer' : targetSectionId;
       setActiveView('frontend');
-      setActiveSectionHint(targetSectionId || 'workspace-overview');
+      setActiveSectionHint(resolvedId || 'workspace-overview');
       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/frontend')) {
         window.history.pushState(null, '', '/frontend');
       }
-      window.setTimeout(() => {
-        if (targetSectionId && targetSectionId !== 'workspace-overview') {
-          scrollToSectionWithRetry(targetSectionId);
+      const id = window.setTimeout(() => {
+        scrollTimersRef.current.delete(id);
+        if (resolvedId && resolvedId !== 'workspace-overview') {
+          scrollToSectionWithRetry(resolvedId);
           return;
         }
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }, 60);
+      scrollTimersRef.current.add(id);
     },
     [scrollToSectionWithRetry]
   );
@@ -362,9 +384,11 @@ export default function App() {
     if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/terminal')) {
       window.history.pushState(null, '', '/terminal');
     }
-    window.setTimeout(() => {
+    const id = window.setTimeout(() => {
+      scrollTimersRef.current.delete(id);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }, 40);
+    scrollTimersRef.current.add(id);
   }, []);
 
   const switchToLanding = useCallback(() => {
@@ -401,6 +425,9 @@ export default function App() {
     pendingSectionRef.current = null;
     clearAuthSession();
     setAuthSession(null);
+    setAlerts([]);
+    setTriggeredBanner(null);
+    setSecurityModalOpen(false);
     setActiveView('landing');
     if (
       typeof window !== 'undefined' &&
@@ -458,7 +485,8 @@ export default function App() {
         setActiveSectionHint(sectionId);
       }
 
-      const el = document.getElementById(sectionId);
+      const targetDomId = sectionId === 'live-nav-explorer' ? 'live-explorer' : sectionId;
+      const el = document.getElementById(targetDomId);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth' });
       }
@@ -550,6 +578,17 @@ export default function App() {
     if (newlyTriggered) {
       const firedAlert = newlyTriggered as PriceAlert;
       setAlerts(updated);
+      if (authSession?.token && !firedAlert.id.startsWith('alrt-')) {
+        void fetch(`/api/alerts/${encodeURIComponent(firedAlert.id)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authSession.token}`,
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({ triggered: true }),
+        }).catch(() => {});
+      }
       const priority = normalizeAlertPriority(firedAlert.priority);
       const toneResult = firedAlert.notificationsEnabled
         ? playPriorityAlertTone(priority, alertAudioPrefs)
@@ -560,7 +599,7 @@ export default function App() {
         audioPlayed: toneResult.played,
       });
     }
-  }, [stocks, alerts, alertAudioPrefs]);
+  }, [stocks, alerts, alertAudioPrefs, authSession?.token]);
 
   // Enrich active asset with live AMFI MFAPI / Marketstack / Binance backend data (skip overwriting rich 20-fund catalog quotes unless numeric AMFI code)
   useEffect(() => {
@@ -590,6 +629,27 @@ export default function App() {
     setActiveRegion((prev) => (prev === 'IN' ? 'GLOBAL' : 'IN'));
   }, []);
 
+  const persistWatchlistToServer = useCallback(
+    (primary: string, comparison: string[]) => {
+      const token = authSession?.token;
+      if (!token) return;
+      void fetch('/api/watchlist', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          primaryTicker: primary,
+          comparisonTickers: comparison,
+        }),
+      }).catch(() => {
+        // Non-fatal
+      });
+    },
+    [authSession?.token]
+  );
+
   const handleAnalyzeCustomTicker = useCallback(
     async (rawTicker: string, _agentMode: 'antigravity' | 'perseus') => {
       const normalized = rawTicker.trim().toUpperCase();
@@ -609,6 +669,7 @@ export default function App() {
           return [richQuote, ...prev.slice(0, 9)];
         });
         setSelectedTicker(richQuote.ticker);
+        persistWatchlistToServer(richQuote.ticker, comparisonTickers);
         return;
       }
 
@@ -626,6 +687,7 @@ export default function App() {
               return [analyzedStock, ...prev.slice(0, 9)];
             });
             setSelectedTicker(analyzedStock.ticker);
+            persistWatchlistToServer(analyzedStock.ticker, comparisonTickers);
             return;
           }
         }
@@ -640,15 +702,15 @@ export default function App() {
         return [synthesized, ...prev.slice(0, 9)];
       });
       setSelectedTicker(synthesized.ticker);
+      persistWatchlistToServer(synthesized.ticker, comparisonTickers);
     },
-    [stocks]
+    [stocks, comparisonTickers, persistWatchlistToServer]
   );
 
   const handleOpenInTerminal = useCallback(
-    (ticker: string, customPeers?: string[], initialTab: TerminalTabId = 'individual') => {
+    async (ticker: string, customPeers?: string[], initialTab: TerminalTabId = 'individual') => {
       const normalized = ticker.trim().toUpperCase();
       if (!normalized) return;
-      void handleAnalyzeCustomTicker(normalized, 'perseus');
       const peers =
         customPeers && customPeers.length > 0
           ? customPeers.map((p) => p.trim().toUpperCase()).filter((p) => p && p !== normalized)
@@ -656,12 +718,14 @@ export default function App() {
       setComparisonTickers(peers);
       setSelectedSymbol(null);
       if (!authSession) {
+        void handleAnalyzeCustomTicker(normalized, 'perseus');
         pendingSectionRef.current = 'live-terminal';
         setAuthInitialMode('login');
         setSignupOpen(true);
         return;
       }
       enterTerminal(initialTab);
+      await handleAnalyzeCustomTicker(normalized, 'perseus');
     },
     [authSession, enterTerminal, handleAnalyzeCustomTicker]
   );
@@ -682,31 +746,10 @@ export default function App() {
       if (matched) {
         setSelectedSymbol(matched);
       } else {
-        handleOpenInTerminal(normalized);
+        void handleOpenInTerminal(normalized);
       }
     },
     [handleOpenInTerminal]
-  );
-
-  const persistWatchlistToServer = useCallback(
-    (primary: string, comparison: string[]) => {
-      const token = authSession?.token;
-      if (!token) return;
-      void fetch('/api/watchlist', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          primaryTicker: primary,
-          comparisonTickers: comparison,
-        }),
-      }).catch(() => {
-        // Non-fatal
-      });
-    },
-    [authSession?.token]
   );
 
   const handleSelectPrimaryTicker = useCallback(
@@ -751,9 +794,38 @@ export default function App() {
         .then((data: { alert?: PriceAlert } | null) => {
           const savedAlert = data?.alert;
           if (!savedAlert) return;
+
+          if (deletedTempAlertIdsRef.current.has(tempId)) {
+            deletedTempAlertIdsRef.current.delete(tempId);
+            setAlerts((prev) => prev.filter((item) => item.id !== tempId && item.id !== savedAlert.id));
+            void fetch(`/api/alerts/${encodeURIComponent(savedAlert.id)}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${token}` },
+            }).catch(() => {});
+            return;
+          }
+
+          const queuedToggle = pendingToggleTempIdsRef.current.get(tempId);
+          pendingToggleTempIdsRef.current.delete(tempId);
+          const mergedAlert =
+            queuedToggle !== undefined
+              ? { ...savedAlert, notificationsEnabled: queuedToggle }
+              : savedAlert;
+
           setAlerts((prev) =>
-            prev.map((item) => (item.id === tempId ? savedAlert : item))
+            prev.map((item) => (item.id === tempId ? mergedAlert : item))
           );
+
+          if (queuedToggle !== undefined) {
+            void fetch(`/api/alerts/${encodeURIComponent(savedAlert.id)}`, {
+              method: 'PATCH',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ notificationsEnabled: queuedToggle }),
+            }).catch(() => {});
+          }
         })
         .catch(() => {
           // Keep optimistic local alert
@@ -764,9 +836,12 @@ export default function App() {
 
   const handleDeleteAlert = useCallback(
     (id: string) => {
+      if (id.startsWith('alrt-')) {
+        deletedTempAlertIdsRef.current.add(id);
+      }
       setAlerts((prev) => prev.filter((item) => item.id !== id));
       const token = authSession?.token;
-      if (!token) return;
+      if (!token || id.startsWith('alrt-')) return;
       void fetch(`/api/alerts/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
@@ -779,14 +854,18 @@ export default function App() {
 
   const handleToggleAlertNotification = useCallback(
     (id: string) => {
-      let nextEnabled = true;
+      const target = alerts.find((item) => item.id === id);
+      if (!target) return;
+      const nextEnabled = !target.notificationsEnabled;
       setAlerts((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          nextEnabled = !item.notificationsEnabled;
-          return { ...item, notificationsEnabled: nextEnabled };
-        })
+        prev.map((item) =>
+          item.id === id ? { ...item, notificationsEnabled: nextEnabled } : item
+        )
       );
+      if (id.startsWith('alrt-')) {
+        pendingToggleTempIdsRef.current.set(id, nextEnabled);
+        return;
+      }
       const token = authSession?.token;
       if (!token) return;
       void fetch(`/api/alerts/${encodeURIComponent(id)}`, {
@@ -800,7 +879,7 @@ export default function App() {
         // Non-fatal
       });
     },
-    [authSession?.token]
+    [alerts, authSession?.token]
   );
 
   const showAuthenticatedShell = Boolean(
@@ -862,6 +941,7 @@ export default function App() {
                   initialTab={terminalTabRequest.tab}
                   tabRequestNonce={terminalTabRequest.nonce}
                   onBackToWorkspace={() => enterFrontend('workspace-overview')}
+                  authToken={authSession?.token || null}
                   onOpenSetAlert={(stock) =>
                     setAlertTarget({
                       ticker: stock.ticker,
@@ -1075,8 +1155,6 @@ export default function App() {
       )}
 
       <GlobalModals
-        searchOpen={false}
-        onCloseSearch={() => setSearchOpen(false)}
         signupOpen={signupOpen}
         authInitialMode={authInitialMode}
         onCloseSignup={() => setSignupOpen(false)}
@@ -1110,6 +1188,14 @@ export default function App() {
             open={securityModalOpen}
             token={authSession?.token || null}
             onClose={() => setSecurityModalOpen(false)}
+            onTokenRotated={(nextToken, nextUser) => {
+              const nextSession = { token: nextToken, user: nextUser };
+              setAuthSession(nextSession);
+              persistAuthSession(nextSession);
+            }}
+            onLogoutAll={() => {
+              void handleSignOut();
+            }}
           />
         </Suspense>
       )}

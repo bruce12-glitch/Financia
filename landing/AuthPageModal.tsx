@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, ChevronDown, Eye, EyeOff, KeyRound, Mail, X } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Mail, X } from 'lucide-react';
 import { FinanciaLogo } from './FinanciaLogo';
 import { AlpineAuthCanvas } from './AlpineAuthCanvas';
+import { signInWithPopup } from 'firebase/auth';
+import { auth, googleAuthProvider } from '../frontend/lib/firebase';
 import {
   AuthMode,
   AuthProvider,
@@ -24,7 +26,6 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
   onAuthenticated,
 }) => {
   const [mode, setMode] = useState<AuthMode>(initialMode);
-  const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
   const [emailFormOpen, setEmailFormOpen] = useState(false);
 
   const [name, setName] = useState('');
@@ -48,6 +49,17 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
     }
   }, [open, initialMode]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const strength = evaluatePasswordStrength(password);
@@ -62,10 +74,17 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
     setServerError('');
     setSubmittingProvider(provider);
     try {
+      if (provider !== 'google') {
+        setServerError('Please sign in with Google or email & password.');
+        return;
+      }
+      const credential = await signInWithPopup(auth, googleAuthProvider);
+      const idToken = await credential.user.getIdToken();
       const res = await fetch('/api/auth/oauth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider }),
+        credentials: 'same-origin',
+        body: JSON.stringify({ provider: 'google', idToken }),
       });
       const data = (await res.json()) as {
         user?: AuthSession['user'];
@@ -73,13 +92,22 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
         error?: string;
       };
       if (!res.ok || !data.user || !data.token) {
-        setServerError(data.error || 'Could not complete sign-in. Please try again.');
+        setServerError(data.error || 'Google ID token verification failed.');
         return;
       }
       onAuthenticated({ user: data.user, token: data.token });
       onClose();
-    } catch {
-      setServerError('Network connection error while signing in.');
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user') {
+        setServerError('Google sign-in popup was closed before completing verification.');
+      } else {
+        setServerError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to complete Google sign-in. Please continue with Email & Password.'
+        );
+      }
     } finally {
       setSubmittingProvider(null);
     }
@@ -189,7 +217,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
 
           {!emailFormOpen ? (
             <div>
-              {/* Primary Google Sign-In CTA */}
+              {/* Verified Google Identity Sign-In */}
               <button
                 type="button"
                 onClick={() => handleProviderSignIn('google')}
@@ -221,58 +249,9 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
                 </span>
               </button>
 
-              {/* Show More Options Disclosure */}
-              <div className="mt-3.5 text-center">
-                <button
-                  type="button"
-                  onClick={() => setMoreOptionsOpen((prev) => !prev)}
-                  aria-expanded={moreOptionsOpen}
-                  className="text-xs font-medium text-[#2563eb] dark:text-[#60a5fa] hover:underline inline-flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <span>{moreOptionsOpen ? 'Hide extra options' : 'Show more options'}</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform ${
-                      moreOptionsOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {moreOptionsOpen && (
-                <div className="mt-3 grid grid-cols-1 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleProviderSignIn('apple')}
-                    disabled={submittingProvider !== null}
-                    className="w-full min-h-[40px] rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 hover:border-[#94a3b8] bg-[#f8fafc] dark:bg-slate-900 text-[#0f172a] dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M16.36 1.64c0 1.14-.42 2.2-1.1 3.01-.73.86-1.93 1.52-3.09 1.43-.14-1.11.41-2.26 1.11-3.04.74-.83 2.02-1.45 3.08-1.4zm3.99 15.32c-.57 1.32-.85 1.91-1.59 3.08-1.03 1.62-2.49 3.63-4.29 3.65-1.61.02-2.02-1.04-4.2-1.03-2.18.01-2.64 1.05-4.25 1.03-1.8-.02-3.18-1.83-4.21-3.45-2.89-4.54-3.19-9.86-1.41-12.69 1.26-2 3.25-3.17 5.13-3.17 1.91 0 3.11 1.05 4.69 1.05 1.53 0 2.46-1.06 4.68-1.06 1.67 0 3.44.91 4.7 2.48-4.13 2.26-3.46 8.15.75 10.11z" />
-                    </svg>
-                    <span>Continue with Apple</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleProviderSignIn('github')}
-                    disabled={submittingProvider !== null}
-                    className="w-full min-h-[40px] rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 hover:border-[#94a3b8] bg-[#f8fafc] dark:bg-slate-900 text-[#0f172a] dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.93c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.26 5.68.42.36.79 1.07.79 2.15v3.19c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
-                    </svg>
-                    <span>Continue with GitHub</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleProviderSignIn('passkey')}
-                    disabled={submittingProvider !== null}
-                    className="w-full min-h-[40px] rounded-[9px] border border-[#cbd5e1] dark:border-slate-700 hover:border-[#94a3b8] bg-[#f8fafc] dark:bg-slate-900 text-[#0f172a] dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <KeyRound className="w-3.5 h-3.5 text-[#2563eb] dark:text-[#60a5fa]" />
-                    <span>Continue with Passkey</span>
-                  </button>
-                </div>
-              )}
+              <p className="mt-2.5 text-[11px] text-center text-[#64748b] dark:text-slate-400">
+                Google sign-in verifies a cryptographic Firebase ID token against your workspace session.
+              </p>
 
               {/* Subtle Horizontal "or" Divider */}
               <div className="flex items-center gap-3 my-5">

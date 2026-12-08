@@ -1,3 +1,4 @@
+import { formatSafeCsvCell } from './mlDatasetExporter';
 import { ScreenerFundRecord } from './screenerEngine';
 import {
   computeFundValidationScore,
@@ -207,56 +208,138 @@ export function computePortfolioRebalancePlan(params: {
   const totalPortfolioValue = sanitizedValues.reduce((s, v) => s + v, 0);
 
   let maxAbsDriftPct = 0;
-  let totalBuyAmount = 0;
-  let totalSellAmount = 0;
-  let tradesRequiredCount = 0;
 
-  const rows: RebalanceTradeRow[] = funds.map((fund, idx) => {
+  const baseRows = funds.map((fund, idx) => {
     const curVal = sanitizedValues[idx];
     const currentWeightPct =
       totalPortfolioValue > 0 ? Number(((curVal / totalPortfolioValue) * 100).toFixed(2)) : 0;
     const targetWeightPct = Number((normTargets[fund.symbol] ?? 0).toFixed(2));
-    const targetValue = Number(((totalPortfolioValue * targetWeightPct) / 100).toFixed(2));
+    const targetValue = Number(((totalPortfolioValue * normTargets[fund.symbol]) / 100).toFixed(2));
     const driftPct = Number((currentWeightPct - targetWeightPct).toFixed(2));
     const absDrift = Math.abs(driftPct);
     if (absDrift > maxAbsDriftPct) maxAbsDriftPct = absDrift;
 
     const rawDelta = Number((targetValue - curVal).toFixed(2));
+    const unitPrice = Math.max(0.01, fund.price);
+
     let action: RebalanceAction = 'HOLD';
     let tradeAmount = 0;
-
     if (totalPortfolioValue > 0 && absDrift > tolerancePct) {
       if (rawDelta > 0) {
         action = 'BUY';
         tradeAmount = rawDelta;
-        totalBuyAmount += rawDelta;
-        tradesRequiredCount += 1;
       } else if (rawDelta < 0) {
         action = 'SELL';
         tradeAmount = rawDelta;
-        totalSellAmount += Math.abs(rawDelta);
-        tradesRequiredCount += 1;
       }
     }
 
-    const unitPrice = Math.max(0.01, fund.price);
-    const estimatedUnits =
-      action === 'HOLD' ? 0 : Number((Math.abs(tradeAmount) / unitPrice).toFixed(3));
-
     return {
-      symbol: fund.symbol,
-      name: fund.name,
-      instrumentType: fund.instrumentType,
-      currency: fund.currency,
-      unitPrice,
-      currentValue: Number(curVal.toFixed(2)),
+      fund,
+      curVal,
       currentWeightPct,
       targetWeightPct,
       targetValue,
       driftPct,
-      tradeAmount,
-      estimatedUnits,
+      absDrift,
+      rawDelta,
+      unitPrice,
       action,
+      tradeAmount,
+    };
+  });
+
+  // Ensure self-financing cash conservation (totalBuyAmount === totalSellAmount) when rebalancing triggers
+  if (totalPortfolioValue > 0 && maxAbsDriftPct > tolerancePct) {
+    let buySum = baseRows.reduce((s, r) => (r.action === 'BUY' ? s + r.tradeAmount : s), 0);
+    let sellSum = baseRows.reduce((s, r) => (r.action === 'SELL' ? s + Math.abs(r.tradeAmount) : s), 0);
+
+    if (buySum > 0 && sellSum === 0) {
+      const overweight = [...baseRows]
+        .filter((r) => r.rawDelta < 0)
+        .sort((a, b) => a.rawDelta - b.rawDelta);
+      let needed = buySum;
+      for (const r of overweight) {
+        if (needed <= 0.005) break;
+        const sellAmt = Number(Math.min(Math.abs(r.rawDelta), needed).toFixed(2));
+        if (sellAmt > 0) {
+          r.action = 'SELL';
+          r.tradeAmount = -sellAmt;
+          sellSum += sellAmt;
+          needed = Number((needed - sellAmt).toFixed(2));
+        }
+      }
+    } else if (sellSum > 0 && buySum === 0) {
+      const underweight = [...baseRows]
+        .filter((r) => r.rawDelta > 0)
+        .sort((a, b) => b.rawDelta - a.rawDelta);
+      let available = sellSum;
+      for (const r of underweight) {
+        if (available <= 0.005) break;
+        const buyAmt = Number(Math.min(r.rawDelta, available).toFixed(2));
+        if (buyAmt > 0) {
+          r.action = 'BUY';
+          r.tradeAmount = buyAmt;
+          buySum += buyAmt;
+          available = Number((available - buyAmt).toFixed(2));
+        }
+      }
+    }
+
+    // Rescale BUYs to exact SELL proceeds (or vice versa) so zero cash is created or stranded
+    const buyRows = baseRows.filter((r) => r.action === 'BUY');
+    const sellRows = baseRows.filter((r) => r.action === 'SELL');
+    if (buyRows.length > 0 && sellRows.length > 0 && Math.abs(buySum - sellSum) > 0.01) {
+      const targetPool = Number(sellSum.toFixed(2));
+      const scale = buySum > 0 ? targetPool / buySum : 0;
+      let runningBuy = 0;
+      let largestBuyIdx = 0;
+      buyRows.forEach((r, idx) => {
+        if (r.tradeAmount > buyRows[largestBuyIdx].tradeAmount) largestBuyIdx = idx;
+        const scaled = Number((r.tradeAmount * scale).toFixed(2));
+        r.tradeAmount = scaled;
+        runningBuy += scaled;
+      });
+      const paiseResidual = Number((targetPool - runningBuy).toFixed(2));
+      if (Math.abs(paiseResidual) > 0) {
+        buyRows[largestBuyIdx].tradeAmount = Number(
+          Math.max(0, buyRows[largestBuyIdx].tradeAmount + paiseResidual).toFixed(2)
+        );
+      }
+    }
+  }
+
+  let totalBuyAmount = 0;
+  let totalSellAmount = 0;
+  let tradesRequiredCount = 0;
+
+  const rows: RebalanceTradeRow[] = baseRows.map((item) => {
+    if (item.action === 'BUY' && item.tradeAmount > 0) {
+      totalBuyAmount += item.tradeAmount;
+      tradesRequiredCount += 1;
+    } else if (item.action === 'SELL' && item.tradeAmount < 0) {
+      totalSellAmount += Math.abs(item.tradeAmount);
+      tradesRequiredCount += 1;
+    } else {
+      item.action = 'HOLD';
+      item.tradeAmount = 0;
+    }
+
+    return {
+      symbol: item.fund.symbol,
+      name: item.fund.name,
+      instrumentType: item.fund.instrumentType,
+      currency: item.fund.currency,
+      unitPrice: item.unitPrice,
+      currentValue: Number(item.curVal.toFixed(2)),
+      currentWeightPct: item.currentWeightPct,
+      targetWeightPct: item.targetWeightPct,
+      targetValue: item.targetValue,
+      driftPct: item.driftPct,
+      tradeAmount: item.tradeAmount,
+      estimatedUnits:
+        item.action === 'HOLD' ? 0 : Number((Math.abs(item.tradeAmount) / item.unitPrice).toFixed(3)),
+      action: item.action,
     };
   });
 
@@ -297,29 +380,23 @@ export function buildRebalanceCsv(plan: PortfolioRebalancePlan): string {
     'Trade Amount',
     'Estimated Units',
   ];
-  const esc = (v: string | number) => {
-    const s = String(v);
-    return s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const lines = [
     headers.join(','),
     ...plan.rows.map((r) =>
       [
-        r.symbol,
-        r.name,
-        r.instrumentType,
-        r.unitPrice.toFixed(2),
-        r.currentValue.toFixed(2),
-        r.currentWeightPct.toFixed(2),
-        r.targetWeightPct.toFixed(2),
-        r.targetValue.toFixed(2),
-        r.driftPct.toFixed(2),
-        r.action,
-        r.tradeAmount.toFixed(2),
-        r.estimatedUnits.toFixed(3),
-      ]
-        .map(esc)
-        .join(',')
+        formatSafeCsvCell(r.symbol, true),
+        formatSafeCsvCell(r.name, true),
+        formatSafeCsvCell(r.instrumentType, true),
+        formatSafeCsvCell(r.unitPrice.toFixed(2)),
+        formatSafeCsvCell(r.currentValue.toFixed(2)),
+        formatSafeCsvCell(r.currentWeightPct.toFixed(2)),
+        formatSafeCsvCell(r.targetWeightPct.toFixed(2)),
+        formatSafeCsvCell(r.targetValue.toFixed(2)),
+        formatSafeCsvCell(r.driftPct.toFixed(2)),
+        formatSafeCsvCell(r.action, true),
+        formatSafeCsvCell(r.tradeAmount.toFixed(2)),
+        formatSafeCsvCell(r.estimatedUnits.toFixed(3)),
+      ].join(',')
     ),
   ];
   return lines.join('\n');

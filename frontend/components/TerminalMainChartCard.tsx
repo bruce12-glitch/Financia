@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, GitCompare, Plus, X } from 'lucide-react';
 import { StockQuote } from '../types/financia';
 import { PriceAlert } from '../utils/alertEngine';
@@ -14,6 +14,7 @@ import {
   adaptNavHistoryPayload,
   buildExtendedDailySeries,
   isNavOnlyInstrument,
+  type NormalizedChartBar,
   type NormalizedChartDataset,
 } from '../utils/chartDataAdapter.ts';
 import {
@@ -91,10 +92,13 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
   transactionMarkers,
 }) => {
   const [customSecondaryQuotes, setCustomSecondaryQuotes] = useState<StockQuote[]>([]);
+  const [peerBarsBySymbol, setPeerBarsBySymbol] = useState<Record<string, NormalizedChartBar[]>>({});
   const [overlayCompareActive, setOverlayCompareActive] = useState<boolean>(false);
   const [compareInput, setCompareInput] = useState<string>('');
   const [compareError, setCompareError] = useState<string | null>(null);
   const [fetchedLiveDataset, setFetchedLiveDataset] = useState<NormalizedChartDataset | null>(null);
+  const stocksRef = useRef<StockQuote[]>(stocks);
+  stocksRef.current = stocks;
 
   const screenerMatch = useMemo(() => {
     const up = activeStock.ticker.trim().toUpperCase();
@@ -127,7 +131,7 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
     [activeStock.assetClass, activeStock.sector, screenerMatch?.instrumentType, resolvedAmfiCode]
   );
 
-  // Hydrate externally persisted comparison tickers
+  // Hydrate externally persisted comparison tickers without resetting on every 3.5s price tick
   useEffect(() => {
     if (!comparisonTickers) return;
     const desired = comparisonTickers.map((t) => t.toUpperCase()).slice(0, MAX_SECONDARY_TICKERS);
@@ -140,10 +144,10 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
           (f) => f.symbol.toUpperCase() === sym || f.id.toUpperCase() === sym
         );
         if (screenerHit) return buildTerminalQuoteFromScreenerFund(screenerHit);
-        return synthesizeCustomTickerReport(sym, stocks);
+        return synthesizeCustomTickerReport(sym, stocksRef.current);
       });
     });
-  }, [comparisonTickers, stocks]);
+  }, [comparisonTickers]);
 
   // Direct live dataset from parent analytics payload when already fetched (zero extra round-trip)
   const analyticsDataset = useMemo<NormalizedChartDataset | null>(() => {
@@ -214,6 +218,41 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
       });
   }, [customSecondaryQuotes, stocks, activeStock.ticker]);
 
+  // Hydrate real AMFI NAV history for peer overlay series when comparing funds
+  useEffect(() => {
+    if (!overlayCompareActive || activeSecondaryStocks.length === 0) return;
+    let cancelled = false;
+    for (const peer of activeSecondaryStocks) {
+      const symUpper = peer.ticker.trim().toUpperCase();
+      if (peerBarsBySymbol[symUpper]) continue;
+      const peerMatch = SCREENER_FUNDS.find(
+        (f) => f.symbol.toUpperCase() === symUpper || f.id.toUpperCase() === symUpper
+      );
+      const amfiCode =
+        peerMatch?.amfiCode || (/^\d{5,7}$/.test(symUpper) ? symUpper : undefined);
+      if (!amfiCode) continue;
+
+      fetch(`/api/v1/funds/${encodeURIComponent(amfiCode)}/analytics`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((payload) => {
+          if (cancelled || !payload) return;
+          const adapted = adaptNavHistoryPayload({ history: payload.navHistory });
+          if (adapted.bars.length >= 10) {
+            setPeerBarsBySymbol((prev) => ({
+              ...prev,
+              [symUpper]: adapted.bars,
+            }));
+          }
+        })
+        .catch(() => {
+          // Retain baseline curve silently
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [overlayCompareActive, activeSecondaryStocks, peerBarsBySymbol]);
+
   const isComparing = overlayCompareActive && activeSecondaryStocks.length > 0;
 
   const fallbackDataset = useMemo(
@@ -234,8 +273,10 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
       bars: primaryDataset.bars,
     };
     const peerEntries = activeSecondaryStocks.map((peer, idx) => {
+      const peerSym = peer.ticker.toUpperCase();
+      const hydratedPeerBars = peerBarsBySymbol[peerSym];
       const peerScreener = SCREENER_FUNDS.find(
-        (f) => f.symbol.toUpperCase() === peer.ticker.toUpperCase()
+        (f) => f.symbol.toUpperCase() === peerSym
       );
       const peerNavOnly = isNavOnlyInstrument({
         assetClass: peer.assetClass,
@@ -246,11 +287,14 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
         symbol: peer.ticker,
         name: peer.name,
         color: COMPARE_COLORS[(idx + 1) % COMPARE_COLORS.length],
-        bars: buildQuoteDataset(peer, peerNavOnly).bars,
+        bars:
+          hydratedPeerBars && hydratedPeerBars.length >= 10
+            ? hydratedPeerBars
+            : buildQuoteDataset(peer, peerNavOnly).bars,
       };
     });
     return [primaryEntry, ...peerEntries].slice(0, 4);
-  }, [isComparing, activeStock.ticker, activeStock.name, primaryDataset.bars, activeSecondaryStocks]);
+  }, [isComparing, activeStock.ticker, activeStock.name, primaryDataset.bars, activeSecondaryStocks, peerBarsBySymbol]);
 
   const quickCompareOptions = useMemo(() => {
     const taken = new Set<string>([

@@ -30,7 +30,8 @@ test('computeSeasonalityMatrix calculates exact monthly returns, compounded year
     { date: '2024-01-31', close: 110 }, // Jan 2024: +10%
     { date: '2024-02-29', close: 99 },  // Feb 2024: -10% vs Jan end (110 -> 99)
     { date: '2024-03-28', close: 118.8 }, // Mar 2024: +20% vs Feb end (99 -> 118.8)
-    { date: '2025-01-31', close: 130.68 }, // Jan 2025: +10% vs Mar 2024 prev end
+    { date: '2025-01-02', close: 118.8 }, // First trading bar of Jan 2025 (no multi-month gap chaining)
+    { date: '2025-01-31', close: 130.68 }, // Jan 2025: +10% (118.8 -> 130.68)
     { date: '2025-02-28', close: 124.146 }, // Feb 2025: -5% vs Jan 2025 end
   ]);
 

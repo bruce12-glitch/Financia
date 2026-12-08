@@ -139,7 +139,7 @@ test('parseMfnavFundDetail parses ISIN/scheme analytics, AUM in Cr, 3Y CAGR & Sh
     debtBase
   );
   assert.ok(parsed);
-  assert.equal(parsed.price, 6496.14);
+  assert.equal(parsed.price, 6496.1372);
   assert.equal(parsed.assetClass, 'Debt Fund');
   assert.equal(parsed.sector, 'Debt Funds');
   assert.equal(parsed.currencyUnit, 'INR');
@@ -218,4 +218,40 @@ test('parseFmpQuoteAndHistory and parseFmpTreasuryRates parse FMP Stable endpoin
   assert.equal(curve.tenors.length, 4);
   assert.equal(curve.tenors[2].label, '10Y');
   assert.equal(curve.tenors[2].yieldPct, 4.35);
+});
+
+test('parseAmfiMfNav sorts canonical ISO dates with 4dp NAVs and parseMfnavFundDetail guards -100% pct change', () => {
+  const baseFund = INITIAL_STOCKS[0];
+  const parsedAmfi = parseAmfiMfNav(
+    {
+      meta: { scheme_code: 122639, scheme_name: 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth' },
+      data: [
+        { date: '28-12-2025', nav: '84.1234' },
+        { date: '02-01-2026', nav: '85.2345' },
+        { date: '31-12-2025', nav: '84.6789' },
+      ],
+    },
+    baseFund
+  );
+  assert.ok(parsedAmfi);
+  assert.equal(parsedAmfi.price, 85.2345);
+  assert.equal(parsedAmfi.change, 0.5556);
+  const amfiPts = parsedAmfi.report.financial_charts.stock_price_4m;
+  assert.equal(amfiPts[0].price, 84.1234);
+  assert.equal(amfiPts[amfiPts.length - 1].price, 85.2345);
+
+  const parsedDetail = parseMfnavFundDetail(
+    {
+      scheme_code: 100641,
+      scheme_name: 'SBI Magnum Gilt Direct Growth',
+      category: 'Debt Scheme',
+      latest_nav: 65.4321,
+      latest_day_change_pct: -100,
+    },
+    { data: [{ nav_date: '2026-01-02', nav: 65.4321 }] },
+    baseFund
+  );
+  assert.ok(parsedDetail);
+  assert.equal(parsedDetail.price, 65.4321);
+  assert.equal(Number.isFinite(parsedDetail.change), true);
 });

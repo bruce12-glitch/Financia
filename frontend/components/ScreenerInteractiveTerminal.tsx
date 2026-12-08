@@ -112,16 +112,16 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
       className="space-y-5"
     >
       {/* Interactive Multi-Instrument Header & Basket Aggregation Control Bar */}
-      <div className="rounded-[14px] bg-white border border-[#e2e8f0] overflow-hidden shadow-xs">
-        <div className="px-5 py-4 border-b border-[#e2e8f0] bg-[#f8fafc] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="rounded-[14px] bg-white dark:bg-[#0b1220] text-[#0f172a] dark:text-slate-100 border border-[#e2e8f0] dark:border-slate-800 overflow-hidden shadow-xs">
+        <div className="px-5 py-4 border-b border-[#e2e8f0] dark:border-slate-800 bg-[#f8fafc] dark:bg-slate-900/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#2563eb] font-semibold">
+            <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-[#2563eb] dark:text-blue-400 font-semibold">
               Interactive Screener Terminal · Multi-Instrument Aggregation &amp; Bulk Data
             </div>
-            <h3 className="text-lg font-display font-bold text-[#0f172a] mt-0.5">
+            <h3 className="text-lg font-display font-bold text-[#0f172a] dark:text-white mt-0.5">
               Live Multi-Asset Terminal Workspace ({activeBasketFunds.length} Selected · {allFunds.length} Universe)
             </h3>
-            <p className="text-xs text-[#64748b] mt-0.5">
+            <p className="text-xs text-[#64748b] dark:text-slate-400 mt-0.5">
               Aggregate real-time risk/return stats across selected ETFs &amp; Mutual Funds, compare head-to-head, inspect bulk datasets, or model custom % allocations.
             </p>
           </div>
@@ -137,7 +137,7 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                     activeBasketFunds.slice(1, 4).map((f) => f.symbol)
                   )
                 }
-                className="h-9 px-3.5 rounded-[8px] bg-[#0f172a] hover:bg-[#1e293b] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-3.5 rounded-[8px] bg-[#0f172a] dark:bg-[#2563eb] hover:bg-[#1e293b] dark:hover:bg-[#1d4ed8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <span>Open Basket in Top Chart Terminal</span>
                 <ArrowUpRight className="w-3.5 h-3.5 text-[#38bdf8]" />
@@ -147,7 +147,7 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
         </div>
 
         {/* Active Basket Chips + Add Instrument Dropdown */}
-        <div className="px-5 py-3.5 border-b border-[#e2e8f0] bg-white flex flex-wrap items-center justify-between gap-3">
+        <div className="px-5 py-3.5 border-b border-[#e2e8f0] dark:border-slate-800 bg-white dark:bg-[#0b1220] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {activeBasketFunds.map((fund, idx) => (
               <div
@@ -155,8 +155,8 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                 data-testid={`screener-terminal-chip-${fund.symbol}`}
                 className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-[8px] border text-xs ${
                   idx === 0
-                    ? 'bg-[#eff6ff] border-[#93c5fd] text-[#0f172a]'
-                    : 'bg-[#f8fafc] border-[#cbd5e1] text-[#0f172a]'
+                    ? 'bg-[#eff6ff] dark:bg-blue-950/50 border-[#93c5fd] dark:border-blue-800 text-[#0f172a] dark:text-slate-100'
+                    : 'bg-[#f8fafc] dark:bg-slate-900 border-[#cbd5e1] dark:border-slate-700 text-[#0f172a] dark:text-slate-100'
                 }`}
               >
                 <span
@@ -166,12 +166,12 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                 <button
                   type="button"
                   onClick={() => onInspectDossier(fund.symbol)}
-                  className="font-mono font-bold hover:text-[#2563eb] cursor-pointer"
+                  className="font-mono font-bold hover:text-[#2563eb] dark:hover:text-blue-400 cursor-pointer"
                   title={`Inspect ${fund.name} full dossier`}
                 >
                   {fund.symbol}
                 </button>
-                <span className="text-[10.5px] font-mono text-[#64748b]">
+                <span className="text-[10.5px] font-mono text-[#64748b] dark:text-slate-400">
                   {fund.instrumentType === 'Mutual Fund' ? 'MF' : 'ETF'}
                 </span>
                 <DataHealthBadge compact status="verified_live" />
@@ -180,7 +180,7 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                     type="button"
                     onClick={() => handleToggleBasketSymbol(fund.symbol)}
                     aria-label={`Remove ${fund.symbol} from terminal basket`}
-                    className="text-[#94a3b8] hover:text-[#dc2626] cursor-pointer"
+                    className="text-[#94a3b8] hover:text-[#dc2626] dark:hover:text-rose-400 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -190,13 +190,13 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
 
             {activeBasketFunds.length < 6 && (
               <div className="inline-flex items-center gap-1">
-                <Plus className="w-3.5 h-3.5 text-[#2563eb]" />
+                <Plus className="w-3.5 h-3.5 text-[#2563eb] dark:text-blue-400" />
                 <select
                   aria-label="Add instrument to screener terminal basket"
                   data-testid="screener-terminal-add-select"
                   value={addSymbol}
                   onChange={(e) => handleAddBasketSymbol(e.target.value)}
-                  className="h-8 rounded-[8px] border border-[#cbd5e1] bg-white px-2.5 text-xs text-[#0f172a] focus:outline-none focus:border-[#2563eb] cursor-pointer"
+                  className="h-8 rounded-[8px] border border-[#cbd5e1] dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs text-[#0f172a] dark:text-slate-100 focus:outline-none focus:border-[#2563eb] cursor-pointer"
                 >
                   <option value="">Add instrument ({activeBasketFunds.length}/6)...</option>
                   {availableToAdd.map((f) => (
@@ -213,7 +213,7 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
           <div
             role="tablist"
             aria-label="Screener terminal views"
-            className="inline-flex items-center p-1 rounded-[9px] bg-[#f1f5f9] border border-[#e2e8f0]"
+            className="inline-flex items-center p-1 rounded-[9px] bg-[#f1f5f9] dark:bg-slate-900 border border-[#e2e8f0] dark:border-slate-800"
           >
             {(
               [
@@ -236,7 +236,7 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                   className={`px-3 py-1.5 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#2563eb] text-white'
-                      : 'text-[#475569] hover:text-[#0f172a]'
+                      : 'text-[#475569] dark:text-slate-300 hover:text-[#0f172a] dark:hover:text-white'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -250,64 +250,64 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
         {/* Live Multi-Instrument Aggregated KPI Strip */}
         <div
           data-testid="screener-terminal-aggregation-strip"
-          className="px-5 py-4 bg-[#f8fafc]/70 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3"
+          className="px-5 py-4 bg-[#f8fafc]/70 dark:bg-slate-900/60 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3"
         >
-          <div className="rounded-[9px] border border-[#e2e8f0] bg-white p-3">
-            <div className="text-[10px] font-mono uppercase text-[#64748b]">Combined Scale</div>
-            <div className="text-base font-mono font-bold text-[#0f172a] tabular-nums mt-0.5">
+          <div className="rounded-[9px] border border-[#e2e8f0] dark:border-slate-800 bg-white dark:bg-slate-900/70 p-3">
+            <div className="text-[10px] font-mono uppercase text-[#64748b] dark:text-slate-400">Combined Scale</div>
+            <div className="text-base font-mono font-bold text-[#0f172a] dark:text-slate-100 tabular-nums mt-0.5">
               ${aggregated.combinedAumUsdB.toFixed(1)}B
             </div>
-            <div className="text-[10.5px] font-mono text-[#64748b]">
+            <div className="text-[10.5px] font-mono text-[#64748b] dark:text-slate-400">
               {aggregated.etfCount} ETF · {aggregated.mfCount} MF
             </div>
           </div>
 
-          <div className="rounded-[9px] border border-[#e2e8f0] bg-white p-3">
-            <div className="text-[10px] font-mono uppercase text-[#64748b]">Avg 1Y / 3Y Return</div>
-            <div className="text-base font-mono font-bold text-[#059669] tabular-nums mt-0.5">
+          <div className="rounded-[9px] border border-[#e2e8f0] dark:border-slate-800 bg-white dark:bg-slate-900/70 p-3">
+            <div className="text-[10px] font-mono uppercase text-[#64748b] dark:text-slate-400">Avg 1Y / 3Y Return</div>
+            <div className="text-base font-mono font-bold text-[#059669] dark:text-emerald-400 tabular-nums mt-0.5">
               +{aggregated.avgReturn1YPct.toFixed(1)}%
             </div>
-            <div className="text-[10.5px] font-mono text-[#64748b]">
+            <div className="text-[10.5px] font-mono text-[#64748b] dark:text-slate-400">
               3Y Avg +{aggregated.avgAnnualReturn3YPct.toFixed(1)}%/yr
             </div>
           </div>
 
-          <div className="rounded-[9px] border border-[#e2e8f0] bg-white p-3">
-            <div className="text-[10px] font-mono uppercase text-[#64748b]">Avg Risk Ratios</div>
-            <div className="text-base font-mono font-bold text-[#0f172a] tabular-nums mt-0.5">
+          <div className="rounded-[9px] border border-[#e2e8f0] dark:border-slate-800 bg-white dark:bg-slate-900/70 p-3">
+            <div className="text-[10px] font-mono uppercase text-[#64748b] dark:text-slate-400">Avg Risk Ratios</div>
+            <div className="text-base font-mono font-bold text-[#0f172a] dark:text-slate-100 tabular-nums mt-0.5">
               {aggregated.avgSharpe3Y.toFixed(2)} Sharpe
             </div>
-            <div className="text-[10.5px] font-mono text-[#64748b]">
+            <div className="text-[10.5px] font-mono text-[#64748b] dark:text-slate-400">
               Sort {aggregated.avgSortino3Y.toFixed(2)} · Trey {aggregated.avgTreynor3Y.toFixed(1)}
             </div>
           </div>
 
-          <div className="rounded-[9px] border border-[#fecaca] bg-[#fef2f2]/50 p-3">
-            <div className="text-[10px] font-mono uppercase text-[#991b1b]">Avg 1M VaR (95%)</div>
-            <div className="text-base font-mono font-bold text-[#dc2626] tabular-nums mt-0.5">
+          <div className="rounded-[9px] border border-[#fecaca] dark:border-rose-800/70 bg-[#fef2f2]/50 dark:bg-rose-950/25 p-3">
+            <div className="text-[10px] font-mono uppercase text-[#991b1b] dark:text-rose-400">Avg 1M VaR (95%)</div>
+            <div className="text-base font-mono font-bold text-[#dc2626] dark:text-rose-400 tabular-nums mt-0.5">
               {aggregated.avgVar95MonthlyPct.toFixed(2)}%
             </div>
-            <div className="text-[10.5px] font-mono text-[#64748b]">
+            <div className="text-[10.5px] font-mono text-[#64748b] dark:text-slate-400">
               Basket tail exposure
             </div>
           </div>
 
-          <div className="rounded-[9px] border border-[#e2e8f0] bg-white p-3">
-            <div className="text-[10px] font-mono uppercase text-[#64748b]">Avg 3Y Max DD</div>
-            <div className="text-base font-mono font-bold text-[#dc2626] tabular-nums mt-0.5">
+          <div className="rounded-[9px] border border-[#e2e8f0] dark:border-slate-800 bg-white dark:bg-slate-900/70 p-3">
+            <div className="text-[10px] font-mono uppercase text-[#64748b] dark:text-slate-400">Avg 3Y Max DD</div>
+            <div className="text-base font-mono font-bold text-[#dc2626] dark:text-rose-400 tabular-nums mt-0.5">
               {aggregated.avgMaxDrawdown3YPct.toFixed(1)}%
             </div>
-            <div className="text-[10.5px] font-mono text-[#64748b]">
+            <div className="text-[10.5px] font-mono text-[#64748b] dark:text-slate-400">
               Calmar {aggregated.avgCalmarRatio.toFixed(2)}
             </div>
           </div>
 
-          <div className="rounded-[9px] border border-[#bfdbfe] bg-[#eff6ff]/60 p-3">
-            <div className="text-[10px] font-mono uppercase text-[#1d4ed8]">Avg TER &amp; Score</div>
-            <div className="text-base font-mono font-bold text-[#1d4ed8] tabular-nums mt-0.5">
+          <div className="rounded-[9px] border border-[#bfdbfe] dark:border-blue-800/70 bg-[#eff6ff]/60 dark:bg-blue-950/25 p-3">
+            <div className="text-[10px] font-mono uppercase text-[#1d4ed8] dark:text-blue-400">Avg TER &amp; Score</div>
+            <div className="text-base font-mono font-bold text-[#1d4ed8] dark:text-blue-400 tabular-nums mt-0.5">
               {aggregated.avgExpenseRatioPct.toFixed(2)}% TER
             </div>
-            <div className="text-[10.5px] font-mono text-[#475569]">
+            <div className="text-[10.5px] font-mono text-[#475569] dark:text-slate-300">
               Validation {aggregated.avgValidationScore}/100
             </div>
           </div>
@@ -318,20 +318,20 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
       {activeSubTab === 'compare' && (
         <div className="space-y-5">
           {/* Interactive Normalized Multi-Asset Historical Chart */}
-          <div className="rounded-[14px] bg-white border border-[#e2e8f0] p-5 shadow-xs">
+          <div className="rounded-[14px] bg-white dark:bg-[#0b1220] border border-[#e2e8f0] dark:border-slate-800 p-5 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
-                <div className="flex items-center gap-1.5 text-sm font-display font-bold text-[#0f172a]">
-                  <Activity className="w-4 h-4 text-[#2563eb]" />
+                <div className="flex items-center gap-1.5 text-sm font-display font-bold text-[#0f172a] dark:text-slate-100">
+                  <Activity className="w-4 h-4 text-[#2563eb] dark:text-blue-400" />
                   <span>
                     Aggregated Multi-Instrument Performance Comparison (Base = 100 · {normalizedReplay.monthsCount}M History)
                   </span>
                 </div>
-                <p className="text-xs text-[#64748b] mt-0.5">
+                <p className="text-xs text-[#64748b] dark:text-slate-400 mt-0.5">
                   Rebased historical monthly curves for every selected fund alongside the aggregated equal-weight basket composite
                 </p>
               </div>
-              <span className="text-xs font-mono font-semibold text-[#047857] bg-[#ecfdf5] border border-[#a7f3d0] px-2.5 py-1 rounded-[7px] tabular-nums">
+              <span className="text-xs font-mono font-semibold text-[#047857] dark:text-emerald-400 bg-[#ecfdf5] dark:bg-emerald-950/40 border border-[#a7f3d0] dark:border-emerald-800/70 px-2.5 py-1 rounded-[7px] tabular-nums">
                 Composite Realized: {normalizedReplay.realizedTotalReturnPct >= 0 ? '+' : ''}
                 {normalizedReplay.realizedTotalReturnPct.toFixed(1)}%
               </span>
@@ -339,7 +339,7 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
 
             <div
               data-testid="screener-terminal-multi-chart"
-              className="h-[290px] w-full bg-[#f8fafc]/40 rounded-[10px] border border-[#e2e8f0] p-2"
+              className="h-[290px] w-full bg-[#f8fafc]/40 dark:bg-slate-900/40 rounded-[10px] border border-[#e2e8f0] dark:border-slate-800 p-2"
             >
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart
@@ -442,26 +442,26 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
           />
 
           {sqlResult && (
-            <div className="rounded-[12px] bg-white border border-[#e2e8f0] overflow-hidden">
-              <div className="px-4 py-2.5 bg-[#f8fafc] border-b border-[#e2e8f0] flex items-center justify-between text-xs">
-                <span className="font-semibold text-[#0f172a] tabular-nums">
+            <div className="rounded-[12px] bg-white dark:bg-[#0b1220] border border-[#e2e8f0] dark:border-slate-800 overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#f8fafc] dark:bg-slate-900/70 border-b border-[#e2e8f0] dark:border-slate-800 flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#0f172a] dark:text-slate-100 tabular-nums">
                   SQLite Results ({sqlResult.totalCount.toLocaleString('en-IN')} matched · showing {sqlResult.items.length})
                 </span>
-                <span className="font-mono text-[11px] text-[#64748b]">
+                <span className="font-mono text-[11px] text-[#64748b] dark:text-slate-400">
                   {sqlResult.appliedHygieneFilter === 'verified_and_stale'
                     ? 'Verified + Stale NAVs'
                     : 'Verified Live NAVs Only'}
                 </span>
               </div>
               {sqlResult.items.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[#64748b]">
+                <div className="p-6 text-center text-xs text-[#64748b] dark:text-slate-400">
                   No schemes matched the current rule tree.
                 </div>
               ) : (
                 <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-[#e2e8f0] text-[10.5px] font-mono uppercase text-[#64748b] bg-white sticky top-0">
+                      <tr className="border-b border-[#e2e8f0] dark:border-slate-800 text-[10.5px] font-mono uppercase text-[#64748b] dark:text-slate-400 bg-white dark:bg-[#0b1220] sticky top-0">
                         <th className="py-2 pl-4 pr-2">Scheme</th>
                         <th className="py-2 px-2">Health</th>
                         <th className="py-2 px-2 text-right">NAV</th>
@@ -470,14 +470,14 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                         <th className="py-2 pl-2 pr-4 text-right">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f1f5f9] text-xs">
+                    <tbody className="divide-y divide-[#f1f5f9] dark:divide-slate-800 text-xs">
                       {sqlResult.items.map((row) => (
-                        <tr key={row.scheme_code} className="hover:bg-[#f8fafc]">
+                        <tr key={row.scheme_code} className="hover:bg-[#f8fafc] dark:hover:bg-slate-900/50">
                           <td className="py-2.5 pl-4 pr-2">
-                            <div className="font-semibold text-[#0f172a] truncate max-w-[300px]">
+                            <div className="font-semibold text-[#0f172a] dark:text-slate-100 truncate max-w-[300px]">
                               {row.scheme_name}
                             </div>
-                            <div className="text-[10.5px] font-mono text-[#64748b]">
+                            <div className="text-[10.5px] font-mono text-[#64748b] dark:text-slate-400">
                               #{row.scheme_code} · {row.sub_category || row.asset_class} · {row.amc}
                             </div>
                           </td>
@@ -490,7 +490,7 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                               businessDaysStale={row.business_days_stale}
                             />
                           </td>
-                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[#0f172a] whitespace-nowrap">
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[#0f172a] dark:text-slate-100 whitespace-nowrap">
                             ₹{Number(row.nav || 0).toFixed(2)}
                           </td>
                           <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
@@ -498,14 +498,14 @@ export const ScreenerInteractiveTerminal: React.FC<ScreenerInteractiveTerminalPr
                               ? `${row.cagr_3y >= 0 ? '+' : ''}${row.cagr_3y.toFixed(1)}%`
                               : '—'}
                           </td>
-                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[#475569] whitespace-nowrap">
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[#475569] dark:text-slate-300 whitespace-nowrap">
                             {typeof row.ter_direct === 'number' ? `${row.ter_direct.toFixed(2)}%` : '—'}
                           </td>
                           <td className="py-2.5 pl-2 pr-4 text-right whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => onInspectDossier(row.scheme_code)}
-                              className="h-7 px-2.5 rounded-[6px] border border-[#cbd5e1] bg-white hover:border-[#2563eb] hover:text-[#2563eb] text-[11px] font-semibold text-[#334155] cursor-pointer"
+                              className="h-7 px-2.5 rounded-[6px] border border-[#cbd5e1] dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#2563eb] hover:text-[#2563eb] dark:hover:text-blue-400 text-[11px] font-semibold text-[#334155] dark:text-slate-200 cursor-pointer"
                             >
                               Inspect
                             </button>

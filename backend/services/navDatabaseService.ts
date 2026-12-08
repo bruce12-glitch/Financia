@@ -397,8 +397,8 @@ export class NavDatabaseService {
 
   public listSchemes(limit = 50, offset = 0): NavMasterSchemeSummary[] {
     if (!this.db || !this.hasNavMasterTable()) return [];
-    const safeLimit = Math.min(250, Math.max(1, Math.floor(limit)));
-    const safeOffset = Math.max(0, Math.floor(offset));
+    const safeLimit = Number.isFinite(limit) ? Math.min(250, Math.max(1, Math.floor(limit))) : 50;
+    const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
 
     const rows = this.db
       .prepare(
@@ -423,6 +423,7 @@ export class NavDatabaseService {
          FROM agg a
          JOIN nav_master n
            ON n.scheme_code = a.scheme_code AND n.date = a.latest_date
+         GROUP BY n.scheme_code
          ORDER BY n.scheme_code ASC
          LIMIT ? OFFSET ?`
       )
@@ -438,8 +439,9 @@ export class NavDatabaseService {
       return this.listSchemes(limit, 0);
     }
 
-    const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));
-    const likePattern = `%${trimmed.toLowerCase()}%`;
+    const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 25;
+    const escaped = trimmed.toLowerCase().replace(/[\\%_]/g, (ch) => `\\${ch}`);
+    const likePattern = `%${escaped}%`;
     const numericCode = /^\d+$/.test(trimmed) ? Number(trimmed) : -1;
 
     const rows = this.db
@@ -448,8 +450,8 @@ export class NavDatabaseService {
            SELECT DISTINCT scheme_code
            FROM nav_master
            WHERE scheme_code = ?
-              OR LOWER(scheme_name) LIKE ?
-              OR LOWER(COALESCE(isin, '')) LIKE ?
+              OR LOWER(scheme_name) LIKE ? ESCAPE '\\'
+              OR LOWER(COALESCE(isin, '')) LIKE ? ESCAPE '\\'
          ),
          agg AS (
            SELECT
@@ -473,6 +475,7 @@ export class NavDatabaseService {
          FROM agg a
          JOIN nav_master n
            ON n.scheme_code = a.scheme_code AND n.date = a.latest_date
+         GROUP BY n.scheme_code
          ORDER BY
            CASE WHEN n.scheme_code = ? THEN 0 ELSE 1 END,
            n.scheme_code ASC
@@ -585,8 +588,12 @@ export class NavDatabaseService {
     });
 
     const descending = [...filteredAsc].reverse();
-    const page = Math.max(1, Math.floor(options.page || 1));
-    const pageSize = Math.min(500, Math.max(1, Math.floor(options.pageSize || 30)));
+    const rawPage = Number(options.page ?? 1);
+    const rawPageSize = Number(options.pageSize ?? 30);
+    const page = Number.isFinite(rawPage) ? Math.max(1, Math.floor(rawPage)) : 1;
+    const pageSize = Number.isFinite(rawPageSize)
+      ? Math.min(2000, Math.max(1, Math.floor(rawPageSize)))
+      : 30;
     const startIdx = (page - 1) * pageSize;
     const paged = descending.slice(startIdx, startIdx + pageSize);
     const meta = allRows[allRows.length - 1];

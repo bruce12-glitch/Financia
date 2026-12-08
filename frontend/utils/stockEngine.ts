@@ -1,6 +1,24 @@
 import { PricePoint, ReportData, StockQuote } from '../types/financia';
 
 /**
+ * Validates external resource URLs so only explicit http(s) links are rendered in href attributes.
+ */
+export function toSafeHttpUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Calculates Simple Moving Average (SMA) for a given array of numeric prices.
  * Returns null for indices where fewer than `period` data points exist.
  */
@@ -81,16 +99,22 @@ export function calculateRSI(prices: number[], period = 14): number {
   if (prices.length < 2) return 50;
   let gains = 0;
   let losses = 0;
+  let count = 0;
   const lookback = Math.min(prices.length - 1, period);
+  if (lookback <= 0) return 50;
 
   for (let i = prices.length - lookback; i < prices.length; i++) {
+    if (!Number.isFinite(prices[i]) || !Number.isFinite(prices[i - 1])) continue;
     const delta = prices[i] - prices[i - 1];
     if (delta >= 0) gains += delta;
     else losses += Math.abs(delta);
+    count += 1;
   }
 
-  const avgGain = gains / lookback;
-  const avgLoss = losses / lookback;
+  if (count === 0) return 50;
+  const avgGain = gains / count;
+  const avgLoss = losses / count;
+  if (avgGain === 0 && avgLoss === 0) return 50;
   if (avgLoss === 0) return 100;
   const rs = avgGain / avgLoss;
   return Number((100 - 100 / (1 + rs)).toFixed(1));

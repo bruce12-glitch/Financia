@@ -412,6 +412,7 @@ export function evaluatePortfolioLedger(
       unitsRemaining: Decimal;
       nav: Decimal;
       amountInr: Decimal;
+      costBasisRemainingDec: Decimal;
     }
 
     const lots: MutableLot[] = [];
@@ -424,7 +425,7 @@ export function evaluatePortfolioLedger(
 
     for (const tx of schemeTxs) {
       schemeName = tx.schemeName || schemeName;
-      assetClass = tx.assetClass || assetClass;
+      if (tx.assetClass) assetClass = tx.assetClass;
       const txUnits = new FinDecimal(tx.units).toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN);
       const txNav = new FinDecimal(tx.nav).toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN);
       const txAmount = new FinDecimal(tx.amountInr).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
@@ -436,13 +437,14 @@ export function evaluatePortfolioLedger(
           txId: tx.id,
           schemeCode,
           schemeName,
-          assetClass,
+          assetClass: tx.assetClass || assetClass,
           txType: tx.type,
           date: tx.date,
           unitsOriginal: txUnits,
           unitsRemaining: txUnits,
           nav: txNav,
           amountInr: txAmount,
+          costBasisRemainingDec: txAmount,
         });
       } else {
         // Redemption: verify total held units as of tx.date >= txUnits
@@ -470,24 +472,53 @@ export function evaluatePortfolioLedger(
           };
         }
 
-        let remainingToRedeem = Decimal.min(txUnits, heldNow);
+        const totalUnitsToRedeem = Decimal.min(txUnits, heldNow);
+        let remainingToRedeem = totalUnitsToRedeem;
+        let remainingProceeds =
+          txUnits.gt(0) && totalUnitsToRedeem.lt(txUnits)
+            ? txAmount.times(totalUnitsToRedeem).div(txUnits).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+            : txAmount;
+
         for (const lot of lots) {
           if (remainingToRedeem.lte(0)) break;
           if (lot.unitsRemaining.lte(0)) continue;
 
-          const consumed = Decimal.min(lot.unitsRemaining, remainingToRedeem).toDecimalPlaces(
+          const lotUnitsBefore = lot.unitsRemaining;
+          const consumed = Decimal.min(lotUnitsBefore, remainingToRedeem).toDecimalPlaces(
             4,
             Decimal.ROUND_HALF_EVEN
           );
-          lot.unitsRemaining = lot.unitsRemaining
+          const isFullLotExhausted = consumed.eq(lotUnitsBefore);
+          const isFinalSlice = consumed.eq(remainingToRedeem);
+
+          const costBasis = isFullLotExhausted
+            ? lot.costBasisRemainingDec
+            : lot.costBasisRemainingDec
+                .times(consumed)
+                .div(lotUnitsBefore)
+                .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+          lot.costBasisRemainingDec = Decimal.max(
+            new FinDecimal(0),
+            lot.costBasisRemainingDec.minus(costBasis)
+          ).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+
+          lot.unitsRemaining = lotUnitsBefore
             .minus(consumed)
             .toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN);
           remainingToRedeem = remainingToRedeem
             .minus(consumed)
             .toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN);
 
-          const costBasis = consumed.times(lot.nav).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-          const proceeds = consumed.times(txNav).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+          const proceeds = isFinalSlice
+            ? remainingProceeds
+            : totalUnitsToRedeem.gt(0)
+              ? txAmount.times(consumed).div(totalUnitsToRedeem).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+              : consumed.times(txNav).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+          remainingProceeds = Decimal.max(
+            new FinDecimal(0),
+            remainingProceeds.minus(proceeds)
+          ).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+
           const pnl = proceeds.minus(costBasis).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
           schemeRealizedDec = schemeRealizedDec.plus(pnl);
 
@@ -514,9 +545,7 @@ export function evaluatePortfolioLedger(
     const openLots: FifoLot[] = lots
       .filter((l) => l.unitsRemaining.gt(0))
       .map((l) => {
-        const remCost = l.unitsRemaining
-          .times(l.nav)
-          .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+        const remCost = l.costBasisRemainingDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
         return {
           lotId: l.lotId,
           txId: l.txId,
@@ -539,7 +568,7 @@ export function evaluatePortfolioLedger(
     ).toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN);
 
     const investedCostDec = openLots.reduce(
-      (acc, l) => acc.plus(new FinDecimal(l.unitsRemaining).times(new FinDecimal(l.nav))),
+      (acc, l) => acc.plus(new FinDecimal(l.costBasisRemainingInr)),
       new FinDecimal(0)
     ).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
 

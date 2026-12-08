@@ -93,9 +93,12 @@ export class CasPdfPasswordError extends Error {
 }
 
 export class CasPdfFormatError extends Error {
-  public readonly code: 'INVALID_PDF' | 'FILE_TOO_LARGE' | 'NO_TEXT_CONTENT';
+  public readonly code: 'INVALID_PDF' | 'FILE_TOO_LARGE' | 'NO_TEXT_CONTENT' | 'TOO_MANY_PAGES';
 
-  constructor(code: 'INVALID_PDF' | 'FILE_TOO_LARGE' | 'NO_TEXT_CONTENT', message: string) {
+  constructor(
+    code: 'INVALID_PDF' | 'FILE_TOO_LARGE' | 'NO_TEXT_CONTENT' | 'TOO_MANY_PAGES',
+    message: string
+  ) {
     super(message);
     this.name = 'CasPdfFormatError';
     this.code = code;
@@ -239,6 +242,21 @@ export function maskIdentifier(rawId: string): string {
   const clean = rawId.replace(/\s+/g, '').trim();
   if (clean.length <= 4) return '****';
   return `${'*'.repeat(Math.min(8, clean.length - 4))}${clean.slice(-4)}`;
+}
+
+export function maskPersonName(rawName: string): string {
+  const parts = rawName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '****';
+  return parts
+    .map((p) => (p.length <= 1 ? '*' : `${p[0]}${'*'.repeat(Math.min(5, p.length - 1))}`))
+    .join(' ');
+}
+
+export function sanitizeWarningLine(rawLine: string): string {
+  return rawLine
+    .slice(0, 120)
+    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/gi, '[PAN-REDACTED]')
+    .replace(/\b\d{6,16}\b/g, (m) => `${'*'.repeat(Math.max(4, m.length - 4))}${m.slice(-4)}`);
 }
 
 /**
@@ -669,6 +687,19 @@ export async function extractPdfPagesFromBuffer(
     );
   }
 
+  const MAX_CAS_PAGES = 100;
+  if (pdfDoc.numPages > MAX_CAS_PAGES) {
+    try {
+      await loadingTask.destroy();
+    } catch {
+      // ignore
+    }
+    throw new CasPdfFormatError(
+      'TOO_MANY_PAGES',
+      `CAS PDF exceeds the ${MAX_CAS_PAGES}-page safety cap.`
+    );
+  }
+
   const pages: ExtractedPdfPage[] = [];
 
   try {
@@ -938,7 +969,7 @@ export function parseCasStatementPages(
     }
     if (!investorName) {
       const nameMatch = line.match(/\b(?:Investor\s*Name|Holder\s*Name|Name)\s*[:\-]\s*([A-Za-z][A-Za-z.\s]{2,50})$/i);
-      if (nameMatch) investorName = nameMatch[1].trim();
+      if (nameMatch) investorName = maskPersonName(nameMatch[1].trim());
     }
     if (!periodFrom || !periodTo) {
       const periodMatch = line.match(
@@ -1178,7 +1209,7 @@ export function parseCasStatementPages(
       if (!activeFolio) {
         warnings.push({
           page: page.pageNumber,
-          line: line.slice(0, 120),
+          line: sanitizeWarningLine(line),
           reason: 'Transaction row encountered before any ISIN/Folio header; skipped.',
         });
         continue;
@@ -1188,7 +1219,7 @@ export function parseCasStatementPages(
       if (!cols) {
         warnings.push({
           page: page.pageNumber,
-          line: line.slice(0, 120),
+          line: sanitizeWarningLine(line),
           reason: 'Insufficient numeric columns to determine units, NAV, and amount.',
         });
         continue;
@@ -1207,7 +1238,7 @@ export function parseCasStatementPages(
       if (absUnits.lte(0)) {
         warnings.push({
           page: page.pageNumber,
-          line: line.slice(0, 120),
+          line: sanitizeWarningLine(line),
           reason: 'Zero-unit transaction row skipped.',
         });
         continue;
@@ -1222,7 +1253,7 @@ export function parseCasStatementPages(
       if (absPrice.lte(0) || absAmount.lte(0)) {
         warnings.push({
           page: page.pageNumber,
-          line: line.slice(0, 120),
+          line: sanitizeWarningLine(line),
           reason: 'Zero amount/NAV transaction row skipped.',
         });
         continue;

@@ -35,6 +35,7 @@ interface CircuitRecord {
   state: CircuitState;
   consecutiveFailures: number;
   openedAtMs: number | null;
+  probeInFlight: boolean;
 }
 
 interface CacheEntry<T> {
@@ -42,6 +43,26 @@ interface CacheEntry<T> {
   storedAtMs: number;
   freshUntilMs: number;
   staleUntilMs: number;
+}
+
+function isNonRetryableClientError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const rec = err as { retryable?: unknown; status?: unknown; statusCode?: unknown; message?: unknown };
+  if (rec.retryable === false) return true;
+  const status = Number(rec.status ?? rec.statusCode);
+  if (Number.isInteger(status) && status >= 400 && status < 500 && status !== 429 && status !== 408) {
+    return true;
+  }
+  if (typeof rec.message === 'string') {
+    const m = rec.message.match(/\bHTTP[_\s](\d{3})\b/i);
+    if (m) {
+      const code = Number(m[1]);
+      if (code >= 400 && code < 500 && code !== 429 && code !== 408) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export class CircuitOpenError extends Error {
@@ -56,6 +77,7 @@ export class CircuitOpenError extends Error {
 export class ResilientFeedClient {
   private readonly circuits = new Map<string, CircuitRecord>();
   private readonly cache = new Map<string, CacheEntry<unknown>>();
+  private readonly inFlight = new Map<string, Promise<ResilientFetchResult<unknown>>>();
   private readonly maxCacheEntries: number;
 
   constructor(maxCacheEntries = 500) {
@@ -74,6 +96,7 @@ export class ResilientFeedClient {
   public reset(): void {
     this.circuits.clear();
     this.cache.clear();
+    this.inFlight.clear();
   }
 
   private recordSuccess(serviceKey: string): void {
@@ -81,6 +104,7 @@ export class ResilientFeedClient {
       state: 'CLOSED',
       consecutiveFailures: 0,
       openedAtMs: null,
+      probeInFlight: false,
     });
   }
 
@@ -89,19 +113,22 @@ export class ResilientFeedClient {
       state: 'CLOSED' as CircuitState,
       consecutiveFailures: 0,
       openedAtMs: null,
+      probeInFlight: false,
     };
     const nextFailures = prev.consecutiveFailures + 1;
-    if (nextFailures >= failureThreshold) {
+    if (prev.state === 'HALF_OPEN' || nextFailures >= failureThreshold) {
       this.circuits.set(serviceKey, {
         state: 'OPEN',
         consecutiveFailures: nextFailures,
         openedAtMs: nowMs,
+        probeInFlight: false,
       });
     } else {
       this.circuits.set(serviceKey, {
         state: 'CLOSED',
         consecutiveFailures: nextFailures,
         openedAtMs: null,
+        probeInFlight: false,
       });
     }
   }
@@ -151,61 +178,93 @@ export class ResilientFeedClient {
     }
 
     const circuitState = this.getCircuitState(options.serviceKey, nowMs, resetTimeoutMs);
-    if (circuitState === 'OPEN') {
+    const rec = this.circuits.get(options.serviceKey);
+    if (circuitState === 'OPEN' || (circuitState === 'HALF_OPEN' && rec?.probeInFlight)) {
       if (cached && nowMs < cached.staleUntilMs) {
         return {
           data: cached.data,
           source: 'stale-fallback',
-          circuitState: 'OPEN',
+          circuitState,
           attempts: 0,
         };
       }
       throw new CircuitOpenError(options.serviceKey);
     }
 
-    let lastError: unknown = null;
-    let attempts = 0;
+    const flightKey = `${options.serviceKey}::${options.cacheKey}`;
+    const existingFlight = this.inFlight.get(flightKey) as
+      | Promise<ResilientFetchResult<T>>
+      | undefined;
+    if (existingFlight) {
+      return existingFlight;
+    }
 
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      attempts++;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (circuitState === 'HALF_OPEN' && rec) {
+      rec.state = 'HALF_OPEN';
+      rec.probeInFlight = true;
+    }
+
+    const runPromise = (async (): Promise<ResilientFetchResult<T>> => {
+      let lastError: unknown = null;
+      let attempts = 0;
+
       try {
-        const data = await options.fetcher(controller.signal);
-        clearTimeout(timer);
-        this.recordSuccess(options.serviceKey);
-        if (cacheTtlMs > 0 || staleTtlMs > 0) {
-          this.setCache(options.cacheKey, data, nowFn(), cacheTtlMs, staleTtlMs);
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          attempts++;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          try {
+            const data = await options.fetcher(controller.signal);
+            clearTimeout(timer);
+            this.recordSuccess(options.serviceKey);
+            if (cacheTtlMs > 0 || staleTtlMs > 0) {
+              this.setCache(options.cacheKey, data, nowFn(), cacheTtlMs, staleTtlMs);
+            }
+            return {
+              data,
+              source: 'live',
+              circuitState: 'CLOSED',
+              attempts,
+            };
+          } catch (err) {
+            clearTimeout(timer);
+            lastError = err;
+            if (isNonRetryableClientError(err)) {
+              // Client 4xx (excluding 408/429) should not trigger retries or trip upstream outage breakers
+              if (rec && rec.state === 'HALF_OPEN') {
+                rec.probeInFlight = false;
+              }
+              throw err;
+            }
+            if (attempt < maxRetries) {
+              const expDelay = baseBackoffMs * 2 ** attempt;
+              const jitter = Math.floor(randomFn() * baseBackoffMs);
+              await sleepFn(expDelay + jitter);
+            }
+          }
         }
-        return {
-          data,
-          source: 'live',
-          circuitState: 'CLOSED',
-          attempts,
-        };
-      } catch (err) {
-        clearTimeout(timer);
-        lastError = err;
-        if (attempt < maxRetries) {
-          const expDelay = baseBackoffMs * 2 ** attempt;
-          const jitter = Math.floor(randomFn() * baseBackoffMs);
-          await sleepFn(expDelay + jitter);
+
+        this.recordFailure(options.serviceKey, failureThreshold, nowFn());
+
+        if (cached && nowFn() < cached.staleUntilMs) {
+          return {
+            data: cached.data,
+            source: 'stale-fallback',
+            circuitState: this.getCircuitState(options.serviceKey, nowFn(), resetTimeoutMs),
+            attempts,
+          };
         }
+
+        throw lastError instanceof Error
+          ? lastError
+          : new Error(String(lastError || 'Upstream fetch failed'));
+      } finally {
+        this.inFlight.delete(flightKey);
       }
-    }
+    })();
 
-    this.recordFailure(options.serviceKey, failureThreshold, nowFn());
-
-    if (cached && nowFn() < cached.staleUntilMs) {
-      return {
-        data: cached.data,
-        source: 'stale-fallback',
-        circuitState: this.getCircuitState(options.serviceKey, nowFn(), resetTimeoutMs),
-        attempts,
-      };
-    }
-
-    throw lastError instanceof Error ? lastError : new Error(String(lastError || 'Upstream fetch failed'));
+    this.inFlight.set(flightKey, runPromise as Promise<ResilientFetchResult<unknown>>);
+    return runPromise;
   }
 }
 

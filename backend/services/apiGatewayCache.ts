@@ -44,12 +44,19 @@ interface ProviderCircuitInternal {
   lastError: string | null;
   tokens: number;
   lastRefillMs: number;
+  probeInFlight: boolean;
+}
+
+interface CoalescedFetchOutcome<T> {
+  data: T;
+  outcome: 'LIVE' | 'STALE' | 'FALLBACK';
+  updatedAtUtc: string;
 }
 
 export class MarketApiGateway {
   private readonly maxEntries: number;
   private readonly cache = new Map<string, GatewayCacheEntry<unknown>>();
-  private readonly inFlight = new Map<string, Promise<unknown>>();
+  private readonly inFlight = new Map<string, Promise<CoalescedFetchOutcome<unknown>>>();
   private readonly circuits = new Map<string, ProviderCircuitInternal>();
   private readonly startedAtMs = Date.now();
 
@@ -78,6 +85,7 @@ export class MarketApiGateway {
         lastError: null,
         tokens: 30,
         lastRefillMs: Date.now(),
+        probeInFlight: false,
       };
       this.circuits.set(provider, entry);
     }
@@ -102,14 +110,20 @@ export class MarketApiGateway {
   private canCallProvider(provider: string, cooldownMs = 45_000): boolean {
     const circuit = this.getOrCreateCircuit(provider);
     if (circuit.state === 'CLOSED') return true;
+    if (circuit.state === 'HALF_OPEN') {
+      if (circuit.probeInFlight) return false;
+      circuit.probeInFlight = true;
+      return true;
+    }
     if (circuit.state === 'OPEN' && circuit.openedAtMs !== null) {
       if (Date.now() - circuit.openedAtMs >= cooldownMs) {
         circuit.state = 'HALF_OPEN';
+        circuit.probeInFlight = true;
         return true;
       }
       return false;
     }
-    return true;
+    return false;
   }
 
   private recordSuccess(provider: string): void {
@@ -118,13 +132,16 @@ export class MarketApiGateway {
     circuit.consecutiveFailures = 0;
     circuit.openedAtMs = null;
     circuit.lastError = null;
+    circuit.probeInFlight = false;
   }
 
   private recordFailure(provider: string, err: unknown, threshold = 3): void {
     const circuit = this.getOrCreateCircuit(provider);
     circuit.consecutiveFailures += 1;
     circuit.lastError = err instanceof Error ? err.message : String(err);
-    if (circuit.consecutiveFailures >= threshold) {
+    const wasHalfOpen = circuit.state === 'HALF_OPEN';
+    circuit.probeInFlight = false;
+    if (wasHalfOpen || circuit.consecutiveFailures >= threshold) {
       circuit.state = 'OPEN';
       circuit.openedAtMs = Date.now();
     }
@@ -188,15 +205,23 @@ export class MarketApiGateway {
       this.staleHits += 1;
       if (!this.inFlight.has(key) && this.canCallProvider(provider) && this.consumeToken(provider)) {
         this.backgroundRefreshes += 1;
-        const bgPromise = fetcher()
+        const bgPromise: Promise<CoalescedFetchOutcome<T>> = fetcher()
           .then((fresh) => {
             this.recordSuccess(provider);
             this.setL1(key, fresh, provider, softTtlMs, hardTtlMs);
-            return fresh;
+            return {
+              data: fresh,
+              outcome: 'LIVE' as const,
+              updatedAtUtc: new Date().toISOString(),
+            };
           })
           .catch((err) => {
             this.recordFailure(provider, err);
-            return cached.value;
+            return {
+              data: cached.value,
+              outcome: 'STALE' as const,
+              updatedAtUtc: new Date(cached.storedAtMs).toISOString(),
+            };
           })
           .finally(() => {
             this.inFlight.delete(key);
@@ -211,14 +236,14 @@ export class MarketApiGateway {
     }
 
     // Coalesce concurrent cold fetches for identical key
-    const existingInFlight = this.inFlight.get(key) as Promise<T> | undefined;
+    const existingInFlight = this.inFlight.get(key) as Promise<CoalescedFetchOutcome<T>> | undefined;
     if (existingInFlight) {
       this.coalescedRequests += 1;
       const resolved = await existingInFlight;
       return {
-        data: resolved,
-        cacheStatus: 'HIT',
-        updatedAtUtc: new Date().toISOString(),
+        data: resolved.data,
+        cacheStatus: resolved.outcome === 'LIVE' ? 'HIT' : resolved.outcome,
+        updatedAtUtc: resolved.updatedAtUtc,
       };
     }
 
@@ -242,19 +267,31 @@ export class MarketApiGateway {
       throw new Error(`Provider ${provider} temporarily throttled or circuit open.`);
     }
 
-    const fetchPromise = (async () => {
+    const fetchPromise: Promise<CoalescedFetchOutcome<T>> = (async () => {
       try {
         const fresh = await fetcher();
         this.recordSuccess(provider);
         this.setL1(key, fresh, provider, softTtlMs, hardTtlMs);
-        return fresh;
+        return {
+          data: fresh,
+          outcome: 'LIVE' as const,
+          updatedAtUtc: new Date().toISOString(),
+        };
       } catch (err) {
         this.recordFailure(provider, err);
         if (cached) {
-          return cached.value;
+          return {
+            data: cached.value,
+            outcome: 'STALE' as const,
+            updatedAtUtc: new Date(cached.storedAtMs).toISOString(),
+          };
         }
         if (fallback) {
-          return await fallback();
+          return {
+            data: await fallback(),
+            outcome: 'FALLBACK' as const,
+            updatedAtUtc: new Date().toISOString(),
+          };
         }
         throw err;
       } finally {
@@ -263,12 +300,11 @@ export class MarketApiGateway {
     })();
 
     this.inFlight.set(key, fetchPromise);
-    const data = await fetchPromise;
-    const updated = this.cache.get(key);
+    const result = await fetchPromise;
     return {
-      data,
-      cacheStatus: updated ? 'MISS' : 'FALLBACK',
-      updatedAtUtc: new Date(updated?.storedAtMs ?? Date.now()).toISOString(),
+      data: result.data,
+      cacheStatus: result.outcome === 'LIVE' ? 'MISS' : result.outcome,
+      updatedAtUtc: result.updatedAtUtc,
     };
   }
 

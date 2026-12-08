@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AreaSeries,
   ColorType,
@@ -7,7 +7,6 @@ import {
   LineSeries,
   type Time,
 } from 'lightweight-charts';
-import { useWorkspaceStore } from '../store/useWorkspaceStore';
 
 export interface CanvasSeriesPoint {
   time: string; // YYYY-MM-DD
@@ -30,13 +29,23 @@ export const LightweightCanvasChart: React.FC<LightweightCanvasChartProps> = ({
   accentColor = '#0d9488',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const theme = useWorkspaceStore((s) => s.theme);
+  const [isDark, setIsDark] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const sync = () => setIsDark(document.documentElement.classList.contains('dark'));
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el || primarySeries.length === 0) return;
 
-    const isDark = theme === 'dark';
     const chart: IChartApi = createChart(el, {
       width: el.clientWidth,
       height,
@@ -106,7 +115,7 @@ export const LightweightCanvasChart: React.FC<LightweightCanvasChartProps> = ({
       ro.disconnect();
       chart.remove();
     };
-  }, [primarySeries, benchmarkSeries, height, accentColor, theme]);
+  }, [primarySeries, benchmarkSeries, height, accentColor, isDark]);
 
   return (
     <div

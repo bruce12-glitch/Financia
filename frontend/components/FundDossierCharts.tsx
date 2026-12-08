@@ -345,8 +345,8 @@ export const TechnicalsGauge: React.FC<TechnicalsGaugeProps> = ({ technicals }) 
 
           {/* Dynamic rotating tapered needle */}
           <g transform={`rotate(${gauge.angleDeg} 96 98)`}>
-            <polygon points="93.2,98 96,34 98.8,98" fill="#0f172a" />
-            <circle cx="96" cy="98" r="5" fill="#0f172a" />
+            <polygon points="93.2,98 96,34 98.8,98" className="fill-[#0f172a] dark:fill-slate-100" />
+            <circle cx="96" cy="98" r="5" className="fill-[#0f172a] dark:fill-slate-100" />
           </g>
         </svg>
 

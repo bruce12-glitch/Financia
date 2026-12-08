@@ -65,6 +65,7 @@ export interface TechnicalSummaryReport {
 }
 
 function roundTo(value: number, decimals = 4): number {
+  if (!Number.isFinite(value)) return 0;
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
 }
@@ -79,15 +80,17 @@ export function calculateSmaSeries(
   if (!Number.isInteger(period) || period < 1 || bars.length < period) {
     return [];
   }
+  const cleanBars = bars.filter((b) => Number.isFinite(b.close));
+  if (cleanBars.length < period) return [];
   const out: TimeValuePoint[] = [];
   let sum = 0;
-  for (let i = 0; i < bars.length; i++) {
-    sum += bars[i].close;
+  for (let i = 0; i < cleanBars.length; i++) {
+    sum += cleanBars[i].close;
     if (i >= period) {
-      sum -= bars[i - period].close;
+      sum -= cleanBars[i - period].close;
     }
     if (i >= period - 1) {
-      out.push({ time: bars[i].time, value: roundTo(sum / period, 4) });
+      out.push({ time: cleanBars[i].time, value: roundTo(sum / period, 4) });
     }
   }
   return out;
@@ -257,7 +260,16 @@ export function calculateAdxLatest(
   bars: ReadonlyArray<NormalizedChartBar>,
   period = 14
 ): { adx: number; plusDi: number; minusDi: number } | null {
-  if (bars.length < period * 2 + 1) return null;
+  if (!Number.isInteger(period) || period < 2 || bars.length < period * 2 + 1) return null;
+  for (let i = 0; i < bars.length; i++) {
+    if (
+      !Number.isFinite(bars[i].high) ||
+      !Number.isFinite(bars[i].low) ||
+      !Number.isFinite(bars[i].close)
+    ) {
+      return null;
+    }
+  }
 
   const tr: number[] = [];
   const plusDm: number[] = [];
@@ -282,15 +294,18 @@ export function calculateAdxLatest(
   let mSmooth = minusDm.slice(0, period).reduce((a, b) => a + b, 0);
 
   const dxValues: number[] = [];
-  let lastPlusDi = 0;
-  let lastMinusDi = 0;
+  const initPDi = trSmooth > 0 ? (100 * pSmooth) / trSmooth : 0;
+  const initMDi = trSmooth > 0 ? (100 * mSmooth) / trSmooth : 0;
+  const initSum = initPDi + initMDi;
+  dxValues.push(initSum > 0 ? (100 * Math.abs(initPDi - initMDi)) / initSum : 0);
+  let lastPlusDi = initPDi;
+  let lastMinusDi = initMDi;
 
+  // Apply Wilder's smoothing starting cleanly at `i = period` without skipping `tr[period]`
   for (let i = period; i < tr.length; i++) {
-    if (i > period) {
-      trSmooth = trSmooth - trSmooth / period + tr[i];
-      pSmooth = pSmooth - pSmooth / period + plusDm[i];
-      mSmooth = mSmooth - mSmooth / period + minusDm[i];
-    }
+    trSmooth = trSmooth - trSmooth / period + tr[i];
+    pSmooth = pSmooth - pSmooth / period + plusDm[i];
+    mSmooth = mSmooth - mSmooth / period + minusDm[i];
     const pDi = trSmooth > 0 ? (100 * pSmooth) / trSmooth : 0;
     const mDi = trSmooth > 0 ? (100 * mSmooth) / trSmooth : 0;
     const diSum = pDi + mDi;

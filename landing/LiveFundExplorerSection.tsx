@@ -136,13 +136,20 @@ export const LiveFundExplorerSection: React.FC<LiveFundExplorerSectionProps> = (
   // Debounced live FTS5 search only when user types >= 2 characters
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (trimmed.length < 2) return;
+    if (trimmed.length < 2) {
+      if (!activeCategoryId) {
+        setResults([]);
+        setTotalMatches(0);
+        setHasQueried(false);
+      }
+      return;
+    }
     setActiveCategoryId(null);
     const timer = window.setTimeout(() => {
       void executeLookup({ q: trimmed, plan: planFilter });
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [searchQuery, planFilter, executeLookup]);
+  }, [searchQuery, planFilter, activeCategoryId, executeLookup]);
 
   const handleCategoryBrowse = (cat: (typeof NEUTRAL_SEBI_CATEGORIES)[number]) => {
     setSearchQuery('');

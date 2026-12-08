@@ -318,18 +318,33 @@ export function computeRiskMetricsFromNav(
     };
   }
 
-  // Use trailing 3 years (up to 760 observations) for risk-adjusted ratios if available,
-  // while tracking full-series Max Drawdown across the available window.
+  // Track full-series Max Drawdown across all available points
+  let peakNav = series[0].nav;
+  let peakDate = series[0].date;
+  let maxDd = 0;
+  let maxDdPeakDate: string | null = null;
+  let maxDdTroughDate: string | null = null;
+
+  for (let i = 1; i < series.length; i += 1) {
+    const curr = series[i];
+    if (curr.nav > peakNav) {
+      peakNav = curr.nav;
+      peakDate = curr.date;
+    } else if (peakNav > 0 && curr.nav > 0) {
+      const dd = ((curr.nav - peakNav) / peakNav) * 100;
+      if (dd < maxDd) {
+        maxDd = dd;
+        maxDdPeakDate = peakDate;
+        maxDdTroughDate = curr.date;
+      }
+    }
+  }
+
+  // Use trailing 3 years (up to 760 observations) for risk-adjusted ratios if available
   const windowSeries = series.length > 760 ? series.slice(-760) : series;
 
   const dailyReturns: number[] = [];
   let positiveDays = 0;
-
-  let peakNav = windowSeries[0].nav;
-  let peakDate = windowSeries[0].date;
-  let maxDd = 0;
-  let maxDdPeakDate: string | null = null;
-  let maxDdTroughDate: string | null = null;
 
   for (let i = 1; i < windowSeries.length; i += 1) {
     const prev = windowSeries[i - 1];
@@ -338,18 +353,6 @@ export function computeRiskMetricsFromNav(
       const r = (curr.nav - prev.nav) / prev.nav;
       dailyReturns.push(r);
       if (r > 0) positiveDays += 1;
-    }
-
-    if (curr.nav > peakNav) {
-      peakNav = curr.nav;
-      peakDate = curr.date;
-    } else if (peakNav > 0) {
-      const dd = ((curr.nav - peakNav) / peakNav) * 100;
-      if (dd < maxDd) {
-        maxDd = dd;
-        maxDdPeakDate = peakDate;
-        maxDdTroughDate = curr.date;
-      }
     }
   }
 
@@ -401,9 +404,14 @@ export function computeRiskMetricsFromNav(
           rolling21d.push(((curr - base) / base) * 100);
         }
       }
-      rolling21d.sort((a, b) => a - b);
-      const idx5 = Math.max(0, Math.floor(rolling21d.length * 0.05));
-      var95MonthlyPct = roundDecimal(new Decimal(rolling21d[idx5]), 2);
+      if (rolling21d.length > 0) {
+        rolling21d.sort((a, b) => a - b);
+        const idx5 = Math.max(0, Math.floor(rolling21d.length * 0.05));
+        var95MonthlyPct = roundDecimal(new Decimal(rolling21d[idx5]), 2);
+      } else {
+        const monthlyVolPct = dailyVol * Math.sqrt(21) * 100;
+        var95MonthlyPct = roundDecimal(new Decimal(-1.645 * monthlyVolPct), 2);
+      }
     } else {
       const monthlyVolPct = dailyVol * Math.sqrt(21) * 100;
       var95MonthlyPct = roundDecimal(new Decimal(-1.645 * monthlyVolPct), 2);

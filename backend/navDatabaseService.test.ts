@@ -25,7 +25,7 @@ test('resolveNavDatabaseConfig prefers DATABASE_PATH when set and falls back to 
     cwd,
   });
   assert.equal(ext.mode, 'external');
-  assert.equal(ext.dbPath, '/var/data/prod_amfi.db');
+  assert.equal(ext.dbPath, path.resolve('/var/data/prod_amfi.db'));
   assert.equal(ext.shouldSeedFromSql, false);
 
   const dev = resolveNavDatabaseConfig({

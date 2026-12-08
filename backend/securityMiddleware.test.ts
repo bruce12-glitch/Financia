@@ -42,7 +42,7 @@ test('applySecurityHeaders attaches hardened FinTech headers and X-Request-Id wi
     assert.ok(res.headers.get('x-request-id'));
     assert.equal(res.headers.get('x-frame-options'), null);
   } finally {
-    server.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
@@ -61,7 +61,7 @@ test('createRateLimiter blocks excess requests with 429 and Retry-After', async 
     assert.equal(r3.status, 429);
     assert.ok(Number(r3.headers.get('retry-after')) >= 1);
   } finally {
-    server.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
@@ -92,7 +92,7 @@ test('verifyMutationOrigin blocks cross-origin cookie-authenticated POST and all
     });
     assert.equal(allowedBearer.status, 200);
   } finally {
-    server.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
@@ -123,6 +123,6 @@ test('screenerRoutes validates inputs and returns server-computed multi-fund com
     const unauthAudit = await fetch(`${baseUrl}/api/security/audit`);
     assert.equal(unauthAudit.status, 401);
   } finally {
-    server.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

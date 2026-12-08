@@ -26,29 +26,31 @@ const CIRCUIT_FAILURE_THRESHOLD = 3;
 const CIRCUIT_COOLDOWN_MS = 60_000;
 const DEFAULT_TIMEOUT_MS = 3_500;
 
-const circuit: CircuitBreakerState = {
-  consecutiveFailures: 0,
-  openedUntilMs: 0,
+type LiveNavProvider = 'mfapi' | 'amfi';
+
+const circuits: Record<LiveNavProvider, CircuitBreakerState> = {
+  mfapi: { consecutiveFailures: 0, openedUntilMs: 0 },
+  amfi: { consecutiveFailures: 0, openedUntilMs: 0 },
 };
 
 export function resetLiveNavCircuitForTests(): void {
-  circuit.consecutiveFailures = 0;
-  circuit.openedUntilMs = 0;
+  circuits.mfapi = { consecutiveFailures: 0, openedUntilMs: 0 };
+  circuits.amfi = { consecutiveFailures: 0, openedUntilMs: 0 };
 }
 
-function isCircuitOpen(): boolean {
-  return Date.now() < circuit.openedUntilMs;
+function isCircuitOpen(provider: LiveNavProvider): boolean {
+  return Date.now() < circuits[provider].openedUntilMs;
 }
 
-function recordSuccess(): void {
-  circuit.consecutiveFailures = 0;
-  circuit.openedUntilMs = 0;
+function recordSuccess(provider: LiveNavProvider): void {
+  circuits[provider].consecutiveFailures = 0;
+  circuits[provider].openedUntilMs = 0;
 }
 
-function recordFailure(): void {
-  circuit.consecutiveFailures += 1;
-  if (circuit.consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
-    circuit.openedUntilMs = Date.now() + CIRCUIT_COOLDOWN_MS;
+function recordFailure(provider: LiveNavProvider): void {
+  circuits[provider].consecutiveFailures += 1;
+  if (circuits[provider].consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
+    circuits[provider].openedUntilMs = Date.now() + CIRCUIT_COOLDOWN_MS;
   }
 }
 
@@ -90,11 +92,15 @@ function parseAmfiDateToIso(raw: string): string | null {
 
 async function fetchWithTimeout(
   url: string,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  customFetcher?: typeof fetch
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    if (customFetcher) {
+      return await customFetcher(url, { signal: controller.signal });
+    }
     return await fetch(url, {
       signal: controller.signal,
       headers: {
@@ -131,7 +137,7 @@ export async function refreshSchemeNavLive(
     };
   }
 
-  if (isCircuitOpen()) {
+  if (isCircuitOpen('mfapi')) {
     return {
       schemeCode: canonicalCode,
       updated: false,
@@ -147,11 +153,11 @@ export async function refreshSchemeNavLive(
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const res = options?.fetcher
-        ? await options.fetcher(url)
-        : await fetchWithTimeout(url, timeoutMs);
+      const res = await fetchWithTimeout(url, timeoutMs, options?.fetcher);
       if (!res.ok) {
-        throw new Error(`HTTP_${res.status}`);
+        const statusErr = new Error(`HTTP_${res.status}`) as Error & { status?: number };
+        statusErr.status = res.status;
+        throw statusErr;
       }
       const json = (await res.json()) as {
         data?: Array<{ date?: string; nav?: string }>;
@@ -165,7 +171,7 @@ export async function refreshSchemeNavLive(
       }
 
       mfDb.updateSchemeNavLive(canonicalCode, Number(parsedNav.toFixed(4)), parsedDate);
-      recordSuccess();
+      recordSuccess('mfapi');
 
       return {
         schemeCode: canonicalCode,
@@ -175,12 +181,17 @@ export async function refreshSchemeNavLive(
         source: 'mfapi_live',
       };
     } catch (err) {
-      if (attempt === 0) {
+      const httpStatus = (err as { status?: number })?.status;
+      const nonRetryable4xx =
+        typeof httpStatus === 'number' && httpStatus >= 400 && httpStatus < 500 && httpStatus !== 429;
+      if (attempt === 0 && !nonRetryable4xx) {
         const jitterMs = 80 + Math.floor(Math.random() * 120);
         await new Promise((r) => setTimeout(r, jitterMs));
         continue;
       }
-      recordFailure();
+      if (!nonRetryable4xx) {
+        recordFailure('mfapi');
+      }
       return {
         schemeCode: canonicalCode,
         updated: false,
@@ -233,7 +244,7 @@ export async function syncCatalogFromAmfiNavAll(
   options?: { fetcher?: typeof fetch; timeoutMs?: number }
 ): Promise<AmfiBulkSyncResult> {
   const started = Date.now();
-  if (isCircuitOpen()) {
+  if (isCircuitOpen('amfi')) {
     return {
       updatedCount: 0,
       parsedLines: 0,
@@ -245,16 +256,17 @@ export async function syncCatalogFromAmfiNavAll(
 
   const amfiUrl = 'https://www.amfiindia.com/spages/NAVAll.txt';
   try {
-    const res = options?.fetcher
-      ? await options.fetcher(amfiUrl)
-      : await fetchWithTimeout(amfiUrl, options?.timeoutMs ?? 8_000);
+    const res = await fetchWithTimeout(amfiUrl, options?.timeoutMs ?? 8_000, options?.fetcher);
     if (!res.ok) {
       throw new Error(`AMFI_HTTP_${res.status}`);
     }
     const text = await res.text();
     const parsed = parseAmfiNavAllText(text);
     const updatedCount = mfDb.bulkUpdateSchemeNavs(parsed);
-    recordSuccess();
+    if (updatedCount > 0) {
+      mfDb.runHygieneAudit();
+    }
+    recordSuccess('amfi');
     return {
       updatedCount,
       parsedLines: parsed.length,
@@ -262,7 +274,7 @@ export async function syncCatalogFromAmfiNavAll(
       durationMs: Date.now() - started,
     };
   } catch (err) {
-    recordFailure();
+    recordFailure('amfi');
     return {
       updatedCount: 0,
       parsedLines: 0,

@@ -5,6 +5,7 @@ import {
   calculateEMA,
   calculateBollingerBands,
   calculateRSI,
+  toSafeHttpUrl,
   validateTickerInput,
   validateInquiryForm,
   formatCurrency,
@@ -221,4 +222,11 @@ test('buildMultiTickerComparisonSeries normalizes Mutual Fund, Gold, and Debt ti
 
   assert.ok(comparison.minPct <= 0);
   assert.ok(comparison.maxPct >= 0);
+});
+
+test('calculateRSI returns neutral 50 for flat price arrays and toSafeHttpUrl blocks unsafe schemes', () => {
+  assert.equal(calculateRSI([100, 100, 100, 100, 100], 4), 50);
+  assert.equal(toSafeHttpUrl('javascript:alert(1)'), null);
+  assert.equal(toSafeHttpUrl('data:text/html,<script>1</script>'), null);
+  assert.equal(toSafeHttpUrl('https://www.amfiindia.com/nav-history'), 'https://www.amfiindia.com/nav-history');
 });

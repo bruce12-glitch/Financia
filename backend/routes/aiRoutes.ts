@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { validateTickerInput } from '../../frontend/utils/stockEngine.ts';
+import { getAuthenticatedUser } from '../services/authService.ts';
 import {
   GeminiConfigError,
   GeminiUpstreamError,
@@ -9,8 +10,9 @@ import {
   isGeminiConfigured,
 } from '../services/geminiService.ts';
 import { enrichStockQuote } from '../services/marketDataService.ts';
+import type { PersistenceStore } from '../services/persistenceService.ts';
 
-export function createAiRouter(): Router {
+export function createAiRouter(store?: PersistenceStore): Router {
   const router = Router();
 
   router.get('/ai/status', (_req, res) => {
@@ -21,6 +23,12 @@ export function createAiRouter(): Router {
   });
 
   router.post('/ai/research', async (req, res) => {
+    const user = getAuthenticatedUser(req, store);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to run AI research.', code: 'AUTH_REQUIRED' });
+      return;
+    }
+
     const body = (req.body || {}) as {
       ticker?: string;
       mode?: string;
@@ -50,11 +58,7 @@ export function createAiRouter(): Router {
         analysis,
       });
     } catch (err) {
-      if (err instanceof GeminiConfigError) {
-        res.status(err.statusCode).json({ error: err.message, code: err.code });
-        return;
-      }
-      if (err instanceof GeminiUpstreamError) {
+      if (err instanceof GeminiConfigError || err instanceof GeminiUpstreamError) {
         res.status(err.statusCode).json({ error: err.message, code: err.code });
         return;
       }
@@ -63,6 +67,12 @@ export function createAiRouter(): Router {
   });
 
   router.post('/ai/portfolio', async (req, res) => {
+    const user = getAuthenticatedUser(req, store);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required for AI portfolio diagnostics.', code: 'AUTH_REQUIRED' });
+      return;
+    }
+
     const body = (req.body || {}) as {
       portfolioName?: string;
       totalNetWorth?: number;
@@ -90,11 +100,7 @@ export function createAiRouter(): Router {
         answer,
       });
     } catch (err) {
-      if (err instanceof GeminiConfigError) {
-        res.status(err.statusCode).json({ error: err.message, code: err.code });
-        return;
-      }
-      if (err instanceof GeminiUpstreamError) {
+      if (err instanceof GeminiConfigError || err instanceof GeminiUpstreamError) {
         res.status(err.statusCode).json({ error: err.message, code: err.code });
         return;
       }
@@ -148,10 +154,12 @@ export function createAiRouter(): Router {
         ? body.question.trim().slice(0, 320)
         : 'Compare fee efficiency, diversification overlap, and risk-return trade-offs across these instruments in 3 concise bullet points.';
 
-    if (!isGeminiConfigured()) {
+    if (!isGeminiConfigured() || !getAuthenticatedUser(req, store)) {
+      const answer = `Comparison Summary (${funds.length} instruments): ${compactSummary}. ${overlapLine} Lowest TER instrument provides long-term compounding efficiency; pair low-overlap assets to minimize concentration risk.`;
       res.json({
         source: 'deterministic-compact-brief',
-        answer: `Comparison Summary (${funds.length} instruments): ${compactSummary}. ${overlapLine} Lowest TER instrument provides long-term compounding efficiency; pair low-overlap assets to minimize concentration risk.`,
+        answer,
+        brief: answer,
       });
       return;
     }
@@ -167,6 +175,7 @@ export function createAiRouter(): Router {
       res.json({
         source: GEMINI_MODEL,
         answer,
+        brief: answer,
       });
     } catch (err) {
       if (err instanceof GeminiConfigError || err instanceof GeminiUpstreamError) {

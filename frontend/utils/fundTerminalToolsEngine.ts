@@ -399,9 +399,19 @@ export function computeRedemptionTaxEstimate(
   const currentValue = invested * Math.pow(1 + netCagr, years);
   const grossGain = Math.max(0, currentValue - invested);
 
-  const isEquity = /equity|flexi|mid|small|large|index|tech|bank|nifty/i.test(
-    `${fund.about.assetClass} ${fund.category} ${fund.name}`
+  const descriptor = `${fund.about.assetClass} ${fund.category} ${fund.name}`;
+  const isNonDomesticEquity = /\b(gold|silver|bullion|commodity|debt|gilt|liquid|bond|overnight|international|global|nasdaq|s&p|world|us\s+equity)\b/i.test(
+    descriptor
   );
+  const isDomesticEquity =
+    fund.currency === 'INR' &&
+    !isNonDomesticEquity &&
+    /\b(equity|flexi|mid|small|large|elss|focused|value|contra|multi\s*cap|index|nifty|sensex|hybrid)\b/i.test(
+      descriptor
+    );
+  const isPureDebt =
+    !isDomesticEquity &&
+    /\b(debt|gilt|liquid|bond|overnight|money\s*market|floater|credit\s*risk)\b/i.test(descriptor);
 
   // Parse exit load heuristic (typically 1% if redeemed before 12M for active MFs)
   const hasExitLoad =
@@ -410,27 +420,31 @@ export function computeRedemptionTaxEstimate(
     holdingMonths < 12;
   const exitLoadPct = hasExitLoad ? 1.0 : 0;
   const exitLoadAmount = (currentValue * exitLoadPct) / 100;
+  const gainAfterExitLoad = Math.max(0, grossGain - exitLoadAmount);
 
   let taxClass: RedemptionTaxEstimate['taxClass'] = 'Debt / Bullion Slab';
   let taxRatePct = slabPct;
   let exemptionApplied = 0;
 
-  if (isEquity) {
-    if (holdingMonths >= 12) {
+  if (isDomesticEquity) {
+    // Strict > 12M Indian FY anniversary rule for Equity LTCG (Sec 112A)
+    if (holdingMonths > 12) {
       taxClass = 'Equity LTCG';
       taxRatePct = 12.5;
-      exemptionApplied = fund.currency === 'INR' ? Math.min(grossGain, 125_000) : 0;
+      exemptionApplied = Math.min(gainAfterExitLoad, 125_000);
     } else {
       taxClass = 'Equity STCG';
       taxRatePct = 20.0;
     }
   } else {
     taxClass = 'Debt / Bullion Slab';
-    taxRatePct = holdingMonths >= 24 ? 12.5 : slabPct;
+    // Specified Debt MFs (post-Apr 2023) are slab-taxed regardless of horizon; Gold/FoF LTCG > 24M
+    taxRatePct = !isPureDebt && holdingMonths > 24 ? 12.5 : slabPct;
   }
 
-  const taxableGain = Math.max(0, grossGain - exitLoadAmount - exemptionApplied);
-  const estimatedTax = (taxableGain * taxRatePct) / 100;
+  const taxableGain = Math.max(0, gainAfterExitLoad - exemptionApplied);
+  const cessMultiplier = fund.currency === 'INR' ? 1.04 : 1.0; // 4% Health & Education Cess in India
+  const estimatedTax = ((taxableGain * taxRatePct) / 100) * cessMultiplier;
   const netPostTaxPayout = Math.max(0, currentValue - exitLoadAmount - estimatedTax);
   const netProfitAfterTax = netPostTaxPayout - invested;
   const postTaxCagrPct =

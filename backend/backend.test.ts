@@ -5,13 +5,15 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createBackendApp } from './app.ts';
+import { FinanciaMutualFundDatabase } from './catalog/database.ts';
 import { createPersistenceStore } from './services/persistenceService.ts';
 
 async function startTestServer() {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'financia-test-'));
   const dbPath = path.join(tempDir, 'db.json');
   const store = createPersistenceStore(dbPath);
-  const app = await createBackendApp(undefined, { store, skipVite: true });
+  const mfDb = new FinanciaMutualFundDatabase(':memory:');
+  const app = await createBackendApp(undefined, { store, mfDb, skipVite: true });
   const server = http.createServer(app);
 
   await new Promise<void>((resolve) => {
@@ -26,6 +28,8 @@ async function startTestServer() {
 
   const cleanup = async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    mfDb.close();
+    store.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   };
 
@@ -311,6 +315,7 @@ test('Backend Auth, Alerts CRUD, Watchlist Persistence & Inquiry validation work
     // Verify file persistence directly via fresh store read
     const reloadedStore = createPersistenceStore(dbPath);
     assert.equal(reloadedStore.getUserWatchlist(regData.user.id).primaryTicker, 'PPFAS');
+    reloadedStore.close();
 
     // 5. Price alert CRUD for GOLDBEES
     const createAlert = await fetch(`${baseUrl}/api/alerts`, {
@@ -404,16 +409,41 @@ test('Backend AI routes validate inputs and return 503 cleanly without mock fall
     assert.equal(statusJson.configured, false);
     assert.equal(statusJson.model, 'gemini-4-hydrogen');
 
-    const badTickerRes = await fetch(`${baseUrl}/api/ai/research`, {
+    const unauthAiRes = await fetch(`${baseUrl}/api/ai/research`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: 'GOLDBEES', mode: 'antigravity' }),
+    });
+    assert.equal(unauthAiRes.status, 401);
+
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'AI Analyst',
+        email: 'ai_analyst@financia.test',
+        password: 'StrongPassword123!',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const { token } = (await regRes.json()) as { token: string };
+
+    const badTickerRes = await fetch(`${baseUrl}/api/ai/research`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({ ticker: 'INVALID$$' }),
     });
     assert.equal(badTickerRes.status, 400);
 
     const aiRes = await fetch(`${baseUrl}/api/ai/research`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({ ticker: 'GOLDBEES', mode: 'antigravity' }),
     });
     assert.equal(aiRes.status, 503);

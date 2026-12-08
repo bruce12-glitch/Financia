@@ -622,4 +622,283 @@ export async function fetchV1FundAnalytics(
   );
 }
 
+export interface GoldKlineCandle {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+}
+
+export interface GoldKlinesResponse {
+  source: string;
+  symbol: string;
+  interval: string;
+  candles: GoldKlineCandle[];
+}
+
+export async function fetchGoldSpotKlines(
+  symbol = 'PAXGUSDT',
+  interval = '1d',
+  limit = 30
+): Promise<GoldKlinesResponse | null> {
+  try {
+    const qs = new URLSearchParams({
+      symbol,
+      interval,
+      limit: String(limit),
+    });
+    const res = await fetch(`/api/gold/klines?${qs.toString()}`);
+    if (!res.ok) return null;
+    return (await res.json()) as GoldKlinesResponse;
+  } catch {
+    return null;
+  }
+}
+
+export interface AiStatusResponse {
+  configured: boolean;
+  model: string;
+}
+
+export interface AiResearchResponse {
+  source: string;
+  dataGroundingSource: string;
+  ticker: string;
+  analysis: string;
+}
+
+export interface AiPortfolioResponse {
+  source: string;
+  answer: string;
+}
+
+export interface AiApiResult<T> {
+  ok: boolean;
+  status: number;
+  code?: string;
+  error?: string;
+  data?: T;
+}
+
+export async function fetchAiStatus(): Promise<AiStatusResponse | null> {
+  try {
+    const res = await fetch('/api/ai/status');
+    if (!res.ok) return null;
+    return (await res.json()) as AiStatusResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function postAiResearch(params: {
+  token: string;
+  ticker: string;
+  mode?: 'perseus' | 'antigravity';
+  question?: string;
+}): Promise<AiApiResult<AiResearchResponse>> {
+  try {
+    const res = await fetch('/api/ai/research', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.token}`,
+      },
+      body: JSON.stringify({
+        ticker: params.ticker,
+        mode: params.mode || 'perseus',
+        question: params.question,
+      }),
+    });
+    const payload = (await res.json().catch(() => ({}))) as Partial<AiResearchResponse> & {
+      error?: string;
+      code?: string;
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        code: payload.code,
+        error: payload.error || `Request failed (${res.status})`,
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      data: payload as AiResearchResponse,
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Network error contacting AI research service.' };
+  }
+}
+
+export async function postAiPortfolio(params: {
+  token: string;
+  portfolioName: string;
+  totalNetWorth: number;
+  xirr: number;
+  holdingsSummary: string;
+  question: string;
+}): Promise<AiApiResult<AiPortfolioResponse>> {
+  try {
+    const res = await fetch('/api/ai/portfolio', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.token}`,
+      },
+      body: JSON.stringify({
+        portfolioName: params.portfolioName,
+        totalNetWorth: params.totalNetWorth,
+        xirr: params.xirr,
+        holdingsSummary: params.holdingsSummary,
+        question: params.question,
+      }),
+    });
+    const payload = (await res.json().catch(() => ({}))) as Partial<AiPortfolioResponse> & {
+      error?: string;
+      code?: string;
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        code: payload.code,
+        error: payload.error || `Request failed (${res.status})`,
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      data: payload as AiPortfolioResponse,
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Network error contacting AI portfolio service.' };
+  }
+}
+
+export interface HygieneWhitelistEntry {
+  scheme_code: string;
+  reason: string;
+  added_by: string;
+  created_at: string;
+}
+
+export interface GatewayCircuitSnapshot {
+  provider: string;
+  state: 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+  consecutiveFailures: number;
+  openedAtMs: number | null;
+  lastError: string | null;
+}
+
+export interface GatewayMetricsResponse {
+  gateway: {
+    l1Entries: number;
+    maxL1Entries: number;
+    hits: number;
+    staleHits: number;
+    misses: number;
+    coalescedRequests: number;
+    backgroundRefreshes: number;
+    hitRatioPct: number;
+    circuits: GatewayCircuitSnapshot[];
+    lastAmfiSyncUtc: string | null;
+    uptimeSeconds: number;
+  };
+  catalog: TerminalDbStats;
+  lastSync: {
+    parsedCount?: number;
+    updatedCount?: number;
+    finishedAtUtc?: string;
+  } | null;
+}
+
+export async function fetchGatewayTelemetry(
+  token: string
+): Promise<GatewayMetricsResponse | null> {
+  try {
+    const res = await fetch('/api/db/gateway/metrics', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as GatewayMetricsResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchHygieneWhitelist(
+  token: string
+): Promise<{ ok: boolean; status: number; whitelisted: HygieneWhitelistEntry[]; error?: string }> {
+  try {
+    const res = await fetch('/api/db/hygiene/whitelist', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const payload = (await res.json().catch(() => ({}))) as {
+      whitelisted?: HygieneWhitelistEntry[];
+      error?: string;
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        whitelisted: [],
+        error: payload.error || `Error ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      whitelisted: Array.isArray(payload.whitelisted) ? payload.whitelisted : [],
+    };
+  } catch {
+    return { ok: false, status: 0, whitelisted: [], error: 'Network error loading whitelist.' };
+  }
+}
+
+export async function putHygieneWhitelist(
+  token: string,
+  schemeCode: string,
+  reason: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(
+      `/api/db/hygiene/whitelist/${encodeURIComponent(schemeCode.trim())}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ reason }),
+      }
+    );
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    return res.ok ? { ok: true } : { ok: false, error: payload.error || `Error ${res.status}` };
+  } catch {
+    return { ok: false, error: 'Network error updating whitelist.' };
+  }
+}
+
+export async function deleteHygieneWhitelist(
+  token: string,
+  schemeCode: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(
+      `/api/db/hygiene/whitelist/${encodeURIComponent(schemeCode.trim())}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    return res.ok ? { ok: true } : { ok: false, error: payload.error || `Error ${res.status}` };
+  } catch {
+    return { ok: false, error: 'Network error deleting whitelist entry.' };
+  }
+}
+
 

@@ -186,7 +186,7 @@ export function calculateCaptureRatios(params: {
   }
 
   let captureRatio: number | null = null;
-  if (upsideCapturePct !== null && downsideCapturePct !== null && Math.abs(downsideCapturePct) > 0.01) {
+  if (upsideCapturePct !== null && downsideCapturePct !== null && downsideCapturePct > 0.01) {
     captureRatio = new FinDecimal(upsideCapturePct)
       .div(new FinDecimal(downsideCapturePct))
       .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
@@ -199,7 +199,9 @@ export function calculateCaptureRatios(params: {
       ? 'No negative benchmark months in sample; Downside Capture unavailable.'
       : upBench.length === 0
         ? 'No positive benchmark months in sample; Upside Capture unavailable.'
-        : undefined;
+        : downsideCapturePct !== null && downsideCapturePct <= 0
+          ? 'Negative downside capture (scheme generated positive return during benchmark drawdowns).'
+          : undefined;
 
   return {
     symbol,

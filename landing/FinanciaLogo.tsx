@@ -75,7 +75,7 @@ export const FinanciaLogo: React.FC<FinanciaLogoProps> = ({
       {showWordmark && (
         <span
           className={`font-display ${metrics.text} font-semibold tracking-[-0.032em] leading-none ${
-            isLight ? 'text-white' : 'text-[#090e1a]'
+            isLight ? 'text-white' : 'text-[#090e1a] dark:text-white'
           }`}
         >
           Financia

@@ -66,3 +66,18 @@ test('validateChartLayoutInput rejects invalid symbols, bad coordinates, and >50
   }));
   assert.equal(validateChartLayoutInput({ symbol: 'QQQ', drawings: tooMany }).valid, false);
 });
+
+test('validateChartLayoutInput rejects impossible calendar dates like Feb 31', () => {
+  const res = validateChartLayoutInput({
+    symbol: 'QQQ',
+    drawings: [
+      {
+        id: 'd_invalid_date',
+        type: 'vertical',
+        p1: { time: '2026-02-31', price: 500 },
+        color: '#2563eb',
+      },
+    ],
+  });
+  assert.equal(res.valid, false);
+});

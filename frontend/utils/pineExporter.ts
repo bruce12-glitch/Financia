@@ -9,7 +9,18 @@ export interface PineExportContext {
 }
 
 function sanitizePineString(raw: string): string {
-  return raw.replace(/["\\\r\n]/g, '').trim().slice(0, 80) || 'Financia Instrument';
+  return (
+    raw
+      .replace(/["\\\r\n\u2028\u2029]/g, '')
+      .trim()
+      .slice(0, 80) || 'Financia Instrument'
+  );
+}
+
+function finiteClamp(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
 }
 
 /**
@@ -20,17 +31,41 @@ export function generatePineScriptV5(ctx: PineExportContext): string {
   const safeName = sanitizePineString(`${ctx.symbol} — ${ctx.instrumentName}`);
   const cfg = ctx.config;
   const isNavOnly = ctx.dataMode === 'nav_only';
+
+  const initialCapital = Math.round(finiteClamp(cfg.initialCapital, 100_000, 1000, 1_000_000_000));
+  const brokerageBps = finiteClamp(cfg.brokerageBps, 5, 0, 500);
+  const sttBps = finiteClamp(cfg.sttBps, 10, 0, 500);
+  const stampDutyBps = finiteClamp(cfg.stampDutyBps, 1.5, 0, 500);
+  const slippageBps = finiteClamp(cfg.slippageBps, 5, 0, 500);
+  const exitLoadPct = finiteClamp(cfg.exitLoadPct, 1, 0, 10);
+
+  // Average per-side commission % so round-trip buy (brokerage + stamp) + sell (brokerage + STT) matches backtestEngine
   const commissionPct = isNavOnly
-    ? Number(cfg.exitLoadPct.toFixed(4))
-    : Number(((cfg.brokerageBps + cfg.sttBps + cfg.stampDutyBps) / 100).toFixed(4));
-  const slippageTicks = isNavOnly ? 0 : Math.max(0, Math.round(cfg.slippageBps));
+    ? Number(exitLoadPct.toFixed(4))
+    : Number(((2 * brokerageBps + sttBps + stampDutyBps) / 200).toFixed(4));
+  const slippageTicks = isNavOnly ? 0 : Math.max(0, Math.round(slippageBps));
+
+  const fastEmaPeriod = Math.round(finiteClamp(cfg.fastEmaPeriod, 20, 2, 400));
+  const slowEmaPeriod = Math.max(
+    fastEmaPeriod + 1,
+    Math.round(finiteClamp(cfg.slowEmaPeriod, 50, 3, 500))
+  );
+  const safeFastEma = Math.min(fastEmaPeriod, slowEmaPeriod - 1);
+  const rsiPeriod = Math.round(finiteClamp(cfg.rsiPeriod, 14, 2, 200));
+  const rsiOversold = finiteClamp(cfg.rsiOversold, 32, 1, 98);
+  const rsiOverbought = Math.max(rsiOversold + 1, finiteClamp(cfg.rsiOverbought, 70, 2, 99));
+  const bbPeriod = Math.round(finiteClamp(cfg.bbPeriod, 20, 5, 250));
+  const bbStdDev = finiteClamp(cfg.bbStdDev, 2, 0.5, 5);
 
   const header = [
     '//@version=5',
     `// Financia Quantitative Backtester Export — ${safeName}`,
     `// Data Mode: ${isNavOnly ? 'NAV-Only Daily Series (Mutual Fund)' : 'OHLCV Exchange Series (ETF/Commodity)'}`,
     '// Strict Zero-Lookahead Execution: Signals evaluated on bar close execute on bar t+1 open/NAV',
-    `strategy("Financia: ${safeName}", overlay=true, initial_capital=${Math.round(cfg.initialCapital)}, default_qty_type=strategy.percent_of_equity, default_qty_value=100, commission_type=strategy.commission.percent, commission_value=${commissionPct}, slippage=${slippageTicks}, process_orders_on_close=false)`,
+    isNavOnly
+      ? `// Cost Model: Exit Load ${exitLoadPct}% (NAV-only, slippage=0)`
+      : `// Cost Model Parity: Brokerage ${brokerageBps}bps/side, STT ${sttBps}bps sell, Stamp ${stampDutyBps}bps buy, Slippage ${slippageBps}bps`,
+    `strategy("Financia: ${safeName}", overlay=true, initial_capital=${initialCapital}, default_qty_type=strategy.percent_of_equity, default_qty_value=100, commission_type=strategy.commission.percent, commission_value=${commissionPct}, slippage=${slippageTicks}, process_orders_on_close=false)`,
     '',
   ];
 
@@ -38,8 +73,8 @@ export function generatePineScriptV5(ctx: PineExportContext): string {
 
   if (cfg.strategyId === 'ema_crossover') {
     body = [
-      `fastLen = input.int(${cfg.fastEmaPeriod}, "Fast EMA Period", minval=2)`,
-      `slowLen = input.int(${cfg.slowEmaPeriod}, "Slow EMA Period", minval=5)`,
+      `fastLen = input.int(${safeFastEma}, "Fast EMA Period", minval=2)`,
+      `slowLen = input.int(${slowEmaPeriod}, "Slow EMA Period", minval=3)`,
       '',
       'fastEma = ta.ema(close, fastLen)',
       'slowEma = ta.ema(close, slowLen)',
@@ -57,9 +92,9 @@ export function generatePineScriptV5(ctx: PineExportContext): string {
     ];
   } else if (cfg.strategyId === 'rsi_mean_reversion') {
     body = [
-      `rsiLen        = input.int(${cfg.rsiPeriod}, "RSI Period", minval=2)`,
-      `rsiOversold   = input.float(${cfg.rsiOversold}, "Oversold Entry Level")`,
-      `rsiOverbought = input.float(${cfg.rsiOverbought}, "Overbought Exit Level")`,
+      `rsiLen        = input.int(${rsiPeriod}, "RSI Period", minval=2)`,
+      `rsiOversold   = input.float(${rsiOversold}, "Oversold Entry Level")`,
+      `rsiOverbought = input.float(${rsiOverbought}, "Overbought Exit Level")`,
       '',
       'rsiVal = ta.rsi(close, rsiLen)',
       'longCondition = ta.crossover(rsiVal, rsiOversold)',
@@ -74,11 +109,11 @@ export function generatePineScriptV5(ctx: PineExportContext): string {
     ];
   } else if (cfg.strategyId === 'bollinger_breakout') {
     body = [
-      `bbLen  = input.int(${cfg.bbPeriod}, "Bollinger Period", minval=5)`,
-      `bbMult = input.float(${cfg.bbStdDev}, "Bollinger StdDev Multiplier")`,
+      `bbLen  = input.int(${bbPeriod}, "Bollinger Period", minval=5)`,
+      `bbMult = input.float(${bbStdDev}, "Bollinger StdDev Multiplier")`,
       '',
       '[mid, upper, lower] = ta.bb(close, bbLen, bbMult)',
-      'longCondition = close <= lower',
+      'longCondition = ta.crossover(close, lower)',
       'exitCondition = close >= upper',
       '',
       'if (longCondition)',

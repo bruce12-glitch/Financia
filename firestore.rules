@@ -28,8 +28,12 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidDecimal(val, maxLen) {
+    function isValidNonNegativeDecimal(val, maxLen) {
       return val is string && val.size() >= 1 && val.size() <= maxLen && val.matches('^[0-9]+(\\.[0-9]{1,6})?$');
+    }
+
+    function isValidDecimal(val, maxLen) {
+      return isValidNonNegativeDecimal(val, maxLen) && !val.matches('^0+(?:\\.0+)?$');
     }
 
     function incoming() {
@@ -85,6 +89,7 @@ service cloud.firestore {
         && data.targetEquityPct is number && data.targetEquityPct >= 0 && data.targetEquityPct <= 100
         && data.targetDebtPct is number && data.targetDebtPct >= 0 && data.targetDebtPct <= 100
         && data.targetGoldPct is number && data.targetGoldPct >= 0 && data.targetGoldPct <= 100
+        && (data.targetEquityPct + data.targetDebtPct + data.targetGoldPct) == 100
         && data.driftThresholdPct is number && data.driftThresholdPct >= 1 && data.driftThresholdPct <= 50
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -108,7 +113,7 @@ service cloud.firestore {
         && isValidId(data.portfolioId)
         && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32 && data.symbol.matches('^[A-Za-z0-9._\\-^]+$')
         && data.schemeName is string && data.schemeName.size() >= 1 && data.schemeName.size() <= 160
-        && (!('isin' in data) || (data.isin is string && data.isin.size() <= 24))
+        && (!('isin' in data) || (data.isin is string && (data.isin.size() == 0 || data.isin.matches('^IN[A-Z0-9]{10}$'))))
         && data.assetClass in ['Equity', 'Debt', 'Gold', 'Hybrid', 'Global ETF']
         && data.txType in ['BUY', 'SELL', 'SIP', 'SWITCH_IN', 'SWITCH_OUT', 'DIVIDEND']
         && data.tradeDate is string && data.tradeDate.size() == 10 && data.tradeDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -140,9 +145,9 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
         && data.rebalanceFrequency in ['NONE', 'MONTHLY', 'QUARTERLY', 'ANNUAL', 'DRIFT_5PCT']
         && isValidDecimal(data.initialCapital, 24)
-        && isValidDecimal(data.monthlySip, 24)
+        && isValidNonNegativeDecimal(data.monthlySip, 24)
         && data.horizonYears is number && data.horizonYears >= 1 && data.horizonYears <= 30
-        && data.benchmarkSymbol is string && data.benchmarkSymbol.size() >= 1 && data.benchmarkSymbol.size() <= 24
+        && data.benchmarkSymbol is string && data.benchmarkSymbol.size() >= 1 && data.benchmarkSymbol.size() <= 24 && data.benchmarkSymbol.matches('^[A-Za-z0-9._\\-^ ]+$')
         && data.allocations is list && data.allocations.size() >= 1 && data.allocations.size() <= 15 && data.allocations[0] is map
         && data.summaryCagrPct is number && data.summaryCagrPct >= -100 && data.summaryCagrPct <= 500
         && data.summarySharpe is number && data.summarySharpe >= -20 && data.summarySharpe <= 20

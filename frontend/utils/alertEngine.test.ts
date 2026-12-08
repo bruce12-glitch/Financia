@@ -53,3 +53,13 @@ test('computeTargetPercentDelta and parseFormattedPrice compute signed deltas an
   assert.equal(parseFormattedPrice('25,291.10'), 25291.1);
   assert.equal(parseFormattedPrice('$138.60'), 138.6);
 });
+
+test('validatePriceAlertInput rejects scientific/hex/malformed commas and accepts Indian comma grouping', () => {
+  assert.equal(validatePriceAlertInput({ targetPriceRaw: '1e5', currentPrice: 100 }).valid, false);
+  assert.equal(validatePriceAlertInput({ targetPriceRaw: '0x10', currentPrice: 100 }).valid, false);
+  assert.equal(validatePriceAlertInput({ targetPriceRaw: '1,2', currentPrice: 100 }).valid, false);
+
+  const indian = validatePriceAlertInput({ targetPriceRaw: '1,25,000.50', currentPrice: 100000 });
+  assert.equal(indian.valid, true);
+  assert.equal(indian.parsedPrice, 125000.5);
+});

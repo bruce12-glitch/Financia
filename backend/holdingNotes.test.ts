@@ -21,6 +21,7 @@ async function startTestServer() {
     baseUrl,
     cleanup: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      store.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     },
   };

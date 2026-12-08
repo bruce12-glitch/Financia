@@ -4,6 +4,10 @@ import { anonymizeClientIp } from '../middleware/securityMiddleware.ts';
 export type AuditEventType =
   | 'auth.login.success'
   | 'auth.login.failed'
+  | 'auth.lockout'
+  | 'auth.password_changed'
+  | 'auth.logout_all'
+  | 'auth.oauth.rejected'
   | 'auth.register'
   | 'auth.logout'
   | 'alerts.create'
@@ -21,8 +25,12 @@ export type AuditEventType =
   | 'portfolio_tx.import'
   | 'portfolio.cas_pdf_parsed'
   | 'portfolio.cas_pdf_error'
+  | 'hygiene.whitelist.update'
+  | 'hygiene.whitelist.delete'
+  | 'catalog.sync'
   | 'db_inspector.query'
   | 'db_inspector.denied'
+  | 'security.data_export'
   | 'security.rate_limited';
 
 export interface SecurityAuditEntry {
@@ -40,6 +48,7 @@ const MAX_AUDIT_ENTRIES = 300;
 export interface AuditPersistenceSink {
   appendAuditEntry(entry: SecurityAuditEntry): void;
   listAuditEntriesForUser(userId: string, limit?: number): SecurityAuditEntry[];
+  listAuditEntriesForAdmin?(limit?: number): SecurityAuditEntry[];
 }
 
 export class AuditLogService {
@@ -64,7 +73,15 @@ export class AuditLogService {
       userId: input.userId ?? null,
       maskedIp: anonymizeClientIp(input.rawIp),
       detail: input.detail.slice(0, 180),
-      severity: input.severity ?? (input.event === 'auth.login.failed' || input.event === 'security.rate_limited' ? 'warning' : 'info'),
+      severity:
+        input.severity ??
+        (input.event === 'auth.login.failed' ||
+        input.event === 'auth.lockout' ||
+        input.event === 'auth.oauth.rejected' ||
+        input.event === 'db_inspector.denied' ||
+        input.event === 'security.rate_limited'
+          ? 'warning'
+          : 'info'),
     };
     this.entries.unshift(entry);
     if (this.entries.length > MAX_AUDIT_ENTRIES) {
@@ -89,6 +106,19 @@ export class AuditLogService {
       // Fallback to in-memory ring buffer
     }
     return this.entries.filter((e) => e.userId === userId).slice(0, safeLimit);
+  }
+
+  listForAdmin(limit = 40): SecurityAuditEntry[] {
+    const safeLimit = Math.max(1, Math.min(100, limit));
+    try {
+      if (this.persistentSink?.listAuditEntriesForAdmin) {
+        const persisted = this.persistentSink.listAuditEntriesForAdmin(safeLimit);
+        if (persisted.length > 0) return persisted;
+      }
+    } catch {
+      // Fallback to in-memory ring buffer
+    }
+    return this.entries.slice(0, safeLimit);
   }
 }
 

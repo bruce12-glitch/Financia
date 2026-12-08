@@ -65,3 +65,12 @@ test('resolveSoundForPriority honors master mute, per-priority enable toggle, an
   });
   assert.equal(silentLow.shouldPlay, false);
 });
+
+test('resolveSoundForPriority falls back cleanly when volume is NaN', () => {
+  const nanVol = resolveSoundForPriority('high', {
+    ...DEFAULT_ALERT_AUDIO_PREFS,
+    volume: Number.NaN,
+  });
+  assert.equal(nanVol.shouldPlay, true);
+  assert.equal(nanVol.effectiveVolume, 0.65);
+});

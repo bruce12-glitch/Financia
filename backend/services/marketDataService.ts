@@ -5,7 +5,7 @@ import { StockQuote } from '../../frontend/types/financia.ts';
 import { fetchApiNinjasEtfQuote, fetchFmpQuote } from './etfFmpService.ts';
 
 const SEC_USER_AGENT =
-  process.env.SEC_USER_AGENT || 'Financia ResearchEngine/1.0 (subashree04116@gmail.com)';
+  process.env.SEC_USER_AGENT || 'Financia ResearchEngine/1.0 (contact@financia.app)';
 
 interface SecTickerEntry {
   cik_str: number;
@@ -767,7 +767,7 @@ export async function fetchMarketstackEtf(
 
   try {
     const res = await fetchWithTimeout(
-      `http://api.marketstack.com/v1/eod?access_key=${encodeURIComponent(
+      `https://api.marketstack.com/v1/eod?access_key=${encodeURIComponent(
         apiKey
       )}&symbols=${encodeURIComponent(msSymbol)}&limit=14`,
       { headers: { Accept: 'application/json' } },

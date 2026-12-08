@@ -242,7 +242,12 @@ export function evaluateTaxHarvestingAndSwitchPlan(
           .times(unitsDec)
           .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
         const offsetRateDec =
-          lot.taxClassification === 'STCG' ? taxRateStcgDec : taxRateLtcgDec;
+          lot.taxClassification === 'SLAB_TAXED' ||
+          (lot.taxClassification === 'STCG' && holding.assetClass !== 'Equity')
+            ? new FinDecimal('0.30')
+            : lot.taxClassification === 'STCG'
+              ? taxRateStcgDec
+              : taxRateLtcgDec;
         const estimatedOffsetSavedDec = absLossDec
           .times(offsetRateDec)
           .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
@@ -391,8 +396,10 @@ export function evaluateTaxHarvestingAndSwitchPlan(
  */
 function safeCsvCell(value: string | number | boolean): string {
   const raw = String(value ?? '');
-  const trimmed = raw.replace(/\r?\n/g, ' ');
-  const neutralized = /^[=+\-@\t\r]/.test(trimmed) ? `'${trimmed}` : trimmed;
+  const singleLine = raw.replace(/\r?\n/g, ' ');
+  const isFormula =
+    /^[=+\-@\t\r]/.test(singleLine) || /^[=+\-@]/.test(singleLine.trimStart());
+  const neutralized = isFormula ? `'${singleLine}` : singleLine;
   if (/[",]/.test(neutralized)) {
     return `"${neutralized.replace(/"/g, '""')}"`;
   }

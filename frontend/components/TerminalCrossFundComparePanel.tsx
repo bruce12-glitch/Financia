@@ -25,6 +25,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { SCREENER_FUNDS, ScreenerFundRecord } from '../utils/screenerEngine';
+import { loadStoredAuthSession } from '../utils/authEngine';
 import { buildHistoricalPortfolioReplay } from '../utils/portfolioAllocatorEngine';
 import { buildCrossFundComparison } from '../utils/rebalanceEngine';
 import { getFundIntelligence } from '../utils/fundIntelligenceEngine';
@@ -148,6 +149,8 @@ export const TerminalCrossFundComparePanel: React.FC<
   const handleSwap = () => {
     setSymbolA(symbolB);
     setSymbolB(symbolA);
+    onSelectPrimary(symbolB);
+    onChangeComparisonTickers([symbolA]);
   };
 
   const handleApplyPreset = (a: string, b: string) => {
@@ -305,16 +308,21 @@ export const TerminalCrossFundComparePanel: React.FC<
         overlap_weight_pct: resolvedOverlap.overlap_weight_pct,
         top_overlapping_securities: resolvedOverlap.top_overlapping_securities.slice(0, 5),
       };
+      const session = loadStoredAuthSession();
       const res = await fetch('/api/ai/compare-brief', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        },
+        credentials: 'same-origin',
         body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
         setAiBriefError(data?.error || 'Could not generate comparison brief.');
       } else {
-        setAiBriefText(data?.brief || data?.summary || 'Comparison brief generated.');
+        setAiBriefText(data?.answer || data?.brief || data?.summary || 'Comparison brief generated.');
       }
     } catch {
       setAiBriefError('Network error requesting compact comparison brief.');

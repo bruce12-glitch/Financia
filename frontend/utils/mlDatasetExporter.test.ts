@@ -104,6 +104,7 @@ test('CSV export neutralizes formula-injection payloads on metadata strings whil
   assert.equal(formatSafeCsvCell('@HYPERLINK("x")', true), `"'@HYPERLINK(""x"")"`);
   assert.equal(formatSafeCsvCell('\tFormula', true), `"'\tFormula"`);
   assert.equal(formatSafeCsvCell('\rFormula', true), `"'\rFormula"`);
+  assert.equal(formatSafeCsvCell('  =CMD', true), `"'  =CMD"`);
   // Legitimate negative numbers must NEVER be prefixed with a single quote!
   assert.equal(formatSafeCsvCell(-0.0142, false), '-0.0142');
   assert.equal(formatSafeCsvCell(-12.45, false), '-12.45');

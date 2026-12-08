@@ -90,15 +90,47 @@ export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
       workspaceDb.close();
     },
 
-    // Accounts
+    // Accounts & Security Lifecycle
     getAccount(email: string): StoredAccountRecord | undefined {
       return workspaceDb.getAccount(email);
+    },
+    getAccountById(userId: string): StoredAccountRecord | undefined {
+      return workspaceDb.getAccountById(userId);
     },
     hasAccount(email: string): boolean {
       return workspaceDb.hasAccount(email);
     },
     setAccount(email: string, record: StoredAccountRecord): void {
       workspaceDb.setAccount(email, record);
+    },
+    recordFailedLoginAttempt(
+      email: string,
+      maxAttempts?: number,
+      lockoutMs?: number,
+      nowMs?: number
+    ) {
+      return workspaceDb.recordFailedLoginAttempt(email, maxAttempts, lockoutMs, nowMs);
+    },
+    resetFailedLoginAttempts(email: string): void {
+      workspaceDb.resetFailedLoginAttempts(email);
+    },
+    incrementTokenVersion(userId: string): number {
+      return workspaceDb.incrementTokenVersion(userId);
+    },
+    updateUserPassword(userId: string, newSalt: string, newPasswordHash: string): number {
+      return workspaceDb.updateUserPassword(userId, newSalt, newPasswordHash);
+    },
+    revokeTokenJti(jti: string, expiresAtMs: number, nowMs?: number): void {
+      workspaceDb.revokeTokenJti(jti, expiresAtMs, nowMs);
+    },
+    isTokenJtiRevoked(jti: string, nowMs?: number): boolean {
+      return workspaceDb.isTokenJtiRevoked(jti, nowMs);
+    },
+    runInImmediateTransaction<T>(fn: () => T): T {
+      return workspaceDb.runInImmediateTransaction(fn);
+    },
+    exportUserDataBundle(userId: string) {
+      return workspaceDb.exportUserDataBundle(userId);
     },
     listAccountCount(): number {
       return workspaceDb.listAccountCount();
@@ -208,6 +240,9 @@ export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
     },
     listAuditEntriesForUser(userId: string, limit = 20): SecurityAuditEntry[] {
       return workspaceDb.listAuditEntriesForUser(userId, limit);
+    },
+    listAuditEntriesForAdmin(limit = 40): SecurityAuditEntry[] {
+      return workspaceDb.listAuditEntriesForAdmin(limit);
     },
 
     // Durable Idempotency Keys

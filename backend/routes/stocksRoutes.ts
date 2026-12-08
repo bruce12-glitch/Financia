@@ -1,4 +1,4 @@
-import { Request, Response, Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { INITIAL_STOCKS } from '../../frontend/data/marketData.ts';
 import { SUPERCHART_INSTRUMENTS } from '../../frontend/data/tradingViewData.ts';
 import { parseBinanceKlines, parseSecCompanyFacts } from '../../frontend/utils/liveDataParsers.ts';
@@ -53,6 +53,36 @@ function normalizeTimeframe(raw: unknown): SupportedTimeframe {
   const candidate = String(raw || '4M').trim().toUpperCase();
   return VALID_TIMEFRAMES.has(candidate) ? (candidate as SupportedTimeframe) : '4M';
 }
+
+function parseBoundedInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(num)));
+}
+
+const VALID_KLINE_INTERVALS = new Set([
+  '1m',
+  '3m',
+  '5m',
+  '15m',
+  '30m',
+  '1h',
+  '2h',
+  '4h',
+  '6h',
+  '8h',
+  '12h',
+  '1d',
+  '3d',
+  '1w',
+  '1M',
+]);
+
+const asyncHandler =
+  (fn: (req: Request, res: Response) => Promise<void>) =>
+  (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res)).catch(next);
+  };
 
 export function createStocksRouter(
   navDbOverride?: NavDatabaseService | null,
@@ -110,7 +140,7 @@ export function createStocksRouter(
     });
   });
 
-  router.get('/quote/:symbol', async (req, res) => {
+  router.get('/quote/:symbol', asyncHandler(async (req, res) => {
     const symbol = String(req.params.symbol || 'GOLDBEES').trim().toUpperCase();
     if (!/^[A-Z0-9.^-]{1,14}$/.test(symbol)) {
       res.status(400).json({ error: 'Invalid symbol format.' });
@@ -156,15 +186,24 @@ export function createStocksRouter(
       d: fallback.change,
       dp: fallback.changePercent,
     });
-  });
+  }));
 
   const handleGoldKlines = async (req: Request, res: Response) => {
     const symbol = String(req.query.symbol || 'PAXGUSDT')
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
-    const interval = String(req.query.interval || '1h').trim();
-    const limit = Math.min(200, Math.max(8, Number(req.query.limit || 24)));
+    if (!symbol || symbol.length < 3 || symbol.length > 16) {
+      res.status(400).json({ error: 'Invalid bullion klines symbol parameter.' });
+      return;
+    }
+    const rawInterval = String(req.query.interval || '1h').trim();
+    if (!VALID_KLINE_INTERVALS.has(rawInterval)) {
+      res.status(400).json({ error: 'Unsupported kline interval.' });
+      return;
+    }
+    const interval = rawInterval;
+    const limit = parseBoundedInt(req.query.limit, 24, 8, 1000);
 
     try {
       const binanceRes = await fetchWithTimeout(
@@ -200,32 +239,37 @@ export function createStocksRouter(
     });
   };
 
-  router.get('/gold/klines', handleGoldKlines);
-  router.get('/crypto/klines', handleGoldKlines);
+  router.get('/gold/klines', asyncHandler(handleGoldKlines));
+  router.get('/crypto/klines', asyncHandler(handleGoldKlines));
 
-  router.get('/sec/company/:ticker', async (req, res) => {
+  router.get('/sec/company/:ticker', asyncHandler(async (req, res) => {
     const ticker = String(req.params.ticker || 'GLD').trim().toUpperCase();
-    const meta = await resolveSecCompanyMeta(ticker);
+    const check = validateTickerInput(ticker);
+    if (!check.valid) {
+      res.status(400).json({ error: check.error || 'Invalid SEC ticker format.' });
+      return;
+    }
+    const meta = await resolveSecCompanyMeta(check.normalized);
     if (!meta) {
-      res.status(404).json({ error: `No SEC CIK mapping found for ${ticker}` });
+      res.status(404).json({ error: `No SEC CIK mapping found for ${check.normalized}` });
       return;
     }
 
     const factsPayload = await fetchSecCompanyFacts(meta.cik);
-    const base = synthesizeCustomTickerReport(ticker, INITIAL_STOCKS);
+    const base = synthesizeCustomTickerReport(check.normalized, INITIAL_STOCKS);
     const enriched = factsPayload
       ? parseSecCompanyFacts(factsPayload, meta.cik, meta.title, base)
       : { ...base, cik: meta.cik, name: meta.title };
 
     res.json({
       source: factsPayload ? 'sec-edgar-xbrl' : 'sec-edgar-cik',
-      ticker,
+      ticker: check.normalized,
       cik: meta.cik,
       title: meta.title,
       edgarUrl: `https://www.sec.gov/edgar/browse/?CIK=${meta.cik}`,
       quarterlyFinancials: enriched.report.financial_charts.financial_performance_4q,
     });
-  });
+  }));
 
   const handleAnalyze = async (req: Request, res: Response) => {
     const rawTicker = String(req.query.ticker || 'QQQ').trim().toUpperCase();
@@ -287,8 +331,8 @@ export function createStocksRouter(
     });
   };
 
-  router.get('/funds/analyze', handleAnalyze);
-  router.get('/stocks/analyze', handleAnalyze);
+  router.get('/funds/analyze', asyncHandler(handleAnalyze));
+  router.get('/stocks/analyze', asyncHandler(handleAnalyze));
 
   // Batch live AMFI Mark-to-Market NAV resolver across 11,500+ SQLite schemes + nav_master + core screener catalog
   router.post('/funds/batch-nav', (req, res) => {
@@ -351,11 +395,11 @@ export function createStocksRouter(
     }
 
     for (const code of uniqueCodes) {
-      // 1. Primary: 11,500+ AMFI SQLite terminal catalog (exact 6-digit AMFI code, ticker alias, or exact 12-char ISIN — never fuzzy name match)
+      // 1. Primary: 11,500+ AMFI SQLite terminal catalog (exact scheme_code, ticker alias, or exact 12-char ISIN — never fuzzy name match)
       if (mfDb) {
         const exactIsin = isinMap.get(code) ?? null;
         const dossier =
-          mfDb.getTerminalFundDossier(code) ??
+          mfDb.getExactTerminalFund(code) ??
           (exactIsin ? mfDb.findSchemeByIsinOrName(exactIsin, null) : null);
         if (dossier && Number.isFinite(dossier.nav) && dossier.nav > 0) {
           navs[code] = {
@@ -405,7 +449,7 @@ export function createStocksRouter(
     });
   });
 
-  // Unified Fund Terminal database autocomplete suggestions (Core 20 ETFs/MFs + SQLite nav_master schemes)
+  // Unified Fund Terminal database autocomplete suggestions (Core 20 ETFs/MFs + SQLite mfDb catalog + SQLite nav_master schemes)
   router.get('/terminal/suggest', (req, res) => {
     const query = typeof req.query.q === 'string' ? req.query.q : '';
     const rawFilter = typeof req.query.filter === 'string' ? req.query.filter : 'ALL';
@@ -413,24 +457,78 @@ export function createStocksRouter(
     const filter: TerminalSuggestionFilter = validFilters.has(rawFilter as TerminalSuggestionFilter)
       ? (rawFilter as TerminalSuggestionFilter)
       : 'ALL';
-    const limit = Math.min(60, Math.max(1, Number(req.query.limit || 24) || 24));
+    const limit = parseBoundedInt(req.query.limit, 24, 1, 60);
 
     const db = resolveNavDb();
-    const navDbSchemes = db && db.isConnected() ? db.listSchemes(100, 0) : [];
+    const navDbSchemes =
+      db && db.isConnected()
+        ? query.trim()
+          ? db.searchSchemes(query, Math.max(25, limit))
+          : db.listSchemes(100, 0)
+        : [];
+
+    const v1CatalogItems =
+      mfDb && filter !== 'SQLITE_DB'
+        ? mfDb
+            .searchTerminalFunds({
+              q: query.trim() || undefined,
+              instrumentType:
+                filter === 'ETF' ? 'ETF' : filter === 'Mutual Fund' ? 'Mutual Fund' : undefined,
+              activeOnly: true,
+              limit: Math.max(24, limit),
+            })
+            .map((row) => ({
+              scheme_code: row.scheme_code,
+              isin: row.isin,
+              scheme_name: row.scheme_name,
+              amc: row.amc,
+              instrument_type: row.instrument_type,
+              asset_class: row.asset_class,
+              sub_category: row.sub_category,
+              plan_type: row.plan_type,
+              option_type: row.option_type,
+              nav: row.nav,
+              nav_date: row.nav_date,
+              is_active: row.is_active,
+              fund_aum_cr: row.fund_aum_cr,
+              ter_direct: row.ter_direct,
+              ter_regular: row.ter_regular,
+              riskometer: row.riskometer,
+              cagr_1y: row.cagr_1y ?? null,
+              cagr_3y: row.cagr_3y ?? null,
+              cagr_5y: row.cagr_5y ?? null,
+              benchmark_3y: row.benchmark_3y ?? null,
+              sharpe: row.sharpe ?? null,
+              max_drawdown: row.max_drawdown ?? null,
+              hygiene_status: row.hygiene_status,
+              hygiene_reason: row.hygiene_reason,
+              latest_nav_date: row.latest_nav_date,
+              business_days_stale: row.business_days_stale,
+            }))
+        : [];
+
     const suggestions = buildTerminalSuggestions({
       query,
       catalogFunds: SCREENER_FUNDS,
       navDbSchemes,
+      v1CatalogItems,
       filter,
       limit,
     });
 
     res.json({
-      source: db && db.isConnected() ? 'catalog+sqlite-nav-master' : 'catalog-only',
+      source: mfDb
+        ? db && db.isConnected()
+          ? 'catalog+sqlite-mfdb+nav-master'
+          : 'catalog+sqlite-mfdb'
+        : db && db.isConnected()
+          ? 'catalog+sqlite-nav-master'
+          : 'catalog-only',
       query,
       filter,
       totalCatalog: SCREENER_FUNDS.length,
       totalNavDb: navDbSchemes.length,
+      totalTerminalCatalog: v1CatalogItems.length,
       suggestions,
     });
   });
@@ -443,8 +541,8 @@ export function createStocksRouter(
     }
 
     const timeframe = normalizeTimeframe(req.query.timeframe);
-    const requestedRsi = Math.min(28, Math.max(2, Number(req.query.rsiPeriod || 14) || 14));
-    const smaPeriod = Math.min(20, Math.max(2, Number(req.query.smaPeriod || 5) || 5));
+    const requestedRsi = parseBoundedInt(req.query.rsiPeriod, 14, 2, 28);
+    const smaPeriod = parseBoundedInt(req.query.smaPeriod, 5, 2, 20);
 
     const { stock, source } = await enrichStockQuote(check.normalized);
     const series = getSeriesForTimeframe(stock.report.financial_charts.stock_price_4m, timeframe);
@@ -485,8 +583,8 @@ export function createStocksRouter(
     });
   };
 
-  router.get('/funds/technicals/:ticker', handleTechnicals);
-  router.get('/stocks/technicals/:ticker', handleTechnicals);
+  router.get('/funds/technicals/:ticker', asyncHandler(handleTechnicals));
+  router.get('/stocks/technicals/:ticker', asyncHandler(handleTechnicals));
 
   const handleCompare = async (req: Request, res: Response) => {
     const primaryCheck = validateTickerInput(String(req.query.primary || 'GOLDBEES'));
@@ -508,7 +606,7 @@ export function createStocksRouter(
       : [];
 
     const timeframe = normalizeTimeframe(req.query.timeframe);
-    const requestedRsi = Math.min(28, Math.max(2, Number(req.query.rsiPeriod || 14) || 14));
+    const requestedRsi = parseBoundedInt(req.query.rsiPeriod, 14, 2, 28);
 
     const [primaryResult, ...secondaryResults] = await Promise.all([
       enrichStockQuote(primaryCheck.normalized),
@@ -530,24 +628,24 @@ export function createStocksRouter(
     });
   };
 
-  router.get('/funds/compare', handleCompare);
-  router.get('/stocks/compare', handleCompare);
+  router.get('/funds/compare', asyncHandler(handleCompare));
+  router.get('/stocks/compare', asyncHandler(handleCompare));
 
   // Full AMFI Mutual Fund API (https://api.mfapi.in) Endpoints
-  router.get('/mf/search', async (req, res) => {
+  router.get('/mf/search', asyncHandler(async (req, res) => {
     const query = String(req.query.q || '').trim();
     const result = await searchAmfiSchemes(query);
-    res.json(result);
-  });
+    res.json({ ...result, results: result.schemes });
+  }));
 
-  router.get('/mf', async (req, res) => {
-    const limit = Number(req.query.limit || 50);
-    const offset = Number(req.query.offset || 0);
+  router.get('/mf', asyncHandler(async (req, res) => {
+    const limit = parseBoundedInt(req.query.limit, 50, 1, 200);
+    const offset = parseBoundedInt(req.query.offset, 0, 0, 100_000);
     const result = await listAmfiSchemes(limit, offset);
     res.json(result);
-  });
+  }));
 
-  router.get('/mf/:schemeCode/latest', async (req, res) => {
+  router.get('/mf/:schemeCode/latest', asyncHandler(async (req, res) => {
     const code = String(req.params.schemeCode || '').trim();
     if (!/^\d{4,8}$/.test(code)) {
       res.status(400).json({ error: 'Valid numeric AMFI scheme_code required (e.g., 125497).' });
@@ -555,9 +653,9 @@ export function createStocksRouter(
     }
     const result = await fetchAmfiSchemeLatest(code);
     res.json(result);
-  });
+  }));
 
-  router.get('/mf/:schemeCode', async (req, res) => {
+  router.get('/mf/:schemeCode', asyncHandler(async (req, res) => {
     const code = String(req.params.schemeCode || '').trim();
     if (!/^\d{4,8}$/.test(code)) {
       res.status(400).json({ error: 'Valid numeric AMFI scheme_code required (e.g., 125497).' });
@@ -565,7 +663,7 @@ export function createStocksRouter(
     }
     const result = await fetchAmfiSchemeHistory(code);
     res.json(result);
-  });
+  }));
 
   // Local SQLite nav_master (DATABASE_PATH or dev ./amfi_nav_dev.db seeded from amfi_nav_dev.sql)
   router.get('/nav-master/status', (_req, res) => {
@@ -601,8 +699,8 @@ export function createStocksRouter(
       res.status(503).json({ error: 'SQLite nav_master database is not connected.' });
       return;
     }
-    const limit = Number(req.query.limit || 50);
-    const offset = Number(req.query.offset || 0);
+    const limit = parseBoundedInt(req.query.limit, 50, 1, 250);
+    const offset = parseBoundedInt(req.query.offset, 0, 0, 100_000);
     const schemes = db.listSchemes(limit, offset);
     const status = db.getStatus();
     res.json({
@@ -620,7 +718,7 @@ export function createStocksRouter(
       return;
     }
     const query = typeof req.query.q === 'string' ? req.query.q : '';
-    const limit = Number(req.query.limit || 25);
+    const limit = parseBoundedInt(req.query.limit, 25, 1, 100);
     const results = db.searchSchemes(query, limit);
     res.json({
       source: 'sqlite-nav-master',
@@ -665,8 +763,8 @@ export function createStocksRouter(
     const history = db.getSchemeHistory(key, {
       startDate: typeof req.query.start_date === 'string' ? req.query.start_date : undefined,
       endDate: typeof req.query.end_date === 'string' ? req.query.end_date : undefined,
-      page: req.query.page ? Number(req.query.page) : 1,
-      pageSize: req.query.page_size ? Number(req.query.page_size) : 90,
+      page: parseBoundedInt(req.query.page, 1, 1, 1000),
+      pageSize: parseBoundedInt(req.query.page_size, 90, 1, 2000),
     });
     if (!history) {
       res.status(404).json({ error: `NAV history for ${key} not found in SQLite nav_master.` });
@@ -679,17 +777,19 @@ export function createStocksRouter(
   });
 
   // mfnav.in AMFI Scheme, ISIN & Risk Analytics API (120 req/min zero-key)
-  router.get('/mfnav/search', async (req, res) => {
+  router.get('/mfnav/search', asyncHandler(async (req, res) => {
     const query = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const page = parseBoundedInt(req.query.page, 1, 1, 500);
+    const pageSize = parseBoundedInt(req.query.page_size, 25, 1, 100);
     const result = await searchMfnavFunds({
       q: query,
       category: typeof req.query.category === 'string' ? req.query.category : undefined,
-      page: Number(req.query.page || 1),
-      pageSize: Number(req.query.page_size || 25),
+      page,
+      pageSize,
     });
 
     const db = resolveNavDb();
-    if (query && db && db.isConnected()) {
+    if (page === 1 && query && db && db.isConnected()) {
       const localMatches = db.searchSchemes(query, 6);
       if (localMatches.length > 0 && Array.isArray(result.results)) {
         const seen = new Set(result.results.map((item: { scheme_code: number }) => item.scheme_code));
@@ -703,38 +803,49 @@ export function createStocksRouter(
             sub_category: `${row.source} Long-Short`,
             isin: row.isin || undefined,
           }));
-        res.json({ ...result, results: [...mappedLocal, ...result.results] });
+        const baseTotal =
+          typeof (result as { total?: unknown }).total === 'number'
+            ? ((result as { total?: number }).total ?? 0)
+            : result.results.length;
+        res.json({
+          ...result,
+          total: baseTotal + mappedLocal.length,
+          results: [...mappedLocal, ...result.results],
+        });
         return;
       }
     }
 
     res.json(result);
-  });
+  }));
 
-  router.get('/mfnav/categories', async (_req, res) => {
+  router.get('/mfnav/categories', asyncHandler(async (_req, res) => {
     const result = await fetchMfnavCategories();
     res.json(result);
-  });
+  }));
 
-  router.get('/mfnav/date/latest', async (_req, res) => {
+  router.get('/mfnav/date/latest', asyncHandler(async (_req, res) => {
     const result = await fetchMfnavDateLatest();
     res.json(result);
-  });
+  }));
 
-  router.get('/mfnav/nav/:codeOrIsin', async (req, res) => {
+  router.get('/mfnav/nav/:codeOrIsin', asyncHandler(async (req, res) => {
     const key = String(req.params.codeOrIsin || '').trim();
     if (!/^[A-Za-z0-9]{1,16}$/.test(key)) {
       res.status(400).json({ error: 'Valid scheme_code or ISIN required (e.g., 100641 or INF200K01LJ4).' });
       return;
     }
 
+    const page = parseBoundedInt(req.query.page, 1, 1, 1000);
+    const pageSize = parseBoundedInt(req.query.page_size, 30, 1, 2000);
+
     const db = resolveNavDb();
     if (db && db.isConnected()) {
       const localHistory = db.getSchemeHistory(key, {
         startDate: typeof req.query.start_date === 'string' ? req.query.start_date : undefined,
         endDate: typeof req.query.end_date === 'string' ? req.query.end_date : undefined,
-        page: req.query.page ? Number(req.query.page) : 1,
-        pageSize: req.query.page_size ? Number(req.query.page_size) : 30,
+        page,
+        pageSize,
       });
       if (localHistory) {
         res.json({ source: 'sqlite-nav-master', payload: localHistory });
@@ -745,13 +856,13 @@ export function createStocksRouter(
     const result = await fetchMfnavNavSeriesRaw(key, {
       startDate: typeof req.query.start_date === 'string' ? req.query.start_date : undefined,
       endDate: typeof req.query.end_date === 'string' ? req.query.end_date : undefined,
-      page: req.query.page ? Number(req.query.page) : 1,
-      pageSize: req.query.page_size ? Number(req.query.page_size) : 30,
+      page,
+      pageSize,
     });
     res.json(result);
-  });
+  }));
 
-  router.get('/mfnav/fund/:codeOrPlan/:option', async (req, res) => {
+  router.get('/mfnav/fund/:codeOrPlan/:option', asyncHandler(async (req, res) => {
     const plan = String(req.params.codeOrPlan || '').trim();
     const option = String(req.params.option || '').trim();
     if (!/^[A-Za-z0-9_-]{2,24}$/.test(plan) || !/^[A-Za-z0-9_-]{2,24}$/.test(option)) {
@@ -760,9 +871,9 @@ export function createStocksRouter(
     }
     const result = await fetchMfnavFundRaw(`${encodeURIComponent(plan)}/${encodeURIComponent(option)}`);
     res.status(result.status).json({ source: result.source, payload: result.payload });
-  });
+  }));
 
-  router.get('/mfnav/fund/:codeOrIsin', async (req, res) => {
+  router.get('/mfnav/fund/:codeOrIsin', asyncHandler(async (req, res) => {
     const key = String(req.params.codeOrIsin || '').trim();
     if (!/^[A-Za-z0-9_-]{1,24}$/.test(key)) {
       res.status(400).json({ error: 'Valid scheme_code, ISIN, or plan required.' });
@@ -773,14 +884,66 @@ export function createStocksRouter(
     if (db && db.isConnected()) {
       const localDetail = db.getSchemeDetail(key);
       if (localDetail) {
+        const mfRecord =
+          mfDb?.getExactTerminalFund(key) ??
+          mfDb?.getExactTerminalFund(String(localDetail.scheme_code)) ??
+          null;
+        const history = db.getSchemeHistory(key, { page: 1, pageSize: 2000 });
+        const ascPts = history ? [...history.data].reverse() : [];
+        const computeWindowReturn = (daysBack: number): number | null => {
+          if (ascPts.length < 2) return null;
+          const latestPt = ascPts[ascPts.length - 1];
+          const targetDate = new Date(Date.parse(`${latestPt.nav_date}T00:00:00Z`) - daysBack * 86400_000)
+            .toISOString()
+            .slice(0, 10);
+          let anchor = null as (typeof ascPts)[number] | null;
+          for (const pt of ascPts) {
+            if (pt.nav_date <= targetDate) anchor = pt;
+          }
+          if (!anchor && ascPts.length > 0 && daysBack <= 35 && ascPts[0].nav_date > targetDate) {
+            return null;
+          }
+          if (!anchor || anchor.nav <= 0) return null;
+          return (latestPt.nav - anchor.nav) / anchor.nav;
+        };
+        const computeWindowCagr = (years: number): number | null => {
+          if (ascPts.length < 200 * years) return null;
+          const latestPt = ascPts[ascPts.length - 1];
+          const targetDate = new Date(
+            Date.parse(`${latestPt.nav_date}T00:00:00Z`) - Math.round(years * 365.25) * 86400_000
+          )
+            .toISOString()
+            .slice(0, 10);
+          let anchor = null as (typeof ascPts)[number] | null;
+          for (const pt of ascPts) {
+            if (pt.nav_date <= targetDate) anchor = pt;
+          }
+          if (!anchor || anchor.nav <= 0) return null;
+          const actualYears =
+            (Date.parse(`${latestPt.nav_date}T00:00:00Z`) -
+              Date.parse(`${anchor.nav_date}T00:00:00Z`)) /
+            (365.25 * 86400_000);
+          if (actualYears < years * 0.85) return null;
+          return Math.pow(latestPt.nav / anchor.nav, 1 / actualYears) - 1;
+        };
+
+        const cagr3y =
+          mfRecord?.cagr_3y !== null && mfRecord?.cagr_3y !== undefined
+            ? mfRecord.cagr_3y / 100
+            : computeWindowCagr(3);
+        const cagr5y =
+          mfRecord?.cagr_5y !== null && mfRecord?.cagr_5y !== undefined
+            ? mfRecord.cagr_5y / 100
+            : computeWindowCagr(5);
+
         res.json({
           source: 'sqlite-nav-master',
           payload: {
             scheme_code: localDetail.scheme_code,
             scheme_name: localDetail.scheme_name,
-            fund_house: `${localDetail.source} Desk`,
-            scheme_category: localDetail.source,
-            sub_category: 'Specialized Investment Fund',
+            fund_house: mfRecord?.amc || `${localDetail.source} Desk`,
+            scheme_category: mfRecord?.asset_class || localDetail.source,
+            sub_category: mfRecord?.sub_category || 'Specialized Investment Fund',
             plan_type: localDetail.scheme_name.toLowerCase().includes('direct') ? 'Direct' : 'Regular',
             option_type: localDetail.scheme_name.toLowerCase().includes('idcw') ? 'IDCW' : 'Growth',
             isin: localDetail.isin,
@@ -788,9 +951,16 @@ export function createStocksRouter(
             latest_nav_date: localDetail.latest_date,
             latest_day_change_pct: localDetail.day_change_pct,
             last_updated: localDetail.latest_date,
+            aum_crores: mfRecord?.fund_aum_cr ?? null,
             source: 'sqlite-nav-master',
             daily_metrics: {
+              return_1d:
+                localDetail.day_change_pct !== null ? localDetail.day_change_pct / 100 : null,
+              return_1m: computeWindowReturn(30),
+              return_3m: computeWindowReturn(90),
               cagr_1y: localDetail.cagr_1y_pct !== null ? localDetail.cagr_1y_pct / 100 : null,
+              cagr_3y: cagr3y,
+              cagr_5y: cagr5y,
               vol_3y:
                 localDetail.annualized_volatility_pct !== null
                   ? localDetail.annualized_volatility_pct / 100
@@ -806,22 +976,22 @@ export function createStocksRouter(
 
     const result = await fetchMfnavFundRaw(encodeURIComponent(key));
     res.status(result.status).json({ source: result.source, payload: result.payload });
-  });
+  }));
 
   // API Ninjas ETF API + FMP Stable ETF, Sovereign Yield Curve, Bullion & Macro Routes
-  router.get('/etf/list', async (req, res) => {
+  router.get('/etf/list', asyncHandler(async (req, res) => {
     const provider = String(req.query.provider || 'ninjas').toLowerCase();
     if (provider === 'fmp') {
       const fmpRes = await fetchFmpEndpoint('etf-list');
       res.json(fmpRes);
       return;
     }
-    const offset = Number(req.query.offset || 0);
+    const offset = parseBoundedInt(req.query.offset, 0, 0, 100_000);
     const result = await fetchApiNinjasEtfList(offset);
     res.json(result);
-  });
+  }));
 
-  router.get('/etf/search', async (req, res) => {
+  router.get('/etf/search', asyncHandler(async (req, res) => {
     const result = await searchApiNinjasEtfs({
       name: typeof req.query.name === 'string' ? req.query.name : undefined,
       min_aum: typeof req.query.min_aum === 'string' ? req.query.min_aum : undefined,
@@ -830,12 +1000,12 @@ export function createStocksRouter(
       max_expense_ratio: typeof req.query.max_expense_ratio === 'string' ? req.query.max_expense_ratio : undefined,
       holdings: typeof req.query.holdings === 'string' ? req.query.holdings : undefined,
       country: typeof req.query.country === 'string' ? req.query.country : undefined,
-      offset: req.query.offset ? Number(req.query.offset) : 0,
+      offset: parseBoundedInt(req.query.offset, 0, 0, 100_000),
     });
     res.json(result);
-  });
+  }));
 
-  router.get('/etf/detail/:symbolOrIsin', async (req, res) => {
+  router.get('/etf/detail/:symbolOrIsin', asyncHandler(async (req, res) => {
     const sym = String(req.params.symbolOrIsin || 'GOLDBEES').trim().toUpperCase();
     if (!/^[A-Z0-9.^-]{1,16}$/.test(sym)) {
       res.status(400).json({ error: 'Invalid ETF ticker or ISIN.' });
@@ -843,16 +1013,24 @@ export function createStocksRouter(
     }
     const dossier = await fetchCombinedEtfDossier(sym);
     res.json(dossier);
-  });
+  }));
 
-  router.get('/etf/holdings/:symbol', async (req, res) => {
+  router.get('/etf/holdings/:symbol', asyncHandler(async (req, res) => {
     const sym = String(req.params.symbol || 'SPY').trim().toUpperCase();
+    if (!/^[A-Z0-9.^-]{1,16}$/.test(sym)) {
+      res.status(400).json({ error: 'Invalid ETF symbol.' });
+      return;
+    }
     const result = await fetchFmpEndpoint('etf/holdings', { symbol: sym });
     res.json({ symbol: sym, ...result });
-  });
+  }));
 
-  router.get('/etf/weightings/:symbol', async (req, res) => {
+  router.get('/etf/weightings/:symbol', asyncHandler(async (req, res) => {
     const sym = String(req.params.symbol || 'SPY').trim().toUpperCase();
+    if (!/^[A-Z0-9.^-]{1,16}$/.test(sym)) {
+      res.status(400).json({ error: 'Invalid ETF symbol.' });
+      return;
+    }
     const [sectors, countries] = await Promise.all([
       fetchFmpEndpoint('etf/sector-weightings', { symbol: sym }),
       fetchFmpEndpoint('etf/country-weightings', { symbol: sym }),
@@ -863,9 +1041,9 @@ export function createStocksRouter(
       countryWeightings: countries.data,
       source: sectors.source,
     });
-  });
+  }));
 
-  router.get('/fmp/isin/:isin', async (req, res) => {
+  router.get('/fmp/isin/:isin', asyncHandler(async (req, res) => {
     const isin = String(req.params.isin || '').trim().toUpperCase();
     if (!/^[A-Z0-9]{10,16}$/.test(isin)) {
       res.status(400).json({ error: 'Valid ISIN identifier required.' });
@@ -873,48 +1051,69 @@ export function createStocksRouter(
     }
     const result = await fetchFmpEndpoint('search-isin', { isin });
     res.json({ isin, ...result });
-  });
+  }));
 
-  router.get('/fmp/funds/disclosures', async (req, res) => {
+  router.get('/fmp/funds/disclosures', asyncHandler(async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
     if (name) {
+      if (name.length > 80 || !/^[A-Za-z0-9 .,'&()-]+$/.test(name)) {
+        res.status(400).json({ error: 'Invalid fund holder search name.' });
+        return;
+      }
       const result = await fetchFmpEndpoint('funds/disclosure-holders-search', { name });
       res.json(result);
       return;
     }
     const symbol = String(req.query.symbol || 'GLD').trim().toUpperCase();
-    const year = String(req.query.year || '2025');
-    const quarter = String(req.query.quarter || '4');
+    const year = String(req.query.year || '2025').trim();
+    const quarter = String(req.query.quarter || '4').trim();
+    if (!/^[A-Z0-9.^-]{1,16}$/.test(symbol)) {
+      res.status(400).json({ error: 'Invalid fund disclosure symbol.' });
+      return;
+    }
+    const parsedYear = Number(year);
+    if (!/^\d{4}$/.test(year) || parsedYear < 1990 || parsedYear > 2100) {
+      res.status(400).json({ error: 'Invalid disclosure year (expected YYYY).' });
+      return;
+    }
+    if (!/^[1-4]$/.test(quarter)) {
+      res.status(400).json({ error: 'Invalid disclosure quarter (1-4).' });
+      return;
+    }
     const result = await fetchFmpEndpoint('funds/disclosure', { symbol, year, quarter });
     res.json({ symbol, year, quarter, ...result });
-  });
+  }));
 
-  router.get('/fmp/batch/etfs', async (_req, res) => {
+  router.get('/fmp/batch/etfs', asyncHandler(async (_req, res) => {
     res.json(await fetchFmpEndpoint('batch-etf-quotes'));
-  });
+  }));
 
-  router.get('/fmp/batch/mutual-funds', async (_req, res) => {
+  router.get('/fmp/batch/mutual-funds', asyncHandler(async (_req, res) => {
     res.json(await fetchFmpEndpoint('batch-mutualfund-quotes'));
-  });
+  }));
 
-  router.get('/fmp/batch/commodities', async (_req, res) => {
+  router.get('/fmp/batch/commodities', asyncHandler(async (_req, res) => {
     res.json(await fetchFmpEndpoint('batch-commodity-quotes'));
-  });
+  }));
 
-  router.get('/fmp/batch/forex', async (_req, res) => {
+  router.get('/fmp/batch/forex', asyncHandler(async (_req, res) => {
     res.json(await fetchFmpEndpoint('batch-forex-quotes', { short: 'true' }));
-  });
+  }));
 
-  router.get('/macro/treasury-rates', async (_req, res) => {
+  router.get('/macro/treasury-rates', asyncHandler(async (_req, res) => {
     const curve = await fetchTreasuryYieldCurve();
     res.json(curve);
-  });
+  }));
 
-  router.get('/macro/indicators', async (req, res) => {
+  router.get('/macro/indicators', asyncHandler(async (req, res) => {
     const name = String(req.query.name || 'CPI').trim();
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) {
+      res.status(400).json({ error: 'Invalid macro indicator parameter.' });
+      return;
+    }
     const result = await fetchFmpEndpoint('economic-indicators', { name });
     res.json({ indicator: name, ...result });
-  });
+  }));
 
   return router;
 }

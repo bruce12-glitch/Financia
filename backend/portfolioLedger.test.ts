@@ -30,6 +30,7 @@ async function startTestServer() {
     cleanup: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       mfDb.close();
+      store.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     },
   };

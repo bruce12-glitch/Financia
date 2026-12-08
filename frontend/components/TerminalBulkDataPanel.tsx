@@ -107,7 +107,13 @@ export const TerminalBulkDataPanel: React.FC<TerminalBulkDataPanelProps> = ({
       try {
         const res = await searchV1FundsPaginated({
           q: amfiQuery.trim() || undefined,
-          instrumentType: amfiTypeFilter !== 'ALL' ? amfiTypeFilter : undefined,
+          instrumentType:
+            amfiTypeFilter === 'Index Fund'
+              ? 'Mutual Fund'
+              : amfiTypeFilter !== 'ALL'
+                ? amfiTypeFilter
+                : undefined,
+          category: amfiTypeFilter === 'Index Fund' ? 'Index' : undefined,
           planType: amfiPlanFilter !== 'ALL' ? amfiPlanFilter : undefined,
           activeOnly: true,
           limit: REGISTRY_PAGE_SIZE,

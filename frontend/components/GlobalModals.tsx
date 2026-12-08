@@ -31,8 +31,8 @@ import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { AuthPageModal } from '../../landing/AuthPageModal';
 
 interface GlobalModalsProps {
-  searchOpen: boolean;
-  onCloseSearch: () => void;
+  searchOpen?: boolean;
+  onCloseSearch?: () => void;
   signupOpen: boolean;
   authInitialMode?: AuthMode;
   onCloseSignup: () => void;
@@ -61,7 +61,7 @@ interface GlobalModalsProps {
 }
 
 export const GlobalModals: React.FC<GlobalModalsProps> = ({
-  searchOpen,
+  searchOpen = false,
   onCloseSearch,
   signupOpen,
   authInitialMode = 'signup',
@@ -97,7 +97,7 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onCloseSearch();
+        onCloseSearch?.();
         onCloseSignup();
         onCloseFxRates();
         onCloseShortcuts?.();
@@ -225,7 +225,7 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
                         } else {
                           onSelectSymbol(row);
                         }
-                        onCloseSearch();
+                        onCloseSearch?.();
                       }}
                       className="w-full px-4 py-3 flex items-center justify-between hover:bg-[#F8F9FD] transition-colors text-left cursor-pointer"
                     >
@@ -266,7 +266,7 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
                       type="button"
                       onClick={() => {
                         onOpenInTerminal?.(String(scheme.schemeCode));
-                        onCloseSearch();
+                        onCloseSearch?.();
                       }}
                       className="w-full px-4 py-2.5 flex items-center justify-between hover:bg-[#EFF6FF] transition-colors text-left cursor-pointer"
                     >
@@ -305,7 +305,7 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
             aria-label={`${selectedSymbol.symbol} Quote Summary`}
             className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center px-4"
           >
-            <div className="w-full max-w-2xl rounded-2xl bg-white text-[#131722] p-6 shadow-2xl border border-[#E0E3EB] max-h-[90vh] overflow-y-auto">
+            <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-[#0b1220] text-[#131722] dark:text-slate-100 p-6 shadow-2xl border border-[#E0E3EB] dark:border-slate-800 max-h-[90vh] overflow-y-auto">
               <div className="flex items-start justify-between gap-4 mb-4">
                 <div className="flex items-center gap-3">
                   <span
@@ -315,10 +315,10 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
                     {selectedSymbol.badgeText}
                   </span>
                   <div>
-                    <h3 className="text-lg font-bold text-[#131722]">
+                    <h3 className="text-lg font-bold text-[#131722] dark:text-white">
                       {selectedSymbol.name} ({selectedSymbol.symbol})
                     </h3>
-                    <div className="text-xs text-[#787B86] uppercase">
+                    <div className="text-xs text-[#787B86] dark:text-slate-400 uppercase">
                       {matchedFund
                         ? `${matchedFund.instrumentType} · ${matchedFund.exchange} · ${matchedFund.category}`
                         : selectedSymbol.category.replace('_', ' ')}
@@ -329,15 +329,15 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
                   type="button"
                   onClick={() => onSelectSymbol(null)}
                   aria-label="Close quote modal"
-                  className="p-1.5 rounded-lg hover:bg-[#F0F3FA] text-[#787B86] cursor-pointer"
+                  className="p-1.5 rounded-lg hover:bg-[#F0F3FA] dark:hover:bg-slate-800 text-[#787B86] dark:text-slate-400 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="flex items-baseline gap-2 mb-4 tabular-nums">
-                <span className="text-3xl font-bold text-[#131722]">{selectedSymbol.price}</span>
-                <span className="text-xs text-[#787B86]">{selectedSymbol.unit}</span>
+                <span className="text-3xl font-bold text-[#131722] dark:text-white">{selectedSymbol.price}</span>
+                <span className="text-xs text-[#787B86] dark:text-slate-400">{selectedSymbol.unit}</span>
                 <span
                   className={`text-sm font-bold ${
                     positive ? 'text-[#089981]' : 'text-[#F23645]'
@@ -348,7 +348,7 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
               </div>
 
               {/* Interactive Recharts Price Curve */}
-              <div className="w-full h-44 mb-4 bg-[#F8F9FD] rounded-xl p-3 border border-[#E0E3EB]">
+              <div className="w-full h-44 mb-4 bg-[#F8F9FD] dark:bg-slate-900 rounded-xl p-3 border border-[#E0E3EB] dark:border-slate-800">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={chartSeries} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
                     <defs>
@@ -382,48 +382,48 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
               {/* 8-Metric Institutional Dossier Grid when matched in 20-fund catalog */}
               {matchedFund && matchedIntel && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-5 text-xs">
-                  <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-2.5">
-                    <div className="text-[10.5px] text-[#64748B]">Expense Ratio</div>
-                    <div className="font-mono font-bold text-[#0F172A] mt-0.5 tabular-nums">
+                  <div className="rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 p-2.5">
+                    <div className="text-[10.5px] text-[#64748B] dark:text-slate-400">Expense Ratio</div>
+                    <div className="font-mono font-bold text-[#0F172A] dark:text-slate-100 mt-0.5 tabular-nums">
                       {matchedFund.about.expenseRatioPct.toFixed(2)}%
                     </div>
                   </div>
-                  <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-2.5">
-                    <div className="text-[10.5px] text-[#64748B]">AUM</div>
-                    <div className="font-mono font-bold text-[#0F172A] mt-0.5 tabular-nums">
+                  <div className="rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 p-2.5">
+                    <div className="text-[10.5px] text-[#64748B] dark:text-slate-400">AUM</div>
+                    <div className="font-mono font-bold text-[#0F172A] dark:text-slate-100 mt-0.5 tabular-nums">
                       {matchedFund.keyStats.aumLabel}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-2.5">
-                    <div className="text-[10.5px] text-[#64748B]">3Y Avg Return</div>
-                    <div className="font-mono font-bold text-[#059669] mt-0.5 tabular-nums">
+                  <div className="rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 p-2.5">
+                    <div className="text-[10.5px] text-[#64748B] dark:text-slate-400">3Y Avg Return</div>
+                    <div className="font-mono font-bold text-[#059669] dark:text-emerald-400 mt-0.5 tabular-nums">
                       +{matchedIntel.returnOnAverage.avgAnnualReturn3Y.toFixed(1)}% / yr
                     </div>
                   </div>
-                  <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-2.5">
-                    <div className="text-[10.5px] text-[#64748B]">3Y Max Drawdown</div>
-                    <div className="font-mono font-bold text-[#DC2626] mt-0.5 tabular-nums">
+                  <div className="rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 p-2.5">
+                    <div className="text-[10.5px] text-[#64748B] dark:text-slate-400">3Y Max Drawdown</div>
+                    <div className="font-mono font-bold text-[#DC2626] dark:text-rose-400 mt-0.5 tabular-nums">
                       {matchedFund.keyStats.maxDrawdown3YPct.toFixed(1)}%
                     </div>
                   </div>
-                  <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 col-span-2">
-                    <div className="text-[10.5px] text-[#64748B]">Sharpe · Sortino · Treynor (3Y)</div>
-                    <div className="font-mono font-bold text-[#0F172A] mt-0.5 tabular-nums">
+                  <div className="rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 p-2.5 col-span-2">
+                    <div className="text-[10.5px] text-[#64748B] dark:text-slate-400">Sharpe · Sortino · Treynor (3Y)</div>
+                    <div className="font-mono font-bold text-[#0F172A] dark:text-slate-100 mt-0.5 tabular-nums">
                       {matchedFund.keyStats.sharpe3Y.toFixed(2)} · {matchedIntel.ratios.sortino3Y.toFixed(2)} · {matchedIntel.ratios.treynorRatio.toFixed(1)}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-2.5">
-                    <div className="text-[10.5px] text-[#64748B]">Lead Manager</div>
-                    <div className="font-semibold text-[#0F172A] mt-0.5 truncate">
+                  <div className="rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 p-2.5">
+                    <div className="text-[10.5px] text-[#64748B] dark:text-slate-400">Lead Manager</div>
+                    <div className="font-semibold text-[#0F172A] dark:text-slate-100 mt-0.5 truncate">
                       {matchedIntel.manager.leadManager}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-2.5">
-                    <div className="text-[10.5px] text-[#64748B]">Bull / Bear 12M</div>
+                  <div className="rounded-lg bg-[#F8FAFC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 p-2.5">
+                    <div className="text-[10.5px] text-[#64748B] dark:text-slate-400">Bull / Bear 12M</div>
                     <div className="font-mono font-bold mt-0.5 tabular-nums">
-                      <span className="text-[#059669]">{matchedIntel.bullCase.headlineMetricValue}</span>
+                      <span className="text-[#059669] dark:text-emerald-400">{matchedIntel.bullCase.headlineMetricValue}</span>
                       <span className="text-[#94A3B8] mx-1">/</span>
-                      <span className="text-[#DC2626]">{matchedIntel.bearCase.headlineMetricValue}</span>
+                      <span className="text-[#DC2626] dark:text-rose-400">{matchedIntel.bearCase.headlineMetricValue}</span>
                     </div>
                   </div>
                 </div>
@@ -483,29 +483,29 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
           aria-label="Market News Briefing"
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center px-4"
         >
-          <div className="w-full max-w-lg rounded-2xl bg-white text-[#131722] p-6 shadow-2xl border border-[#E0E3EB]">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#0b1220] text-[#131722] dark:text-slate-100 p-6 shadow-2xl border border-[#E0E3EB] dark:border-slate-800">
             <div className="flex items-start justify-between gap-4 mb-3">
-              <div className="text-xs font-medium text-[#787B86]">
+              <div className="text-xs font-medium text-[#787B86] dark:text-slate-400">
                 {selectedNews.timeAgo} · {selectedNews.source}
               </div>
               <button
                 type="button"
                 onClick={() => onSelectNews(null)}
                 aria-label="Close news modal"
-                className="p-1.5 rounded-lg hover:bg-[#F0F3FA] text-[#787B86] cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[#F0F3FA] dark:hover:bg-slate-800 text-[#787B86] dark:text-slate-400 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <h3 className="text-lg font-bold text-[#131722] mb-3 leading-snug">
+            <h3 className="text-lg font-bold text-[#131722] dark:text-white mb-3 leading-snug">
               {selectedNews.headline}
             </h3>
-            <p className="text-sm text-[#434651] leading-relaxed mb-4">{selectedNews.summary}</p>
+            <p className="text-sm text-[#434651] dark:text-slate-300 leading-relaxed mb-4">{selectedNews.summary}</p>
             <div className="flex flex-wrap gap-1.5 mb-5">
               {selectedNews.tickers.map((t) => (
                 <span
                   key={t}
-                  className="px-2 py-0.5 rounded bg-[#F0F3FA] text-xs font-mono font-semibold text-[#131722]"
+                  className="px-2 py-0.5 rounded bg-[#F0F3FA] dark:bg-slate-800 text-xs font-mono font-semibold text-[#131722] dark:text-slate-200"
                 >
                   {t}
                 </span>
@@ -532,21 +532,21 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
           aria-label="Community Trade Idea"
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center px-4"
         >
-          <div className="w-full max-w-lg rounded-2xl bg-white text-[#131722] p-6 shadow-2xl border border-[#E0E3EB]">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#0b1220] text-[#131722] dark:text-slate-100 p-6 shadow-2xl border border-[#E0E3EB] dark:border-slate-800">
             <div className="flex items-start justify-between gap-4 mb-2">
-              <span className="text-xs font-mono font-bold text-[#2962FF]">{selectedIdea.symbol}</span>
+              <span className="text-xs font-mono font-bold text-[#2962FF] dark:text-blue-400">{selectedIdea.symbol}</span>
               <button
                 type="button"
                 onClick={() => onSelectIdea(null)}
                 aria-label="Close idea modal"
-                className="p-1.5 rounded-lg hover:bg-[#F0F3FA] text-[#787B86] cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[#F0F3FA] dark:hover:bg-slate-800 text-[#787B86] dark:text-slate-400 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <h3 className="text-lg font-bold text-[#131722] mb-2">{selectedIdea.title}</h3>
-            <p className="text-sm text-[#434651] leading-relaxed mb-4">{selectedIdea.description}</p>
-            <div className="text-xs text-[#787B86] flex items-center justify-between pt-3 border-t border-[#F0F3FA]">
+            <h3 className="text-lg font-bold text-[#131722] dark:text-white mb-2">{selectedIdea.title}</h3>
+            <p className="text-sm text-[#434651] dark:text-slate-300 leading-relaxed mb-4">{selectedIdea.description}</p>
+            <div className="text-xs text-[#787B86] dark:text-slate-400 flex items-center justify-between pt-3 border-t border-[#F0F3FA] dark:border-slate-800">
               <span>Author: {selectedIdea.author} · {selectedIdea.timeLabel}</span>
               <button
                 type="button"
@@ -568,20 +568,20 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
           aria-label="All Major Forex Spot Rates"
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center px-4"
         >
-          <div className="w-full max-w-xl rounded-2xl bg-white text-[#131722] p-6 shadow-2xl border border-[#E0E3EB]">
+          <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-[#0b1220] text-[#131722] dark:text-slate-100 p-6 shadow-2xl border border-[#E0E3EB] dark:border-slate-800">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-[#131722]">Global Forex Spot Rates</h3>
+              <h3 className="text-lg font-bold text-[#131722] dark:text-white">Global Forex Spot Rates</h3>
               <button
                 type="button"
                 onClick={onCloseFxRates}
                 aria-label="Close forex rates modal"
-                className="p-1.5 rounded-lg hover:bg-[#F0F3FA] text-[#787B86] cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[#F0F3FA] dark:hover:bg-slate-800 text-[#787B86] dark:text-slate-400 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="divide-y divide-[#F0F3FA] text-sm tabular-nums">
+            <div className="divide-y divide-[#F0F3FA] dark:divide-slate-800 text-sm tabular-nums">
               {FOREX_PERFORMANCE_PAIRS.map((fx) => (
                 <div key={fx.pair} className="py-2.5 flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
@@ -589,10 +589,10 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
                       {fx.baseFlag}
                       {fx.quoteFlag}
                     </span>
-                    <span className="font-mono font-bold text-[#131722]">{fx.pair}</span>
+                    <span className="font-mono font-bold text-[#131722] dark:text-slate-100">{fx.pair}</span>
                   </div>
                   <div className="flex items-center gap-6">
-                    <span className="font-mono text-[#131722]">{fx.spotRate}</span>
+                    <span className="font-mono text-[#131722] dark:text-slate-200">{fx.spotRate}</span>
                     <span
                       className={`font-mono font-semibold w-16 text-right ${
                         fx.returns['1D'] >= 0 ? 'text-[#089981]' : 'text-[#F23645]'

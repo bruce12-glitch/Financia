@@ -1,4 +1,5 @@
 import * as d3 from 'd3';
+import Decimal from 'decimal.js';
 
 export interface DbHoldingRow {
   fund_code: string;
@@ -169,15 +170,7 @@ const ASSET_GROUP_PALETTE: Record<string, string> = {
 /** Banker's rounding (Round Half to Even) for deterministic financial display precision */
 export function roundHalfEven(value: number, decimals = 2): number {
   if (!Number.isFinite(value)) return 0;
-  const factor = Math.pow(10, decimals);
-  const scaled = value * factor;
-  const floored = Math.floor(scaled);
-  const diff = scaled - floored;
-  const eps = 1e-10;
-  if (Math.abs(diff - 0.5) < eps) {
-    return (floored % 2 === 0 ? floored : floored + 1) / factor;
-  }
-  return Math.round(scaled) / factor;
+  return new Decimal(value).toDecimalPlaces(decimals, Decimal.ROUND_HALF_EVEN).toNumber();
 }
 
 export function getAssetGroupColor(groupName: string): string {
@@ -277,23 +270,28 @@ export function buildHoldingsHierarchy(
   const terRegular = first?.ter_regular ?? null;
   const riskometer = first?.riskometer ?? null;
 
-  // Compute full-portfolio stats BEFORE optional asset group zoom
-  let totalWeightBps = 0;
-  let totalMarketValueLakh = 0;
-  let hhiSum = 0;
+  // Compute full-portfolio stats BEFORE optional asset group zoom using exact Decimal accumulation
+  let totalWeightDec = new Decimal(0);
+  let totalMarketValueDec = new Decimal(0);
+  let hhiSumDec = new Decimal(0);
   const groupTotals = new Map<
     string,
-    { weightBps: number; mvLakh: number; count: number }
+    { weightDec: Decimal; mvDec: Decimal; count: number }
   >();
 
   for (const r of allValidRows) {
-    const bps = Math.round(r.pct_of_fund * 100);
-    totalWeightBps += bps;
-    totalMarketValueLakh += r.market_value_lakh;
-    hhiSum += r.pct_of_fund * r.pct_of_fund;
-    const g = groupTotals.get(r.asset_group) || { weightBps: 0, mvLakh: 0, count: 0 };
-    g.weightBps += bps;
-    g.mvLakh += r.market_value_lakh;
+    const wDec = new Decimal(r.pct_of_fund);
+    const mvDec = new Decimal(r.market_value_lakh);
+    totalWeightDec = totalWeightDec.plus(wDec);
+    totalMarketValueDec = totalMarketValueDec.plus(mvDec);
+    hhiSumDec = hhiSumDec.plus(wDec.times(wDec));
+    const g = groupTotals.get(r.asset_group) || {
+      weightDec: new Decimal(0),
+      mvDec: new Decimal(0),
+      count: 0,
+    };
+    g.weightDec = g.weightDec.plus(wDec);
+    g.mvDec = g.mvDec.plus(mvDec);
     g.count += 1;
     groupTotals.set(r.asset_group, g);
   }
@@ -306,14 +304,15 @@ export function buildHoldingsHierarchy(
     allValidRows.slice(0, 10).reduce((s, r) => s + r.pct_of_fund, 0),
     2
   );
+  const hhiSum = hhiSumDec.toNumber();
   const hhiIndex = roundHalfEven(hhiSum, 1);
   const effectiveHoldings = hhiSum > 0 ? roundHalfEven(10000 / hhiSum, 1) : 0;
 
   const assetGroupBreakdown: AssetGroupSummaryItem[] = Array.from(groupTotals.entries())
     .map(([assetGroup, info]) => ({
       assetGroup,
-      weightPct: roundHalfEven(info.weightBps / 100, 2),
-      marketValueLakh: roundHalfEven(info.mvLakh, 2),
+      weightPct: info.weightDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
+      marketValueLakh: info.mvDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
       securityCount: info.count,
       color: getAssetGroupColor(assetGroup),
     }))
@@ -447,8 +446,8 @@ export function buildHoldingsHierarchy(
     terDirect,
     terRegular,
     riskometer,
-    totalWeightPct: roundHalfEven(totalWeightBps / 100, 2),
-    totalMarketValueLakh: roundHalfEven(totalMarketValueLakh, 2),
+    totalWeightPct: totalWeightDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
+    totalMarketValueLakh: totalMarketValueDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
     securityCount: allValidRows.length,
     top5WeightPct,
     top10WeightPct,

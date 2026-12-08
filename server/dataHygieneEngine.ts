@@ -298,7 +298,7 @@ export function runDataHygieneAudit(
     .prepare('SELECT scheme_code, reason FROM scheme_hygiene_whitelist')
     .all() as Array<{ scheme_code: string; reason: string }>;
   const whitelistMap = new Map<string, string>(
-    whitelistRows.map((row) => [row.scheme_code, row.reason])
+    whitelistRows.map((row) => [row.scheme_code.trim().toUpperCase(), row.reason])
   );
 
   const referenceDate = resolveCatalogReferenceDate(schemes, options?.referenceDate);
@@ -313,12 +313,13 @@ export function runDataHygieneAudit(
   const reasonBuckets = new Map<string, { status: HygieneStatus; reason: string; count: number }>();
 
   for (const scheme of schemes) {
-    const isWhitelisted = whitelistMap.has(scheme.scheme_code);
+    const upperCode = scheme.scheme_code.trim().toUpperCase();
+    const isWhitelisted = whitelistMap.has(upperCode);
     if (isWhitelisted) whitelistedCount += 1;
 
     const record = classifySchemeHygiene(scheme, referenceDate, {
       isWhitelisted,
-      whitelistReason: whitelistMap.get(scheme.scheme_code) ?? null,
+      whitelistReason: whitelistMap.get(upperCode) ?? null,
       checkedAt,
     });
     records.push(record);

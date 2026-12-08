@@ -21,6 +21,7 @@ import {
   searchV1FundsPaginated,
   type V1SearchFundItem,
 } from '../services/financiaApiClient';
+import { AdminHygieneGatewayPanel } from './AdminHygieneGatewayPanel';
 
 export interface FullUniverseScreenerTableProps {
   onInspectDossier: (row: V1SearchFundItem) => void;
@@ -70,10 +71,9 @@ export const FullUniverseScreenerTable: React.FC<FullUniverseScreenerTableProps>
   const fetchPage = useCallback(async () => {
     setLoading(true);
     try {
-      const effectiveQuery =
-        query.trim() || (categoryFilter !== 'ALL' ? categoryFilter : '');
       const res = await searchV1FundsPaginated({
-        q: effectiveQuery,
+        q: query.trim() || undefined,
+        category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
         planType,
         instrumentType,
         limit: pageSize,
@@ -473,6 +473,8 @@ export const FullUniverseScreenerTable: React.FC<FullUniverseScreenerTableProps>
           </button>
         </div>
       </div>
+
+      <AdminHygieneGatewayPanel onWhitelistChanged={() => void fetchPage()} />
     </section>
   );
 };

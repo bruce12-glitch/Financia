@@ -35,7 +35,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
 
   // --- Price Alerts CRUD (Authenticated) ---
   router.get('/alerts', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to access saved alerts.' });
       return;
@@ -44,7 +44,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.post('/alerts', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to save price alerts.' });
       return;
@@ -104,13 +104,17 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.patch('/alerts/:id', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to update alerts.' });
       return;
     }
 
     const alertId = String(req.params.id || '').trim();
+    if (!/^[A-Za-z0-9_-]{3,64}$/.test(alertId)) {
+      res.status(400).json({ error: 'Invalid alert id.' });
+      return;
+    }
     const body = (req.body || {}) as {
       notificationsEnabled?: boolean;
       triggered?: boolean;
@@ -128,7 +132,16 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
     if (typeof body.triggered === 'boolean') {
       patch.triggered = body.triggered;
     }
-    if (typeof body.targetPrice === 'number' && Number.isFinite(body.targetPrice) && body.targetPrice > 0) {
+    if (body.targetPrice !== undefined) {
+      if (
+        typeof body.targetPrice !== 'number' ||
+        !Number.isFinite(body.targetPrice) ||
+        body.targetPrice <= 0 ||
+        body.targetPrice > 10_000_000
+      ) {
+        res.status(400).json({ error: 'targetPrice must be a finite number between 0 and 10,000,000.' });
+        return;
+      }
       patch.targetPrice = Number(body.targetPrice.toFixed(4));
     }
     if (typeof body.note === 'string') {
@@ -147,7 +160,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.delete('/alerts/:id', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to delete alerts.' });
       return;
@@ -170,7 +183,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
 
   // --- Watchlist & Side-by-Side Comparison Tickers (Authenticated) ---
   router.get('/watchlist', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to access saved watchlist.' });
       return;
@@ -179,7 +192,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.put('/watchlist', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to update watchlist.' });
       return;
@@ -207,6 +220,12 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
       comparisonTickers: Array.isArray(body.comparisonTickers)
         ? body.comparisonTickers.map(String)
         : undefined,
+    });
+    securityAuditLog.record({
+      event: 'watchlist.update',
+      userId: user.id,
+      rawIp: extractClientIp(req),
+      detail: `Updated watchlist (${watchlist.watchlistTickers.length} saved, primary ${watchlist.primaryTicker || 'none'})`,
     });
     res.json({ watchlist });
   });
@@ -238,7 +257,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
       return;
     }
 
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     const inquiry: ResearchInquiry = {
       id: `inq_${crypto.randomUUID().slice(0, 10)}`,
       userId: user?.id || null,
@@ -255,7 +274,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.get('/inquiries', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to list inquiries.' });
       return;
@@ -265,7 +284,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
 
   // --- Portfolio Holding Research Notes (Authenticated, User-Scoped) ---
   router.get('/holding-notes', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to access holding notes.' });
       return;
@@ -275,12 +294,15 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
       res.status(400).json({ error: 'Invalid fundCode filter.' });
       return;
     }
-    const notes = store.getUserHoldingNotes(user.id, rawFundCode || undefined);
+    const notes = store.getUserHoldingNotes(
+      user.id,
+      rawFundCode ? rawFundCode.toUpperCase() : undefined
+    );
     res.json({ notes });
   });
 
   router.put('/holding-notes', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to save holding notes.' });
       return;
@@ -327,7 +349,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.delete('/holding-notes/:id', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to delete holding notes.' });
       return;
@@ -357,7 +379,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
 
   // --- Saved Chart Layouts (Authenticated, User-Scoped) ---
   router.get('/chart-layouts', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to access saved chart layouts.' });
       return;
@@ -374,7 +396,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.put('/chart-layouts', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to save chart layouts.' });
       return;
@@ -419,7 +441,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.delete('/chart-layouts/:id', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to delete chart layouts.' });
       return;
@@ -449,7 +471,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
 
   // --- Saved Screener Presets (Authenticated, User-Scoped) ---
   router.get('/screener-presets', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to access saved screener presets.' });
       return;
@@ -458,7 +480,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.put('/screener-presets', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to save screener presets.' });
       return;
@@ -504,7 +526,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   });
 
   router.delete('/screener-presets/:id', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to delete screener presets.' });
       return;
@@ -534,7 +556,7 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
 
   // --- Portfolio Ledger Transactions (Authenticated, User-Scoped, Strictly Non-Trading) ---
   router.get('/portfolio-ledger', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to access portfolio ledger.' });
       return;
@@ -552,121 +574,203 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
   const LEDGER_IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._-]{8,64}$/;
   const LEDGER_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
+  const canonicalJsonStringify = (value: unknown): string => {
+    if (value === null || typeof value !== 'object') {
+      return JSON.stringify(value);
+    }
+    if (Array.isArray(value)) {
+      return `[${value
+        .map((item) => (item === undefined ? 'null' : canonicalJsonStringify(item)))
+        .join(',')}]`;
+    }
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJsonStringify(v)}`)
+      .join(',')}}`;
+  };
+
   const hashLedgerPayload = (payload: unknown): string => {
-    const raw = JSON.stringify(payload ?? {});
+    const raw = canonicalJsonStringify(payload ?? {});
     return crypto.createHash('sha256').update(raw).digest('hex');
   };
 
-  const checkLedgerIdempotency = (
+  const resolveIdempotencyHeader = (
     req: Request,
-    res: Response,
-    userId: string,
-    scope: string,
     payload: unknown
-  ): { idempotencyKey: string | null; payloadHash: string; handled: boolean } => {
+  ): {
+    idempotencyKey: string | null;
+    payloadHash: string;
+    errorStatus?: number;
+    errorBody?: unknown;
+  } => {
     const rawHeader = req.headers['idempotency-key'];
+    if (Array.isArray(rawHeader)) {
+      return {
+        idempotencyKey: null,
+        payloadHash: '',
+        errorStatus: 400,
+        errorBody: {
+          error: 'Duplicate Idempotency-Key headers are not allowed.',
+          code: 'INVALID_IDEMPOTENCY_KEY',
+        },
+      };
+    }
     const rawKey = typeof rawHeader === 'string' ? rawHeader.trim() : '';
     const payloadHash = hashLedgerPayload(payload);
     if (!rawKey) {
-      return { idempotencyKey: null, payloadHash, handled: false };
+      return { idempotencyKey: null, payloadHash };
     }
     if (!LEDGER_IDEMPOTENCY_KEY_RE.test(rawKey)) {
-      res.status(400).json({
-        error: 'Invalid Idempotency-Key header format (8-64 alphanumeric, dot, dash, or underscore characters).',
-        code: 'INVALID_IDEMPOTENCY_KEY',
-      });
-      return { idempotencyKey: null, payloadHash, handled: true };
+      return {
+        idempotencyKey: null,
+        payloadHash,
+        errorStatus: 400,
+        errorBody: {
+          error:
+            'Invalid Idempotency-Key header format (8-64 alphanumeric, dot, dash, or underscore characters).',
+          code: 'INVALID_IDEMPOTENCY_KEY',
+        },
+      };
     }
-    const existingRec = store.getIdempotencyRecord(userId, scope, rawKey);
-    if (existingRec) {
-      if (existingRec.payloadHash !== payloadHash) {
-        res.status(422).json({
+    return { idempotencyKey: rawKey, payloadHash };
+  };
+
+  const lookupLedgerIdempotency = (
+    userId: string,
+    scope: string,
+    idempotencyKey: string | null,
+    payloadHash: string
+  ): { statusCode: number; body: unknown; replayed: boolean } | null => {
+    if (!idempotencyKey) return null;
+    const existingRec = store.getIdempotencyRecord(userId, scope, idempotencyKey);
+    if (!existingRec) return null;
+    if (existingRec.payloadHash !== payloadHash) {
+      return {
+        statusCode: 422,
+        body: {
           error: 'Idempotency-Key was already used with a different request payload.',
           code: 'IDEMPOTENCY_CONFLICT',
-        });
-        return { idempotencyKey: rawKey, payloadHash, handled: true };
-      }
-      let parsedBody: unknown = {};
-      try {
-        parsedBody = JSON.parse(existingRec.responseJson);
-      } catch {
-        parsedBody = {};
-      }
-      res.setHeader('X-Idempotency-Replayed', 'true');
-      res.status(existingRec.statusCode).json(parsedBody);
-      return { idempotencyKey: rawKey, payloadHash, handled: true };
+        },
+        replayed: false,
+      };
     }
-    return { idempotencyKey: rawKey, payloadHash, handled: false };
+    let parsedBody: unknown = {};
+    try {
+      parsedBody = JSON.parse(existingRec.responseJson);
+    } catch {
+      parsedBody = {};
+    }
+    return {
+      statusCode: existingRec.statusCode,
+      body: parsedBody,
+      replayed: true,
+    };
   };
 
   router.post('/portfolio-ledger', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to log portfolio transactions.' });
       return;
     }
 
     const body = (req.body || {}) as PortfolioTransactionInput;
-    const idem = checkLedgerIdempotency(req, res, user.id, 'create', body);
-    if (idem.handled) return;
-
-    const existing = store.getUserPortfolioTransactions(user.id);
-    if (existing.length >= PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER) {
-      res.status(400).json({
-        error: `Portfolio ledger limit reached (${PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER} transactions max per account).`,
-      });
+    const idemHeader = resolveIdempotencyHeader(req, body);
+    if (idemHeader.errorStatus) {
+      res.status(idemHeader.errorStatus).json(idemHeader.errorBody);
       return;
     }
 
-    const validation = validatePortfolioTransactionInput(body);
-    if (!validation.valid || !validation.sanitized) {
-      res.status(400).json({ error: validation.error || 'Invalid portfolio transaction payload.' });
-      return;
-    }
+    const txOutcome = store.runInImmediateTransaction(() => {
+      const replay = lookupLedgerIdempotency(
+        user.id,
+        'create',
+        idemHeader.idempotencyKey,
+        idemHeader.payloadHash
+      );
+      if (replay) {
+        return {
+          status: replay.statusCode,
+          body: replay.body,
+          replayed: replay.replayed,
+        };
+      }
 
-    const candidate: PortfolioTransaction = {
-      id: `ptx_${crypto.randomUUID().slice(0, 12)}`,
-      ...validation.sanitized,
-      createdAt: new Date().toISOString(),
-    };
+      const existing = store.getUserPortfolioTransactions(user.id);
+      if (existing.length >= PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER) {
+        return {
+          status: 400,
+          body: {
+            error: `Portfolio ledger limit reached (${PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER} transactions max per account).`,
+          },
+        };
+      }
 
-    // Enforce Indian FIFO integrity before persisting (reject over-redemptions cleanly)
-    const fifoCheck = evaluatePortfolioLedger([...existing, candidate]);
-    if (!fifoCheck.valid) {
-      res.status(400).json({ error: fifoCheck.error || 'Transaction violates FIFO unit holdings.' });
-      return;
-    }
+      const validation = validatePortfolioTransactionInput(body);
+      if (!validation.valid || !validation.sanitized) {
+        return {
+          status: 400,
+          body: { error: validation.error || 'Invalid portfolio transaction payload.' },
+        };
+      }
 
-    const transactions = store.addUserPortfolioTransaction(user.id, candidate);
+      const candidate: PortfolioTransaction = {
+        id: `ptx_${crypto.randomUUID().slice(0, 12)}`,
+        ...validation.sanitized,
+        createdAt: new Date().toISOString(),
+      };
 
-    // Metadata-only audit log (NEVER log rupee amounts, NAVs, or unit counts)
-    securityAuditLog.record({
-      event: 'portfolio_tx.create',
-      userId: user.id,
-      rawIp: extractClientIp(req),
-      detail: `Logged ${candidate.type} transaction for ${candidate.schemeCode} (${candidate.assetClass}, ${candidate.date})`,
+      // Enforce Indian FIFO integrity before persisting (reject over-redemptions cleanly)
+      const fifoCheck = evaluatePortfolioLedger([...existing, candidate]);
+      if (!fifoCheck.valid) {
+        return {
+          status: 400,
+          body: { error: fifoCheck.error || 'Transaction violates FIFO unit holdings.' },
+        };
+      }
+
+      const transactions = store.addUserPortfolioTransaction(user.id, candidate);
+      const responseBody = { transaction: candidate, transactions };
+      if (idemHeader.idempotencyKey) {
+        const nowMs = Date.now();
+        store.saveIdempotencyRecord({
+          userId: user.id,
+          scope: 'create',
+          key: idemHeader.idempotencyKey,
+          payloadHash: idemHeader.payloadHash,
+          statusCode: 201,
+          responseJson: JSON.stringify(responseBody),
+          createdAtMs: nowMs,
+          expiresAtMs: nowMs + LEDGER_IDEMPOTENCY_TTL_MS,
+        });
+      }
+
+      return {
+        status: 201,
+        body: responseBody,
+        auditDetail: `Logged ${candidate.type} transaction for ${candidate.schemeCode} (${candidate.assetClass}, ${candidate.date})`,
+      };
     });
 
-    const responseBody = { transaction: candidate, transactions };
-    if (idem.idempotencyKey) {
-      const nowMs = Date.now();
-      store.saveIdempotencyRecord({
+    if (txOutcome.replayed) {
+      res.setHeader('X-Idempotency-Replayed', 'true');
+    }
+    if (txOutcome.auditDetail) {
+      // Metadata-only audit log (NEVER log rupee amounts, NAVs, or unit counts)
+      securityAuditLog.record({
+        event: 'portfolio_tx.create',
         userId: user.id,
-        scope: 'create',
-        key: idem.idempotencyKey,
-        payloadHash: idem.payloadHash,
-        statusCode: 201,
-        responseJson: JSON.stringify(responseBody),
-        createdAtMs: nowMs,
-        expiresAtMs: nowMs + LEDGER_IDEMPOTENCY_TTL_MS,
+        rawIp: extractClientIp(req),
+        detail: txOutcome.auditDetail,
       });
     }
-
-    res.status(201).json(responseBody);
+    res.status(txOutcome.status).json(txOutcome.body);
   });
 
   router.post('/portfolio-ledger/import', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to import portfolio transactions.' });
       return;
@@ -676,129 +780,176 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
       csv?: unknown;
       transactions?: unknown;
     };
-    const idem = checkLedgerIdempotency(req, res, user.id, 'import', body);
-    if (idem.handled) return;
+    const idemHeader = resolveIdempotencyHeader(req, body);
+    if (idemHeader.errorStatus) {
+      res.status(idemHeader.errorStatus).json(idemHeader.errorBody);
+      return;
+    }
 
     let validRows: Array<Omit<PortfolioTransaction, 'id' | 'createdAt'>> = [];
     const rowErrors: Array<{ rowNumber: number; error: string }> = [];
+    let earlyValidationStatus: number | null = null;
+    let earlyValidationError: unknown = null;
 
     if (typeof body.csv === 'string') {
       if (body.csv.length > 512_000) {
-        res.status(413).json({ error: 'CSV payload exceeds maximum allowed size (512 KB).' });
-        return;
-      }
-      const parsed = parsePortfolioCsv(body.csv);
-      validRows = parsed.validRows;
-      for (const err of parsed.errors) {
-        rowErrors.push({ rowNumber: err.rowNumber, error: err.error });
+        earlyValidationStatus = 413;
+        earlyValidationError = { error: 'CSV payload exceeds maximum allowed size (512 KB).' };
+      } else {
+        const parsed = parsePortfolioCsv(body.csv);
+        validRows = parsed.validRows;
+        for (const err of parsed.errors) {
+          rowErrors.push({ rowNumber: err.rowNumber, error: err.error });
+        }
       }
     } else if (Array.isArray(body.transactions)) {
       if (body.transactions.length > PORTFOLIO_LEDGER_LIMITS.MAX_IMPORT_BATCH_ROWS) {
-        res.status(400).json({
+        earlyValidationStatus = 400;
+        earlyValidationError = {
           error: `Batch import supports up to ${PORTFOLIO_LEDGER_LIMITS.MAX_IMPORT_BATCH_ROWS} transactions per request.`,
+        };
+      } else {
+        body.transactions.forEach((rawRow, idx) => {
+          const result = validatePortfolioTransactionInput((rawRow || {}) as PortfolioTransactionInput);
+          if (result.valid && result.sanitized) {
+            validRows.push(result.sanitized);
+          } else {
+            rowErrors.push({ rowNumber: idx + 1, error: result.error || 'Invalid transaction row.' });
+          }
         });
-        return;
       }
-      body.transactions.forEach((rawRow, idx) => {
-        const result = validatePortfolioTransactionInput((rawRow || {}) as PortfolioTransactionInput);
-        if (result.valid && result.sanitized) {
-          validRows.push(result.sanitized);
-        } else {
-          rowErrors.push({ rowNumber: idx + 1, error: result.error || 'Invalid transaction row.' });
-        }
-      });
     } else {
-      res.status(400).json({ error: 'Provide either a csv string or a transactions array.' });
-      return;
+      earlyValidationStatus = 400;
+      earlyValidationError = { error: 'Provide either a csv string or a transactions array.' };
     }
 
-    if (validRows.length === 0) {
-      res.status(400).json({
-        error: rowErrors[0]?.error || 'No valid transactions found in import payload.',
+    const importOutcome = store.runInImmediateTransaction(() => {
+      const replay = lookupLedgerIdempotency(
+        user.id,
+        'import',
+        idemHeader.idempotencyKey,
+        idemHeader.payloadHash
+      );
+      if (replay) {
+        return {
+          status: replay.statusCode,
+          body: replay.body,
+          replayed: replay.replayed,
+        };
+      }
+
+      if (earlyValidationStatus !== null) {
+        return {
+          status: earlyValidationStatus,
+          body: earlyValidationError,
+        };
+      }
+
+      if (validRows.length === 0) {
+        return {
+          status: 400,
+          body: {
+            error: rowErrors[0]?.error || 'No valid transactions found in import payload.',
+            errors: rowErrors,
+          },
+        };
+      }
+
+      const existing = store.getUserPortfolioTransactions(user.id);
+      const seenFingerprints = new Set<string>(existing.map(buildTransactionFingerprint));
+      const dedupedRows: Array<Omit<PortfolioTransaction, 'id' | 'createdAt'>> = [];
+      let skippedDuplicates = 0;
+
+      for (const row of validRows) {
+        const fp = buildTransactionFingerprint(row);
+        if (seenFingerprints.has(fp)) {
+          skippedDuplicates++;
+          continue;
+        }
+        seenFingerprints.add(fp);
+        dedupedRows.push(row);
+      }
+
+      if (existing.length + dedupedRows.length > PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER) {
+        return {
+          status: 400,
+          body: {
+            error: `Import would exceed the ${PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER} transaction limit per account.`,
+          },
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const candidates: PortfolioTransaction[] = dedupedRows.map((row) => ({
+        id: `ptx_${crypto.randomUUID().slice(0, 12)}`,
+        ...row,
+        createdAt: nowIso,
+      }));
+
+      if (candidates.length > 0) {
+        const fifoCheck = evaluatePortfolioLedger([...existing, ...candidates]);
+        if (!fifoCheck.valid) {
+          return {
+            status: 400,
+            body: {
+              error: fifoCheck.error || 'Imported batch violates FIFO unit holdings.',
+              errors: rowErrors,
+            },
+          };
+        }
+      }
+
+      const transactions =
+        candidates.length > 0
+          ? store.importUserPortfolioTransactions(user.id, candidates)
+          : existing;
+
+      const statusCode = candidates.length > 0 ? 201 : 200;
+      const responseBody = {
+        importedCount: candidates.length,
+        skippedDuplicates,
         errors: rowErrors,
-      });
-      return;
-    }
-
-    const existing = store.getUserPortfolioTransactions(user.id);
-    const seenFingerprints = new Set<string>(existing.map(buildTransactionFingerprint));
-    const dedupedRows: Array<Omit<PortfolioTransaction, 'id' | 'createdAt'>> = [];
-    let skippedDuplicates = 0;
-
-    for (const row of validRows) {
-      const fp = buildTransactionFingerprint(row);
-      if (seenFingerprints.has(fp)) {
-        skippedDuplicates++;
-        continue;
-      }
-      seenFingerprints.add(fp);
-      dedupedRows.push(row);
-    }
-
-    if (existing.length + dedupedRows.length > PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER) {
-      res.status(400).json({
-        error: `Import would exceed the ${PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER} transaction limit per account.`,
-      });
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    const candidates: PortfolioTransaction[] = dedupedRows.map((row) => ({
-      id: `ptx_${crypto.randomUUID().slice(0, 12)}`,
-      ...row,
-      createdAt: nowIso,
-    }));
-
-    if (candidates.length > 0) {
-      const fifoCheck = evaluatePortfolioLedger([...existing, ...candidates]);
-      if (!fifoCheck.valid) {
-        res.status(400).json({
-          error: fifoCheck.error || 'Imported batch violates FIFO unit holdings.',
-          errors: rowErrors,
+        transactions,
+      };
+      if (idemHeader.idempotencyKey) {
+        const nowMs = Date.now();
+        store.saveIdempotencyRecord({
+          userId: user.id,
+          scope: 'import',
+          key: idemHeader.idempotencyKey,
+          payloadHash: idemHeader.payloadHash,
+          statusCode,
+          responseJson: JSON.stringify(responseBody),
+          createdAtMs: nowMs,
+          expiresAtMs: nowMs + LEDGER_IDEMPOTENCY_TTL_MS,
         });
-        return;
       }
-    }
 
-    const transactions =
-      candidates.length > 0
-        ? store.importUserPortfolioTransactions(user.id, candidates)
-        : existing;
-
-    // Metadata-only audit log (NEVER log rupee amounts, NAVs, or unit counts)
-    securityAuditLog.record({
-      event: 'portfolio_tx.import',
-      userId: user.id,
-      rawIp: extractClientIp(req),
-      detail: `Imported ${candidates.length} portfolio transactions (${skippedDuplicates} duplicates, ${rowErrors.length} invalid rows)`,
+      return {
+        status: statusCode,
+        body: responseBody,
+        auditDetail: `Imported ${candidates.length} portfolio transactions (${skippedDuplicates} duplicates, ${rowErrors.length} invalid rows)`,
+      };
     });
 
-    const statusCode = candidates.length > 0 ? 201 : 200;
-    const responseBody = {
-      importedCount: candidates.length,
-      skippedDuplicates,
-      errors: rowErrors,
-      transactions,
-    };
-    if (idem.idempotencyKey) {
-      const nowMs = Date.now();
-      store.saveIdempotencyRecord({
+    if (importOutcome.replayed) {
+      res.setHeader('X-Idempotency-Replayed', 'true');
+    }
+    if (importOutcome.auditDetail) {
+      // Metadata-only audit log (NEVER log rupee amounts, NAVs, or unit counts)
+      securityAuditLog.record({
+        event: 'portfolio_tx.import',
         userId: user.id,
-        scope: 'import',
-        key: idem.idempotencyKey,
-        payloadHash: idem.payloadHash,
-        statusCode,
-        responseJson: JSON.stringify(responseBody),
-        createdAtMs: nowMs,
-        expiresAtMs: nowMs + LEDGER_IDEMPOTENCY_TTL_MS,
+        rawIp: extractClientIp(req),
+        detail: importOutcome.auditDetail,
       });
     }
 
-    res.status(statusCode).json(responseBody);
+    res.status(importOutcome.status).json(importOutcome.body);
   });
 
   router.delete('/portfolio-ledger/:id', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to delete portfolio transactions.' });
       return;
@@ -810,39 +961,81 @@ export function createWorkspaceRouter(store: PersistenceStore = financiaStore): 
       return;
     }
 
-    const existing = store.getUserPortfolioTransactions(user.id);
-    const target = existing.find((tx) => tx.id === txId);
-    if (!target) {
-      res.status(404).json({ error: 'Portfolio transaction not found.' });
-      return;
-    }
+    const deleteOutcome = store.runInImmediateTransaction(() => {
+      const existing = store.getUserPortfolioTransactions(user.id);
+      const target = existing.find((tx) => tx.id === txId);
+      if (!target) {
+        return {
+          status: 404,
+          body: { error: 'Portfolio transaction not found.' },
+        };
+      }
 
-    // Ensure deleting a purchase does not orphan subsequent redemptions
-    const remaining = existing.filter((tx) => tx.id !== txId);
-    const fifoCheck = evaluatePortfolioLedger(remaining);
-    if (!fifoCheck.valid) {
-      res.status(409).json({
-        error:
-          'Cannot delete this purchase because later redemptions depend on these FIFO units. Delete the redemption first.',
-      });
-      return;
-    }
+      // Ensure deleting a purchase does not orphan subsequent redemptions
+      const remaining = existing.filter((tx) => tx.id !== txId);
+      const fifoCheck = evaluatePortfolioLedger(remaining);
+      if (!fifoCheck.valid) {
+        return {
+          status: 409,
+          body: {
+            error:
+              'Cannot delete this purchase because later redemptions depend on these FIFO units. Delete the redemption first.',
+          },
+        };
+      }
 
-    const deleted = store.deleteUserPortfolioTransaction(user.id, txId);
-    if (!deleted) {
-      res.status(404).json({ error: 'Portfolio transaction not found.' });
-      return;
-    }
+      const deleted = store.deleteUserPortfolioTransaction(user.id, txId);
+      if (!deleted) {
+        return {
+          status: 404,
+          body: { error: 'Portfolio transaction not found.' },
+        };
+      }
 
-    // Metadata-only audit log (NEVER log rupee amounts, NAVs, or unit counts)
-    securityAuditLog.record({
-      event: 'portfolio_tx.delete',
-      userId: user.id,
-      rawIp: extractClientIp(req),
-      detail: `Deleted portfolio ${deleted.type} transaction ${txId} for ${deleted.schemeCode}`,
+      return {
+        status: 200,
+        body: { ok: true, transactions: store.getUserPortfolioTransactions(user.id) },
+        auditDetail: `Deleted portfolio ${deleted.type} transaction ${txId} for ${deleted.schemeCode}`,
+      };
     });
 
-    res.json({ ok: true, transactions: store.getUserPortfolioTransactions(user.id) });
+    if (deleteOutcome.auditDetail) {
+      // Metadata-only audit log (NEVER log rupee amounts, NAVs, or unit counts)
+      securityAuditLog.record({
+        event: 'portfolio_tx.delete',
+        userId: user.id,
+        rawIp: extractClientIp(req),
+        detail: deleteOutcome.auditDetail,
+      });
+    }
+
+    res.status(deleteOutcome.status).json(deleteOutcome.body);
+  });
+
+  // --- DPDP / GDPR Workspace Data Portability Export (Authenticated) ---
+  router.get('/security/export', (req, res) => {
+    const user = getAuthenticatedUser(req, store);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required to export workspace data.' });
+      return;
+    }
+
+    const bundle = store.exportUserDataBundle(user.id);
+    if (!bundle) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+
+    securityAuditLog.record({
+      event: 'security.data_export',
+      userId: user.id,
+      rawIp: extractClientIp(req),
+      detail: `Exported portable workspace bundle (${bundle.alerts.length} alerts, ${bundle.holdingNotes.length} notes, ${bundle.portfolioTransactions.length} ledger rows)`,
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', 'attachment; filename="financia-workspace-export.json"');
+    res.json(bundle);
   });
 
   return router;

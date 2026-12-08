@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { FinanciaMutualFundDatabase } from '../catalog/database.ts';
 import { createRateLimiter, extractClientIp } from '../middleware/securityMiddleware.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
+import { getAuthenticatedUser } from '../services/authService.ts';
+import type { PersistenceStore } from '../services/persistenceService.ts';
 import {
   CasParseResult,
   CasPdfFormatError,
@@ -35,7 +37,10 @@ interface IdempotencyRecord {
 const IDEMPOTENCY_TTL_MS = 30 * 60 * 1000;
 const MAX_IDEMPOTENCY_ENTRIES = 500;
 
-export function createCasParserRouter(mfDb?: FinanciaMutualFundDatabase): Router {
+export function createCasParserRouter(
+  mfDb?: FinanciaMutualFundDatabase,
+  store?: PersistenceStore
+): Router {
   const router = Router();
   const idempotencyCache = new Map<string, IdempotencyRecord>();
 
@@ -161,8 +166,18 @@ export function createCasParserRouter(mfDb?: FinanciaMutualFundDatabase): Router
     },
     async (req: express.Request, res: express.Response) => {
       const clientIp = extractClientIp(req);
+      const authUser = getAuthenticatedUser(req, store);
+      const tenantScope = authUser ? `user:${authUser.id}` : `ip:${clientIp}`;
       const rawIdempotencyKey = req.headers['idempotency-key'];
       let idempotencyKey: string | null = null;
+
+      if (Array.isArray(rawIdempotencyKey)) {
+        res.status(400).json({
+          code: 'INVALID_IDEMPOTENCY_KEY',
+          error: 'Multiple Idempotency-Key headers are prohibited.',
+        });
+        return;
+      }
 
       if (typeof rawIdempotencyKey === 'string' && rawIdempotencyKey.trim()) {
         if (!IDEMPOTENCY_KEY_REGEX.test(rawIdempotencyKey.trim())) {
@@ -195,15 +210,19 @@ export function createCasParserRouter(mfDb?: FinanciaMutualFundDatabase): Router
       }
 
       const fileDigest = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
-      const hasPasswordFlag = parsedFields.data.password ? '1' : '0';
+      const passwordDigest = crypto
+        .createHash('sha256')
+        .update(parsedFields.data.password || '')
+        .digest('hex');
       const payloadHash = crypto
         .createHash('sha256')
-        .update(`${fileDigest}:${hasPasswordFlag}`)
+        .update(`${fileDigest}:${passwordDigest}`)
         .digest('hex');
+      const scopedCacheKey = idempotencyKey ? `${tenantScope}:${idempotencyKey}` : null;
 
-      if (idempotencyKey) {
+      if (scopedCacheKey) {
         pruneIdempotencyCache();
-        const existing = idempotencyCache.get(idempotencyKey);
+        const existing = idempotencyCache.get(scopedCacheKey);
         if (existing) {
           if (existing.payloadHash !== payloadHash) {
             res.status(422).json({
@@ -225,8 +244,8 @@ export function createCasParserRouter(mfDb?: FinanciaMutualFundDatabase): Router
           schemeResolver: buildSchemeResolver(),
         });
 
-        if (idempotencyKey) {
-          idempotencyCache.set(idempotencyKey, {
+        if (scopedCacheKey) {
+          idempotencyCache.set(scopedCacheKey, {
             payloadHash,
             statusCode: 200,
             responseBody: result,
@@ -237,6 +256,7 @@ export function createCasParserRouter(mfDb?: FinanciaMutualFundDatabase): Router
         // PII-free structured audit entry (never logs password, PAN, raw folio, or file text)
         securityAuditLog.record({
           event: 'portfolio.cas_pdf_parsed',
+          userId: authUser?.id ?? null,
           rawIp: clientIp,
           detail: `Parsed ${result.statementMeta.provider} (${result.statementMeta.pageCount}p, ${result.transactions.length} tx, ${result.reconciliation.matchedFolios}/${result.reconciliation.totalFolios} folios matched)`,
           severity: 'info',
@@ -252,7 +272,9 @@ export function createCasParserRouter(mfDb?: FinanciaMutualFundDatabase): Router
           return;
         }
         if (err instanceof CasPdfFormatError) {
-          res.status(err.code === 'FILE_TOO_LARGE' ? 413 : 400).json({
+          const status =
+            err.code === 'FILE_TOO_LARGE' || err.code === 'TOO_MANY_PAGES' ? 413 : 400;
+          res.status(status).json({
             code: err.code,
             error: err.message,
           });

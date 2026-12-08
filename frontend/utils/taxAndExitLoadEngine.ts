@@ -86,15 +86,22 @@ function addUtcCalendarDays(isoDate: string, days: number): string {
 
 function getLtcgThresholdForAssetClass(
   assetClass: PortfolioAssetClass,
-  nonEquityLtcgDays: number
+  nonEquityLtcgDays: number,
+  buyDate?: string
 ): { thresholdDays: number | null; note: string } {
   if (assetClass === 'Equity') {
     return {
       thresholdDays: 365,
-      note: 'Indian Equity MF/ETF: >= 365 days qualifies for LTCG',
+      note: 'Indian Equity MF/ETF: > 365 days qualifies for LTCG',
     };
   }
   if (assetClass === 'Debt') {
+    if (buyDate && buyDate < '2023-04-01') {
+      return {
+        thresholdDays: nonEquityLtcgDays,
+        note: `Grandfathered Debt MF (pre-Apr 2023): > ${nonEquityLtcgDays} days qualifies for LTCG`,
+      };
+    }
     return {
       thresholdDays: null,
       note: 'Specified Debt MF (post-Apr 2023): gains taxed at applicable income slab rate',
@@ -102,7 +109,7 @@ function getLtcgThresholdForAssetClass(
   }
   return {
     thresholdDays: nonEquityLtcgDays,
-    note: `${assetClass} / FoF: >= ${nonEquityLtcgDays} days qualifies for LTCG`,
+    note: `${assetClass} / FoF: > ${nonEquityLtcgDays} days qualifies for LTCG`,
   };
 }
 
@@ -170,12 +177,18 @@ export function evaluateSchemeTaxAndExitLoad(
       }
     }
 
+    const { thresholdDays: lotThresholdDays, note: lotTaxNote } = getLtcgThresholdForAssetClass(
+      holding.assetClass,
+      nonEquityLtcgDays,
+      lot.date
+    );
+
     let taxClassification: TaxLotClassification;
-    if (ltcgDaysThreshold === null) {
+    if (lotThresholdDays === null) {
       taxClassification = 'SLAB_TAXED';
       slabUnitsDec = slabUnitsDec.plus(unitsDec);
       slabGainDec = slabGainDec.plus(unrealizedGainDec);
-    } else if (holdingDays >= ltcgDaysThreshold) {
+    } else if (holdingDays > lotThresholdDays) {
       taxClassification = 'LTCG';
       ltcgUnitsDec = ltcgUnitsDec.plus(unitsDec);
       ltcgGainDec = ltcgGainDec.plus(unrealizedGainDec);
@@ -197,7 +210,7 @@ export function evaluateSchemeTaxAndExitLoad(
       exitLoadUnlockDate: unlockDate,
       daysUntilExitLoadFree: daysUntilFree,
       taxClassification,
-      taxRuleNote: baseTaxNote,
+      taxRuleNote: lotTaxNote,
     };
   });
 

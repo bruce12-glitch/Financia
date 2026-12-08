@@ -30,12 +30,21 @@ export function anonymizeClientIp(rawIp: string | undefined): string {
 }
 
 export function extractClientIp(req: express.Request): string {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.trim()) {
-    return fwd.split(',')[0].trim();
-  }
   return req.ip || req.socket?.remoteAddress || '127.0.0.1';
 }
+
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self' https: wss:",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+].join('; ');
 
 /**
  * Applies hardened FinTech HTTP security headers while preserving iframe preview compatibility.
@@ -57,6 +66,7 @@ export function applySecurityHeaders(
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
 
   const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
   if (isHttps) {
@@ -68,11 +78,15 @@ export function applySecurityHeaders(
     req.path.startsWith('/api/auth') ||
     req.path.startsWith('/api/alerts') ||
     req.path.startsWith('/api/watchlist') ||
+    req.path.startsWith('/api/inquiries') ||
     req.path.startsWith('/api/holding-notes') ||
     req.path.startsWith('/api/chart-layouts') ||
     req.path.startsWith('/api/screener-presets') ||
     req.path.startsWith('/api/portfolio-ledger') ||
     req.path.startsWith('/api/portfolio/cas') ||
+    req.path.startsWith('/api/v1/portfolio/xray') ||
+    req.path.startsWith('/api/db/hygiene/whitelist') ||
+    req.path.startsWith('/api/db/query') ||
     req.path.startsWith('/api/security')
   ) {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
@@ -81,6 +95,8 @@ export function applySecurityHeaders(
 
   next();
 }
+
+const MAX_RATE_LIMIT_BUCKETS = 10_000;
 
 /**
  * In-memory sliding-window rate limiter per client IP.
@@ -123,6 +139,10 @@ export function createRateLimiter(options: RateLimitOptions): express.RequestHan
       return;
     }
 
+    if (!buckets.has(key) && buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+      const oldestKey = buckets.keys().next().value;
+      if (oldestKey) buckets.delete(oldestKey);
+    }
     bucket.timestamps.push(now);
     buckets.set(key, bucket);
 
@@ -133,8 +153,8 @@ export function createRateLimiter(options: RateLimitOptions): express.RequestHan
 }
 
 /**
- * Verifies Origin / Host match on cookie-authenticated state-changing API requests (CSRF defense).
- * Requests carrying an explicit Authorization Bearer token or X-Requested-With custom header pass.
+ * Verifies Origin / Referer vs Host match on cookie-authenticated state-changing API requests (CSRF defense).
+ * Requests carrying an explicit Authorization Bearer token pass without cookie CSRF risk.
  */
 export function verifyMutationOrigin(
   req: express.Request,
@@ -147,25 +167,28 @@ export function verifyMutationOrigin(
     return;
   }
 
-  // Bearer token auth or explicit X-Requested-With header is immune to simple cross-site form CSRF
+  // Bearer token auth is immune to cross-site cookie CSRF
   const hasBearer = typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ');
-  const hasCustomHeader = typeof req.headers['x-requested-with'] === 'string' && req.headers['x-requested-with'].length > 0;
   const hasSessionCookie = typeof req.headers.cookie === 'string' && req.headers.cookie.includes('financia_session=');
 
-  if (!hasSessionCookie || hasBearer || hasCustomHeader) {
+  if (!hasSessionCookie || hasBearer) {
     next();
     return;
   }
 
-  const origin = req.headers.origin;
-  if (!origin) {
-    next();
+  const candidateOrigin = req.headers.origin || req.headers.referer;
+  if (!candidateOrigin) {
+    res.status(403).json({
+      error: 'Missing Origin/Referer header on cookie-authenticated state-changing request.',
+    });
     return;
   }
 
   try {
-    const originHost = new URL(origin).host.toLowerCase();
-    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    const originHost = new URL(candidateOrigin).host.toLowerCase();
+    const rawHost =
+      typeof req.get === 'function' ? req.get('host') : req.headers.host;
+    const expectedHost = String(rawHost || '')
       .split(',')[0]
       .trim()
       .toLowerCase();
@@ -175,7 +198,7 @@ export function verifyMutationOrigin(
       return;
     }
   } catch {
-    // Malformed origin rejected below
+    // Malformed origin/referer rejected below
   }
 
   res.status(403).json({ error: 'Cross-origin state-changing request blocked by security policy.' });

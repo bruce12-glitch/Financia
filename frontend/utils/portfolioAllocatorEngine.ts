@@ -1,3 +1,4 @@
+import { formatSafeCsvCell } from './mlDatasetExporter';
 import { ScreenerFundRecord } from './screenerEngine';
 import {
   computeFundValidationScore,
@@ -196,12 +197,15 @@ export function computeMaxSharpeWeights(funds: ScreenerFundRecord[]): Record<str
     const intel = getFundIntelligence(f);
     return {
       symbol: f.symbol,
-      ret: intel.returnOnAverage.avgAnnualReturn3Y - f.about.expenseRatioPct,
+      // Published AMFI 3Y returns are already net of TER
+      ret: intel.returnOnAverage.avgAnnualReturn3Y,
       vol: Math.max(0.4, intel.ratios.stdDev3Y),
     };
   });
 
   const n = profiles.length;
+  const minPct = n <= 20 ? 5 : Math.max(0, Math.floor(100 / n));
+  const minFrac = minPct / 100;
   const rf = funds.every((f) => f.currency === 'USD') ? 4.2 : 6.0;
 
   const evalSharpe = (w: number[]): number => {
@@ -227,7 +231,7 @@ export function computeMaxSharpeWeights(funds: ScreenerFundRecord[]): Record<str
       let improved = false;
       for (let i = 0; i < n; i++) {
         for (let j = 0; j < n; j++) {
-          if (i === j || bestW[j] < step + 0.05) continue;
+          if (i === j || bestW[j] < step + minFrac) continue;
           const cand = [...bestW];
           cand[i] += step;
           cand[j] -= step;
@@ -243,14 +247,14 @@ export function computeMaxSharpeWeights(funds: ScreenerFundRecord[]): Record<str
     }
   }
 
-  const ints = bestW.map((x) => Math.max(5, Math.round(x * 100)));
+  const ints = bestW.map((x) => Math.max(minPct, Math.round(x * 100)));
   let diff = 100 - ints.reduce((s, x) => s + x, 0);
   let guard = 0;
-  while (diff !== 0 && guard < 100) {
+  while (diff !== 0 && guard < 200) {
     guard++;
     const idx = diff > 0
       ? ints.indexOf(Math.max(...ints))
-      : ints.findIndex((v) => v > 5);
+      : ints.findIndex((v) => v > minPct);
     if (idx < 0) break;
     ints[idx] += diff > 0 ? 1 : -1;
     diff += diff > 0 ? -1 : 1;
@@ -410,8 +414,8 @@ export function buildProjectedPortfolioPerformance(
   const corr = computeCorrelationMatrix(funds);
   const blended = computeBlendedPortfolioMetrics(funds, normWeights, corr);
 
-  const grossRate = blended.blendedReturn3YPct / 100;
-  const netRate = (blended.blendedReturn3YPct - blended.blendedExpenseRatioPct) / 100;
+  const netRate = blended.blendedReturn3YPct / 100;
+  const grossRate = (blended.blendedReturn3YPct + blended.blendedExpenseRatioPct) / 100;
   const volDecimal = blended.blendedVolatilityPct / 100;
 
   const points: ProjectedPerformancePoint[] = [];
@@ -438,7 +442,7 @@ export function buildProjectedPortfolioPerformance(
 
     for (const f of funds) {
       const intel = getFundIntelligence(f);
-      const fNet = (intel.returnOnAverage.avgAnnualReturn3Y - f.about.expenseRatioPct) / 100;
+      const fNet = intel.returnOnAverage.avgAnnualReturn3Y / 100;
       row[f.symbol] = Math.round(compoundWithSip(safeCapital, safeSip, fNet, y));
     }
 
@@ -457,8 +461,8 @@ export function buildProjectedPortfolioPerformance(
     monthlySip: safeSip,
     horizonYears: safeYears,
     totalInvestedEnd: last.totalInvested,
-    weightedHistoricalCagrPct: blended.blendedReturn3YPct,
-    weightedNetCagrPct: Number((blended.blendedReturn3YPct - blended.blendedExpenseRatioPct).toFixed(2)),
+    weightedHistoricalCagrPct: Number((blended.blendedReturn3YPct + blended.blendedExpenseRatioPct).toFixed(2)),
+    weightedNetCagrPct: blended.blendedReturn3YPct,
     weightedExpenseRatioPct: blended.blendedExpenseRatioPct,
     estimatedFeeDragAmount: feeDrag,
     covarianceVolatilityPct: blended.blendedVolatilityPct,
@@ -649,37 +653,31 @@ export function buildBulkDataCsv(rows: BulkInstrumentRow[]): string {
     'Lead Manager',
     'Risk Tier',
   ];
-  const esc = (v: string | number) => {
-    const s = String(v);
-    return s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const lines = rows.map((r) =>
     [
-      r.symbol,
-      r.name,
-      r.instrumentType,
-      r.category,
-      r.exchange,
-      r.price.toFixed(2),
-      r.changePct.toFixed(2),
-      r.aumLabel,
-      r.expenseRatioPct.toFixed(2),
-      r.return1YPct.toFixed(2),
-      r.return3YPct.toFixed(2),
-      r.avgAnnualReturn3YPct.toFixed(2),
-      r.sharpe3Y.toFixed(2),
-      r.sortino3Y.toFixed(2),
-      r.treynor3Y.toFixed(2),
-      r.var95MonthlyPct.toFixed(2),
-      r.cvar95MonthlyPct.toFixed(2),
-      r.maxDrawdown3YPct.toFixed(1),
-      r.calmarRatio.toFixed(2),
-      r.validationScore,
-      r.leadManager,
-      r.riskTier,
-    ]
-      .map(esc)
-      .join(',')
+      formatSafeCsvCell(r.symbol, true),
+      formatSafeCsvCell(r.name, true),
+      formatSafeCsvCell(r.instrumentType, true),
+      formatSafeCsvCell(r.category, true),
+      formatSafeCsvCell(r.exchange, true),
+      formatSafeCsvCell(r.price.toFixed(2)),
+      formatSafeCsvCell(r.changePct.toFixed(2)),
+      formatSafeCsvCell(r.aumLabel, true),
+      formatSafeCsvCell(r.expenseRatioPct.toFixed(2)),
+      formatSafeCsvCell(r.return1YPct.toFixed(2)),
+      formatSafeCsvCell(r.return3YPct.toFixed(2)),
+      formatSafeCsvCell(r.avgAnnualReturn3YPct.toFixed(2)),
+      formatSafeCsvCell(r.sharpe3Y.toFixed(2)),
+      formatSafeCsvCell(r.sortino3Y.toFixed(2)),
+      formatSafeCsvCell(r.treynor3Y.toFixed(2)),
+      formatSafeCsvCell(r.var95MonthlyPct.toFixed(2)),
+      formatSafeCsvCell(r.cvar95MonthlyPct.toFixed(2)),
+      formatSafeCsvCell(r.maxDrawdown3YPct.toFixed(1)),
+      formatSafeCsvCell(r.calmarRatio.toFixed(2)),
+      formatSafeCsvCell(r.validationScore),
+      formatSafeCsvCell(r.leadManager, true),
+      formatSafeCsvCell(r.riskTier, true),
+    ].join(',')
   );
   return [headers.join(','), ...lines].join('\n');
 }
@@ -694,12 +692,26 @@ export function buildAllocationProjectionCsv(
   ];
   for (const f of funds) {
     lines.push(
-      `Allocation,${f.symbol},${(normalizedWeights[f.symbol] ?? 0).toFixed(1)}%,${f.about.expenseRatioPct.toFixed(2)}% TER,${f.category},${f.instrumentType}`
+      [
+        formatSafeCsvCell('Allocation', true),
+        formatSafeCsvCell(f.symbol, true),
+        formatSafeCsvCell(`${(normalizedWeights[f.symbol] ?? 0).toFixed(1)}%`),
+        formatSafeCsvCell(`${f.about.expenseRatioPct.toFixed(2)}% TER`, true),
+        formatSafeCsvCell(f.category, true),
+        formatSafeCsvCell(f.instrumentType, true),
+      ].join(',')
     );
   }
   for (const pt of projection.points) {
     lines.push(
-      `Projection,${pt.yearLabel},${pt.totalInvested},${pt.baseValue},${pt.bullValue},${pt.bearValue}`
+      [
+        formatSafeCsvCell('Projection', true),
+        formatSafeCsvCell(pt.yearLabel, true),
+        formatSafeCsvCell(pt.totalInvested),
+        formatSafeCsvCell(pt.baseValue),
+        formatSafeCsvCell(pt.bullValue),
+        formatSafeCsvCell(pt.bearValue),
+      ].join(',')
     );
   }
   return lines.join('\n');

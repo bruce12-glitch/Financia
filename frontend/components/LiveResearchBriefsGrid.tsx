@@ -284,6 +284,7 @@ function fetchLiveBrief(spec: BriefSpec): Promise<LiveBriefCardData> {
       // Fall through cleanly
     }
 
+    briefCache.delete(spec.id);
     return {
       spec,
       latestValue: null,

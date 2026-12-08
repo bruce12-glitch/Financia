@@ -301,8 +301,8 @@ export function buildCashflowsFromTransactions(
  * Finds the benchmark NAV on or immediately preceding `targetDate` (or the earliest available bar
  * if `targetDate` predates the series).
  */
-function findNavOnOrBefore(series: BenchmarkNavPoint[], targetDate: string): number {
-  if (series.length === 0) return 0;
+function findNavOnOrBeforeStrict(series: BenchmarkNavPoint[], targetDate: string): number {
+  if (series.length === 0 || targetDate < series[0].time) return 0;
   let lo = 0;
   let hi = series.length - 1;
   let bestIdx = 0;
@@ -356,7 +356,7 @@ export function computeShadowBenchmark(params: {
   );
   const portfolioXirr = calculateXirr(portfolioCashflows);
 
-  if (sortedTxs.length === 0 || sortedBench.length === 0) {
+  if (sortedTxs.length === 0 || sortedBench.length === 0 || !isValidIsoDate(valuationDateIso)) {
     return {
       benchmarkSymbol,
       benchmarkName,
@@ -366,7 +366,9 @@ export function computeShadowBenchmark(params: {
         absoluteReturnPct: 0,
         holdingDays: 0,
         method: 'invalid',
-        note: 'Insufficient benchmark NAV history.',
+        note: !isValidIsoDate(valuationDateIso)
+          ? 'Invalid valuation date supplied.'
+          : 'Insufficient benchmark NAV history.',
       },
       alphaPct: null,
       alphaBps: null,
@@ -379,12 +381,12 @@ export function computeShadowBenchmark(params: {
     };
   }
 
-  // Replay exact cashflows into shadow benchmark units
+  // Replay exact cashflows into shadow benchmark units without pre-series lookahead
   let benchUnitsDec = new FinDecimal(0);
   const benchCashflows: CashflowEntry[] = [];
 
   for (const tx of sortedTxs) {
-    const benchNav = new FinDecimal(findNavOnOrBefore(sortedBench, tx.date));
+    const benchNav = new FinDecimal(findNavOnOrBeforeStrict(sortedBench, tx.date));
     const amtDec = new FinDecimal(tx.amountInr).abs();
     if (benchNav.lte(0)) continue;
 
@@ -403,7 +405,7 @@ export function computeShadowBenchmark(params: {
     }
   }
 
-  const terminalBenchNav = new FinDecimal(findNavOnOrBefore(sortedBench, valuationDateIso));
+  const terminalBenchNav = new FinDecimal(findNavOnOrBeforeStrict(sortedBench, valuationDateIso));
   const benchFinalValDec = benchUnitsDec
     .times(terminalBenchNav)
     .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
@@ -440,6 +442,7 @@ export function computeShadowBenchmark(params: {
   }
 
   const schemeUnits = new Map<string, Decimal>();
+  const schemeLots = new Map<string, Array<{ units: Decimal; costRemaining: Decimal }>>();
   const schemeLastNav = new Map<string, Decimal>();
   let runningBenchUnits = new FinDecimal(0);
   let runningInvested = new FinDecimal(0);
@@ -448,27 +451,45 @@ export function computeShadowBenchmark(params: {
   const curve: ShadowBenchmarkCurvePoint[] = [];
 
   for (const day of timeline) {
-    const dayBenchNav = new FinDecimal(findNavOnOrBefore(sortedBench, day));
+    const dayBenchNav = new FinDecimal(findNavOnOrBeforeStrict(sortedBench, day));
 
     while (txCursor < sortedTxs.length && sortedTxs[txCursor].date <= day) {
       const tx = sortedTxs[txCursor++];
       const code = tx.schemeCode.toUpperCase();
-      const txUnits = new FinDecimal(tx.units);
-      const txAmt = new FinDecimal(tx.amountInr);
-      const txBenchNav = new FinDecimal(findNavOnOrBefore(sortedBench, tx.date));
+      const txUnits = new FinDecimal(tx.units).abs();
+      const txAmt = new FinDecimal(tx.amountInr).abs();
+      const txBenchNav = new FinDecimal(findNavOnOrBeforeStrict(sortedBench, tx.date));
 
       schemeLastNav.set(code, new FinDecimal(tx.nav));
 
       if (tx.type === 'sip' || tx.type === 'lump_sum') {
         schemeUnits.set(code, (schemeUnits.get(code) ?? new FinDecimal(0)).plus(txUnits));
+        const lots = schemeLots.get(code) ?? [];
+        lots.push({ units: txUnits, costRemaining: txAmt });
+        schemeLots.set(code, lots);
         runningInvested = runningInvested.plus(txAmt);
         if (txBenchNav.gt(0)) {
           runningBenchUnits = runningBenchUnits.plus(txAmt.div(txBenchNav));
         }
       } else {
         const curU = schemeUnits.get(code) ?? new FinDecimal(0);
+        const lots = schemeLots.get(code) ?? [];
+        let toRedeem = Decimal.min(curU, txUnits);
+        let costRemoved = new FinDecimal(0);
+        for (const lot of lots) {
+          if (toRedeem.lte(0)) break;
+          if (lot.units.lte(0)) continue;
+          const used = Decimal.min(lot.units, toRedeem);
+          const partCost = used.eq(lot.units)
+            ? lot.costRemaining
+            : lot.costRemaining.times(used).div(lot.units);
+          lot.units = lot.units.minus(used);
+          lot.costRemaining = Decimal.max(new FinDecimal(0), lot.costRemaining.minus(partCost));
+          costRemoved = costRemoved.plus(partCost);
+          toRedeem = toRedeem.minus(used);
+        }
         schemeUnits.set(code, Decimal.max(new FinDecimal(0), curU.minus(txUnits)));
-        runningInvested = Decimal.max(new FinDecimal(0), runningInvested.minus(txAmt));
+        runningInvested = Decimal.max(new FinDecimal(0), runningInvested.minus(costRemoved));
         if (txBenchNav.gt(0)) {
           const sellBenchU = Decimal.min(runningBenchUnits, txAmt.div(txBenchNav));
           runningBenchUnits = runningBenchUnits.minus(sellBenchU);
@@ -484,8 +505,8 @@ export function computeShadowBenchmark(params: {
         if (units.lte(0)) continue;
         const series = sortedSchemeSeries[code];
         const navOnDay =
-          series && series.length > 0
-            ? new FinDecimal(findNavOnOrBefore(series, day))
+          series && series.length > 0 && series[0].time <= day
+            ? new FinDecimal(findNavOnOrBeforeStrict(series, day))
             : schemeLastNav.get(code) ?? new FinDecimal(0);
         portValDec = portValDec.plus(units.times(navOnDay));
       }
@@ -524,5 +545,188 @@ export function computeShadowBenchmark(params: {
     benchmarkFinalValueInr: benchFinalValDec.toNumber(),
     benchmarkUnitsHeld: benchUnitsDec.toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN).toNumber(),
     curve,
+  };
+}
+
+export interface TwrrResult {
+  cumulativeTwrrPct: number | null;
+  annualizedTwrrPct: number | null;
+  holdingDays: number;
+  subPeriodCount: number;
+  method: 'twrr_chain' | 'insufficient';
+  note?: string;
+}
+
+/**
+ * Computes true Time-Weighted Rate of Return (TWRR) by chaining sub-period growth factors
+ * between external cashflow dates so SIP/lump-sum timing does not skew manager performance.
+ */
+export function computeTwrr(params: {
+  transactions: PortfolioTransaction[];
+  portfolioCurrentValueInr: number;
+  valuationDateIso: string;
+  schemeNavSeriesByCode?: Record<string, BenchmarkNavPoint[]>;
+}): TwrrResult {
+  const {
+    transactions,
+    portfolioCurrentValueInr,
+    valuationDateIso,
+    schemeNavSeriesByCode = {},
+  } = params;
+
+  const sortedTxs = sortTransactionsChronologically(transactions).filter(
+    (tx) => isValidIsoDate(tx.date) && Number.isFinite(tx.amountInr) && tx.amountInr >= 0
+  );
+
+  if (sortedTxs.length === 0 || !isValidIsoDate(valuationDateIso) || portfolioCurrentValueInr < 0) {
+    return {
+      cumulativeTwrrPct: null,
+      annualizedTwrrPct: null,
+      holdingDays: 0,
+      subPeriodCount: 0,
+      method: 'insufficient',
+      note: 'Requires at least one valid transaction and valuation date.',
+    };
+  }
+
+  const firstDate = sortedTxs[0].date;
+  const endDate = valuationDateIso >= firstDate ? valuationDateIso : sortedTxs[sortedTxs.length - 1].date;
+  const holdingDays = Math.max(
+    0,
+    Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${firstDate}T00:00:00Z`)) / 86_400_000)
+  );
+
+  const sortedSchemeSeries: Record<string, BenchmarkNavPoint[]> = {};
+  for (const [code, pts] of Object.entries(schemeNavSeriesByCode)) {
+    sortedSchemeSeries[code.toUpperCase()] = [...pts]
+      .filter((p) => p && isValidIsoDate(p.time) && Number.isFinite(p.close) && p.close > 0)
+      .sort((a, b) => a.time.localeCompare(b.time));
+  }
+
+  const txByDate = new Map<string, PortfolioTransaction[]>();
+  for (const tx of sortedTxs) {
+    const arr = txByDate.get(tx.date);
+    if (arr) arr.push(tx);
+    else txByDate.set(tx.date, [tx]);
+  }
+
+  const eventDates = Array.from(new Set([...txByDate.keys(), endDate])).sort((a, b) =>
+    a.localeCompare(b)
+  );
+
+  const schemeUnits = new Map<string, Decimal>();
+  const schemeLastNav = new Map<string, Decimal>();
+
+  const valueHoldingsOnDate = (day: string, dayTxs?: PortfolioTransaction[]): Decimal => {
+    const dayTxNav = new Map<string, Decimal>();
+    if (dayTxs) {
+      for (const tx of dayTxs) {
+        if (Number.isFinite(tx.nav) && tx.nav > 0) {
+          dayTxNav.set(tx.schemeCode.toUpperCase(), new FinDecimal(tx.nav));
+        }
+      }
+    }
+    let total = new FinDecimal(0);
+    for (const [code, units] of schemeUnits.entries()) {
+      if (units.lte(0)) continue;
+      const series = sortedSchemeSeries[code];
+      const nav =
+        dayTxNav.get(code) ??
+        (series && series.length > 0 && series[0].time <= day
+          ? new FinDecimal(findNavOnOrBeforeStrict(series, day))
+          : schemeLastNav.get(code) ?? new FinDecimal(0));
+      total = total.plus(units.times(nav));
+    }
+    return total;
+  };
+
+  let cumulativeFactor = new FinDecimal(1);
+  let periodStartVal = new FinDecimal(0);
+  let subPeriodCount = 0;
+
+  for (let i = 0; i < eventDates.length; i++) {
+    const day = eventDates[i];
+    const dayTxs = txByDate.get(day) ?? [];
+    const isFinalDay = day === endDate;
+
+    let netExternalFlow = new FinDecimal(0);
+    for (const tx of dayTxs) {
+      const amt = new FinDecimal(tx.amountInr).abs();
+      netExternalFlow =
+        tx.type === 'redemption' ? netExternalFlow.minus(amt) : netExternalFlow.plus(amt);
+    }
+
+    if (i > 0 && periodStartVal.gt(0)) {
+      const preCashflowVal = isFinalDay
+        ? Decimal.max(new FinDecimal(0), new FinDecimal(portfolioCurrentValueInr).minus(netExternalFlow))
+        : valueHoldingsOnDate(day, dayTxs);
+      const periodRatio = preCashflowVal.div(periodStartVal);
+      if (periodRatio.gt(0)) {
+        cumulativeFactor = cumulativeFactor.times(periodRatio);
+        subPeriodCount += 1;
+      }
+    }
+
+    // Apply external cashflows / unit deltas on `day`
+    for (const tx of dayTxs) {
+      const code = tx.schemeCode.toUpperCase();
+      const txUnits = new FinDecimal(tx.units).abs();
+      if (Number.isFinite(tx.nav) && tx.nav > 0) {
+        schemeLastNav.set(code, new FinDecimal(tx.nav));
+      }
+      const curU = schemeUnits.get(code) ?? new FinDecimal(0);
+      if (tx.type === 'redemption') {
+        schemeUnits.set(code, Decimal.max(new FinDecimal(0), curU.minus(txUnits)));
+      } else {
+        schemeUnits.set(code, curU.plus(txUnits));
+      }
+    }
+
+    if (!isFinalDay) {
+      const postCashflowUnitsVal = valueHoldingsOnDate(day, dayTxs);
+      periodStartVal = postCashflowUnitsVal.gt(0)
+        ? postCashflowUnitsVal
+        : Decimal.max(new FinDecimal(0), periodStartVal.plus(netExternalFlow));
+    }
+  }
+
+  if (subPeriodCount === 0) {
+    // Same-day buy & value without prior holding period
+    return {
+      cumulativeTwrrPct: 0,
+      annualizedTwrrPct: null,
+      holdingDays,
+      subPeriodCount: 0,
+      method: 'twrr_chain',
+      note: 'Same-day entry — holding period starts today.',
+    };
+  }
+
+  const cumulativeTwrrPct = cumulativeFactor
+    .minus(1)
+    .times(100)
+    .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    .toNumber();
+
+  let annualizedTwrrPct: number | null = null;
+  let note: string | undefined;
+  if (holdingDays >= 30 && cumulativeFactor.gt(0)) {
+    const rawAnn = (Math.pow(cumulativeFactor.toNumber(), 365 / holdingDays) - 1) * 100;
+    if (Number.isFinite(rawAnn)) {
+      annualizedTwrrPct = new FinDecimal(rawAnn)
+        .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+        .toNumber();
+    }
+  } else if (holdingDays < 30) {
+    note = 'Sub-30d window — annualized TWRR omitted per GIPS standard.';
+  }
+
+  return {
+    cumulativeTwrrPct,
+    annualizedTwrrPct,
+    holdingDays,
+    subPeriodCount,
+    method: 'twrr_chain',
+    note,
   };
 }

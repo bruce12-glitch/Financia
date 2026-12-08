@@ -26,6 +26,7 @@ import {
   YAxis,
 } from 'recharts';
 import { StockQuote } from '../types/financia';
+import { toSafeHttpUrl } from '../utils/stockEngine';
 import {
   computeRangeMarkerPct,
   SCREENER_FUNDS,
@@ -1366,15 +1367,21 @@ export const TerminalIndividualAnalysisPanel: React.FC<
               Regulatory identifiers, fund house governance, tracked index, and scheme investment mandate
             </p>
           </div>
-          <a
-            href={activeFund.about.homePageUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
-          >
-            <span>{activeFund.about.homePage}</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          {toSafeHttpUrl(activeFund.about.homePageUrl) ? (
+            <a
+              href={toSafeHttpUrl(activeFund.about.homePageUrl) || undefined}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+            >
+              <span>{activeFund.about.homePage}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          ) : (
+            <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+              {activeFund.about.homePage}
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">

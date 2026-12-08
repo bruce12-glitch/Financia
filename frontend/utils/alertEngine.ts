@@ -42,6 +42,10 @@ export function validatePriceAlertInput(params: {
     return { valid: false, error: 'Please enter a target price threshold.' };
   }
 
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,2}(?:,\d{2})*,\d{3}(?:\.\d+)?)$/.test(trimmed)) {
+    return { valid: false, error: 'Enter a valid positive decimal price threshold.' };
+  }
+
   const numeric = Number(trimmed.replace(/,/g, ''));
   if (!Number.isFinite(numeric) || numeric <= 0) {
     return { valid: false, error: 'Target price must be a positive number greater than 0.' };

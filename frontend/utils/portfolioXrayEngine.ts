@@ -175,8 +175,8 @@ export function classifyAssetBucket(
   if (/large\s*cap/i.test(combined)) return 'Large Cap';
 
   const catLower = (schemeCategory || '').toLowerCase();
-  if (/gold|silver|commodity/i.test(catLower)) return 'Gold / Commodities';
-  if (/debt|bond|gilt|liquid|overnight|duration|corporate|banking\s*&?\s*psu/i.test(catLower)) return 'Debt';
+  if (/\b(gold|silver|bullion|commodity|commodities)\b/i.test(catLower)) return 'Gold / Commodities';
+  if (/\b(debt|bond|gilt|liquid|overnight|duration|corporate|banking\s*&?\s*psu)\b/i.test(catLower)) return 'Debt';
   if (/small\s*cap/i.test(catLower)) return 'Small Cap';
   if (/mid\s*cap/i.test(catLower)) return 'Mid Cap';
   if (/large\s*cap|nifty\s*50|sensex|bluechip|elss|flexi|multi|focused|value|contra|index|equity|hybrid|thematic|sectoral/i.test(catLower)) {

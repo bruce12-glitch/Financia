@@ -12,10 +12,16 @@ import {
 import { getAuthenticatedUser } from '../services/authService.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
 import { extractClientIp } from '../middleware/securityMiddleware.ts';
+import { PersistenceStore } from '../services/persistenceService.ts';
 
 const SYMBOL_REGEX = /^[A-Za-z0-9._-]{1,20}$/;
 
-export function createScreenerRouter(): Router {
+export interface ScreenerRouterOptions {
+  store?: PersistenceStore;
+  adminEmails?: string[];
+}
+
+export function createScreenerRouter(options: ScreenerRouterOptions = {}): Router {
   const router = Router();
 
   // GET /api/screener/funds — Filtered & enriched Mutual Funds and ETFs
@@ -106,7 +112,7 @@ export function createScreenerRouter(): Router {
     }
 
     const comparison = buildMultiFundComparison(matchedFunds);
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, options.store);
     if (user) {
       securityAuditLog.record({
         event: 'screener.compare',
@@ -124,27 +130,36 @@ export function createScreenerRouter(): Router {
 
   // GET /api/security/audit — Authenticated user security activity & protection posture
   router.get('/security/audit', (req, res) => {
-    const user = getAuthenticatedUser(req);
+    const user = getAuthenticatedUser(req, options.store);
     if (!user) {
       res.status(401).json({ error: 'Authentication required to inspect security audit activity.' });
       return;
     }
+
+    const configuredAdmins = new Set(
+      (options.adminEmails || [])
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const isAdmin = user.role === 'admin' || configuredAdmins.has(user.email.trim().toLowerCase());
 
     res.json({
       user: {
         id: user.id,
         email: user.email,
         name: user.name,
+        role: isAdmin ? 'admin' : 'investor',
       },
       protections: {
-        passwordHashing: 'scrypt (64-byte derived key, per-user random salt, timing-safe verify)',
-        sessionSigning: 'HMAC-SHA256 signed tokens with revocation list',
-        rateLimiting: 'Sliding-window IP throttling on auth & API endpoints',
-        csrfDefense: 'Same-origin verification on cookie-authenticated mutations',
-        transportHeaders: 'nosniff, strict referrer, permissions-policy, no-store on private APIs',
-        payloadAudit: '64 KB JSON body cap, strict symbol validation & masked-IP audit log',
+        passwordHashing: 'scrypt (v2 N=32768, 64-byte derived key, per-user salt, timing-safe verify)',
+        sessionSigning: 'HMAC-SHA256 signed tokens with persistent JTI revocation & token-version rotation',
+        rateLimiting: 'Sliding-window IP throttling on auth, AI, and API endpoints',
+        csrfDefense: 'Strict Same-Origin verification on cookie-authenticated mutations',
+        transportHeaders: 'CSP, nosniff, strict referrer, permissions-policy, no-store on sensitive APIs',
+        payloadAudit: '2.5 MB JSON body cap, strict symbol validation & masked-IP audit log',
       },
       events: securityAuditLog.listForUser(user.id, 15),
+      ...(isAdmin ? { adminEvents: securityAuditLog.listForAdmin(50) } : {}),
     });
   });
 

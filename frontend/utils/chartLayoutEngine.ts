@@ -96,12 +96,22 @@ export function sanitizeDrawingLabel(raw: unknown): string | undefined {
   return cleaned || undefined;
 }
 
+function isValidIsoDate(iso: string): boolean {
+  if (!ISO_DATE_RE.test(iso)) return false;
+  const [yStr, mStr, dStr] = iso.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return !Number.isNaN(dt.getTime()) && dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 function validatePoint(raw: unknown): ChartDrawingPoint | null {
   if (!raw || typeof raw !== 'object') return null;
   const p = raw as { time?: unknown; price?: unknown };
   const time = typeof p.time === 'string' ? p.time.trim() : '';
   const price = typeof p.price === 'number' ? p.price : Number(p.price);
-  if (!ISO_DATE_RE.test(time) || !Number.isFinite(price) || price <= 0 || price > 1e12) {
+  if (!isValidIsoDate(time) || !Number.isFinite(price) || price <= 0 || price > 1e12) {
     return null;
   }
   return {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -162,10 +162,12 @@ export const InvestorToolsWorkbench: React.FC<InvestorToolsWorkbenchProps> = ({
       amfiTargets.map(async (opt) => {
         const res = await fetch(`/api/mfnav/fund/${encodeURIComponent(opt.amfiCode!)}`);
         if (!res.ok) return { symbol: opt.symbol, cagrPct: null };
-        const payload = (await res.json()) as {
+        const rawJson = (await res.json()) as {
+          payload?: { daily_metrics?: { cagr_3y?: number | null } };
           daily_metrics?: { cagr_3y?: number | null };
         };
-        const rawCagr = payload.daily_metrics?.cagr_3y;
+        const rawCagr =
+          rawJson?.payload?.daily_metrics?.cagr_3y ?? rawJson?.daily_metrics?.cagr_3y;
         const cagrPct =
           typeof rawCagr === 'number' && Number.isFinite(rawCagr) && rawCagr > 0
             ? Number((rawCagr * 100).toFixed(2))
@@ -310,6 +312,13 @@ export const InvestorToolsWorkbench: React.FC<InvestorToolsWorkbenchProps> = ({
         weightPct: bucketWeights[b.id],
       })),
     [bucketWeights]
+  );
+
+  const handleMonteCarloUpdate = useCallback(
+    (res: MonteCarloResult | null, cfg: MonteCarloConfig) => {
+      setLatestMonteCarlo({ result: res, config: cfg });
+    },
+    []
   );
 
   const allocationPlan = useMemo(
@@ -472,9 +481,7 @@ export const InvestorToolsWorkbench: React.FC<InvestorToolsWorkbenchProps> = ({
         ) : activeTab === 'xray' ? (
           <PortfolioXrayPanel onXrayUpdate={setLatestXrayResponse} />
         ) : activeTab === 'montecarlo' ? (
-          <MonteCarloGoalPlanner
-            onResultUpdate={(res, cfg) => setLatestMonteCarlo({ result: res, config: cfg })}
-          />
+          <MonteCarloGoalPlanner onResultUpdate={handleMonteCarloUpdate} />
         ) : activeTab === 'sip' ? (
           <div data-testid="sip-calculator-panel" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left 5 Columns: Mode Choice (Custom % vs All 20 MFs & ETFs) & Inputs */}

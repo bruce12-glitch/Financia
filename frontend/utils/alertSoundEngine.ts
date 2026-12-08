@@ -268,7 +268,8 @@ export function resolveSoundForPriority(
   if (!prefs.masterEnabled || !rule.enabled || rule.sound === 'muted') {
     return { shouldPlay: false, profile: 'muted', effectiveVolume: 0 };
   }
-  const effectiveVolume = Math.min(1, Math.max(0.05, prefs.volume));
+  const safeRawVol = Number.isFinite(prefs.volume) ? prefs.volume : 0.65;
+  const effectiveVolume = Math.min(1, Math.max(0.05, safeRawVol));
   return {
     shouldPlay: ALERT_SOUND_CATALOG[rule.sound].notes.length > 0,
     profile: rule.sound,
@@ -333,7 +334,8 @@ export function playAlertSoundProfile(profile: AlertSoundProfile, volume = 0.65)
   const ctx = getBrowserAudioContext();
   if (!ctx) return false;
 
-  const safeVol = Math.min(1, Math.max(0.05, volume));
+  const safeRawVol = Number.isFinite(volume) ? volume : 0.65;
+  const safeVol = Math.min(1, Math.max(0.05, safeRawVol));
   const now = ctx.currentTime + 0.015;
 
   // Soft studio low-pass filter to remove brittle high frequencies

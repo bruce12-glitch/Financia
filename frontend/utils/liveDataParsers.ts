@@ -322,9 +322,17 @@ function formatAmfiDateLabel(ddMmYyyy: string): string {
   return `${mLabel} ${day}`;
 }
 
+function toCanonicalIsoDate(raw: string): string {
+  const s = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dmy = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(s);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  return s;
+}
+
 /**
  * Parses live AMFI Mutual Fund / Debt Fund NAV payloads from `https://api.mfapi.in/mf/{schemeCode}`.
- * Input `data` array is sorted newest-first by mfapi.in; selects trailing 12 chronological observations.
+ * Sorts observations canonically (newest-first), then selects trailing 12 chronological observations.
  */
 export function parseAmfiMfNav(
   payload: AmfiNavResponsePayload | null | undefined,
@@ -334,13 +342,17 @@ export function parseAmfiMfNav(
     return null;
   }
 
-  // mfapi.in returns newest first -> take up to 60 trading days sampled into 12 clean trajectory bars
   const validRows = payload.data
-    .map((row) => ({
-      date: String(row.date || '').trim(),
-      nav: Number(row.nav),
-    }))
-    .filter((row) => row.date.length > 0 && Number.isFinite(row.nav) && row.nav > 0);
+    .map((row) => {
+      const date = String(row.date || '').trim();
+      return {
+        date,
+        isoDate: toCanonicalIsoDate(date),
+        nav: Number(row.nav),
+      };
+    })
+    .filter((row) => row.date.length > 0 && Number.isFinite(row.nav) && row.nav > 0)
+    .sort((a, b) => b.isoDate.localeCompare(a.isoDate));
 
   if (validRows.length === 0) return null;
 
@@ -357,10 +369,10 @@ export function parseAmfiMfNav(
 
   const points: PricePoint[] = sampled.map((pt, idx) => {
     const prevNav = idx > 0 ? sampled[idx - 1].nav : pt.nav;
-    const price = Number(pt.nav.toFixed(2));
-    const open = Number(prevNav.toFixed(2));
-    const high = Number(Math.max(price, open).toFixed(2));
-    const low = Number(Math.min(price, open).toFixed(2));
+    const price = Number(pt.nav.toFixed(4));
+    const open = Number(prevNav.toFixed(4));
+    const high = Number(Math.max(price, open).toFixed(4));
+    const low = Number(Math.min(price, open).toFixed(4));
     return {
       date: formatAmfiDateLabel(pt.date),
       price,
@@ -373,9 +385,9 @@ export function parseAmfiMfNav(
 
   const latestRaw = validRows[0].nav;
   const prevRaw = validRows.length > 1 ? validRows[1].nav : latestRaw;
-  const price = Number(latestRaw.toFixed(2));
-  const change = Number((latestRaw - prevRaw).toFixed(2));
-  const changePercent = prevRaw > 0 ? Number(((change / prevRaw) * 100).toFixed(2)) : 0;
+  const price = Number(latestRaw.toFixed(4));
+  const change = Number((latestRaw - prevRaw).toFixed(4));
+  const changePercent = prevRaw > 0 ? Number((((latestRaw - prevRaw) / prevRaw) * 100).toFixed(2)) : 0;
 
   const schemeName =
     typeof payload.meta?.scheme_name === 'string' && payload.meta.scheme_name.trim()
@@ -594,14 +606,14 @@ export function parseMfnavFundDetail(
 
   let points: PricePoint[] = [];
   if (validNavRows.length >= 2) {
-    // mfnav.in typically returns newest first or chronological; sort chronologically by date string
+    // Normalize DD-MM-YYYY / ISO strings before chronological sorting so cross-month dates stay ordered
     const normalizedChrono = [...validNavRows]
-      .sort((a, b) => a.date.localeCompare(b.date))
+      .sort((a, b) => toCanonicalIsoDate(a.date).localeCompare(toCanonicalIsoDate(b.date)))
       .slice(-14);
     points = normalizedChrono.map((pt, idx) => {
       const prev = idx > 0 ? normalizedChrono[idx - 1].nav : pt.nav;
-      const price = Number(pt.nav.toFixed(2));
-      const open = Number(prev.toFixed(2));
+      const price = Number(pt.nav.toFixed(4));
+      const open = Number(prev.toFixed(4));
       return {
         date: formatAnyDateLabel(pt.date),
         price,
@@ -625,7 +637,7 @@ export function parseMfnavFundDetail(
           : idx === len - 2 && Number.isFinite(dayPct)
           ? latestNavNum / (1 + dayPct / 100)
           : startNav + (latestNavNum - startNav) * progress;
-      const price = Number(interpolated.toFixed(2));
+      const price = Number(interpolated.toFixed(4));
       const dateLabel =
         idx === len - 1 && fundPayload.latest_nav_date
           ? formatAnyDateLabel(fundPayload.latest_nav_date)
@@ -633,21 +645,22 @@ export function parseMfnavFundDetail(
       return {
         date: dateLabel,
         price,
-        open: Number((price * 0.998).toFixed(2)),
-        high: Number((price * 1.003).toFixed(2)),
-        low: Number((price * 0.996).toFixed(2)),
+        open: Number((price * 0.998).toFixed(4)),
+        high: Number((price * 1.003).toFixed(4)),
+        low: Number((price * 0.996).toFixed(4)),
         volume: 15 + (idx % 5) * 3,
       };
     });
   }
 
-  const price = Number(latestNavNum.toFixed(2));
+  const price = Number(latestNavNum.toFixed(4));
   const changePercent =
     typeof fundPayload.latest_day_change_pct === 'number' && Number.isFinite(fundPayload.latest_day_change_pct)
       ? Number(fundPayload.latest_day_change_pct.toFixed(2))
       : 0;
-  const prevNav = price / (1 + changePercent / 100);
-  const change = Number((price - prevNav).toFixed(2));
+  const denom = 1 + changePercent / 100;
+  const prevNav = denom > 0.0001 ? price / denom : price;
+  const change = Number((price - prevNav).toFixed(4));
 
   const schemeCode =
     fundPayload.scheme_code !== undefined ? String(fundPayload.scheme_code) : baseFund.amfiSchemeCode;

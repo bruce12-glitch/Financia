@@ -122,8 +122,14 @@ export function sampleStandardNormal(rng: () => number): number {
   return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
 }
 
+function safeNum(val: unknown, fallback = 0): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 /**
  * Exact 3x3 Cholesky decomposition L such that L * L^T = M.
+ * Enforces finite symmetric input before factoring.
  */
 export function computeCholesky3x3(
   matrix: [
@@ -136,6 +142,17 @@ export function computeCholesky3x3(
   [number, number, number],
   [number, number, number],
 ] {
+  for (let i = 0; i < 3; i += 1) {
+    for (let j = 0; j < 3; j += 1) {
+      if (!Number.isFinite(matrix[i][j])) {
+        throw new Error('Correlation matrix must contain finite values');
+      }
+      if (Math.abs(matrix[i][j] - matrix[j][i]) > 1e-6) {
+        throw new Error('Correlation matrix must be symmetric');
+      }
+    }
+  }
+
   const L: [
     [number, number, number],
     [number, number, number],
@@ -201,26 +218,27 @@ function simulateSwpSurvivalFast(
   ],
   weights: [number, number, number]
 ): InternalSimStats {
-  const pathsCount = Math.min(5000, Math.max(1000, Math.round(config.pathsCount)));
-  const totalMonths = Math.min(480, Math.max(12, Math.round(config.horizonYears * 12)));
-  const rng = createMulberry32(config.seed);
+  const pathsCount = Math.min(5000, Math.max(1000, Math.round(safeNum(config.pathsCount, 2000))));
+  const totalMonths = Math.min(480, Math.max(12, Math.round(safeNum(config.horizonYears, 15) * 12)));
+  const rng = createMulberry32(Math.round(safeNum(config.seed, 20260320)));
 
   const mus = [
-    config.equity.expectedAnnualReturnPct / 100,
-    config.debt.expectedAnnualReturnPct / 100,
-    config.gold.expectedAnnualReturnPct / 100,
+    safeNum(config.equity.expectedAnnualReturnPct, 12) / 100,
+    safeNum(config.debt.expectedAnnualReturnPct, 7) / 100,
+    safeNum(config.gold.expectedAnnualReturnPct, 9) / 100,
   ];
   const sigmas = [
-    Math.max(0, config.equity.annualVolatilityPct / 100),
-    Math.max(0, config.debt.annualVolatilityPct / 100),
-    Math.max(0, config.gold.annualVolatilityPct / 100),
+    Math.max(0, safeNum(config.equity.annualVolatilityPct, 17.5) / 100),
+    Math.max(0, safeNum(config.debt.annualVolatilityPct, 3.5) / 100),
+    Math.max(0, safeNum(config.gold.annualVolatilityPct, 14) / 100),
   ];
-  const drifts = mus.map((m, i) => m / 12 - 0.5 * (sigmas[i] * sigmas[i]) / 12);
+  // Convert discrete annual CAGR expectation `m` cleanly into monthly log drift so E[exp(12*drift + 0.5*s^2)] = 1 + m
+  const drifts = mus.map((m, i) => Math.log(Math.max(1e-6, 1 + m)) / 12 - 0.5 * (sigmas[i] * sigmas[i]) / 12);
   const monthVols = sigmas.map((s) => s / Math.sqrt(12));
-  const monthlyTerDrag = Math.max(0, config.expenseRatioPct) / 100 / 12;
-  const inflAnnual = Math.max(0, config.inflationRatePct) / 100;
+  const monthlyTerDrag = Math.max(0, safeNum(config.expenseRatioPct, 0)) / 100 / 12;
+  const inflAnnual = Math.max(0, safeNum(config.inflationRatePct, 0)) / 100;
   const crashDrawdown = config.enableCrashStress
-    ? Math.min(0.65, Math.max(0, (config.crashDrawdownPct ?? 25) / 100))
+    ? Math.min(0.65, Math.max(0, safeNum(config.crashDrawdownPct, 25) / 100))
     : 0;
   const monthlyCrashFactor = crashDrawdown > 0 ? Math.pow(1 - crashDrawdown, 1 / 12) : 1;
 
@@ -228,7 +246,7 @@ function simulateSwpSurvivalFast(
   let survived = 0;
 
   for (let p = 0; p < pathsCount; p += 1) {
-    let wealth = Math.max(0, config.initialCorpusInr);
+    let wealth = Math.max(0, safeNum(config.initialCorpusInr, 0));
     for (let m = 1; m <= totalMonths; m += 1) {
       if (wealth <= 0) {
         // Consume RNG consistently so seeds stay synchronized across paths
@@ -257,10 +275,11 @@ function simulateSwpSurvivalFast(
       }
 
       const yearIdx = Math.floor((m - 1) / 12);
-      const nominalWithdrawal = monthlyWithdrawalInr * Math.pow(1 + inflAnnual, yearIdx);
+      const nominalWithdrawal = Math.max(0, monthlyWithdrawalInr) * Math.pow(1 + inflAnnual, yearIdx);
 
-      wealth = wealth * (1 + portRet) - nominalWithdrawal;
-      if (wealth < 0) wealth = 0;
+      const growthFactor = Math.max(0, 1 + portRet);
+      wealth = wealth * growthFactor - nominalWithdrawal;
+      if (wealth < 0 || !Number.isFinite(wealth)) wealth = 0;
     }
     if (wealth > 0) survived += 1;
     terminalWealths[p] = wealth;
@@ -273,14 +292,18 @@ function simulateSwpSurvivalFast(
 }
 
 export function runMonteCarloSimulation(inputConfig: MonteCarloConfig): MonteCarloResult {
-  const pathsCount = Math.min(5000, Math.max(1000, Math.round(inputConfig.pathsCount)));
-  const horizonYears = Math.min(40, Math.max(1, Math.round(inputConfig.horizonYears)));
+  const pathsCount = Math.min(5000, Math.max(1000, Math.round(safeNum(inputConfig.pathsCount, 2000))));
+  const horizonYears = Math.min(40, Math.max(1, Math.round(safeNum(inputConfig.horizonYears, 15))));
   const totalMonths = horizonYears * 12;
 
   const config: MonteCarloConfig = {
     ...inputConfig,
     pathsCount,
     horizonYears,
+    initialCorpusInr: Math.max(0, safeNum(inputConfig.initialCorpusInr, 0)),
+    inflationRatePct: Math.max(0, safeNum(inputConfig.inflationRatePct, 0)),
+    expenseRatioPct: Math.max(0, safeNum(inputConfig.expenseRatioPct, 0)),
+    seed: Math.round(safeNum(inputConfig.seed, 20260320)),
     correlationMatrix: inputConfig.correlationMatrix ?? DEFAULT_INDIA_CORRELATION_MATRIX,
   };
 
@@ -292,14 +315,14 @@ export function runMonteCarloSimulation(inputConfig: MonteCarloConfig): MonteCar
   const chol = computeCholesky3x3(config.correlationMatrix!);
 
   const mus = [
-    config.equity.expectedAnnualReturnPct / 100,
-    config.debt.expectedAnnualReturnPct / 100,
-    config.gold.expectedAnnualReturnPct / 100,
+    safeNum(config.equity.expectedAnnualReturnPct, 12) / 100,
+    safeNum(config.debt.expectedAnnualReturnPct, 7) / 100,
+    safeNum(config.gold.expectedAnnualReturnPct, 9) / 100,
   ];
   const sigmas = [
-    Math.max(0, config.equity.annualVolatilityPct / 100),
-    Math.max(0, config.debt.annualVolatilityPct / 100),
-    Math.max(0, config.gold.annualVolatilityPct / 100),
+    Math.max(0, safeNum(config.equity.annualVolatilityPct, 17.5) / 100),
+    Math.max(0, safeNum(config.debt.annualVolatilityPct, 3.5) / 100),
+    Math.max(0, safeNum(config.gold.annualVolatilityPct, 14) / 100),
   ];
 
   // Analytical portfolio expected return & annualized vol
@@ -315,13 +338,13 @@ export function runMonteCarloSimulation(inputConfig: MonteCarloConfig): MonteCar
   }
   const portfolioAnnualVolPct = Number((Math.sqrt(Math.max(0, portVar)) * 100).toFixed(2));
 
-  const drifts = mus.map((m, i) => m / 12 - 0.5 * (sigmas[i] * sigmas[i]) / 12);
+  const drifts = mus.map((m, i) => Math.log(Math.max(1e-6, 1 + m)) / 12 - 0.5 * (sigmas[i] * sigmas[i]) / 12);
   const monthVols = sigmas.map((s) => s / Math.sqrt(12));
   const monthlyTerDrag = Math.max(0, config.expenseRatioPct) / 100 / 12;
   const inflAnnual = Math.max(0, config.inflationRatePct) / 100;
 
   const crashDrawdown = config.enableCrashStress
-    ? Math.min(0.65, Math.max(0, (config.crashDrawdownPct ?? 25) / 100))
+    ? Math.min(0.65, Math.max(0, safeNum(config.crashDrawdownPct, 25) / 100))
     : 0;
   const monthlyCrashFactor = crashDrawdown > 0 ? Math.pow(1 - crashDrawdown, 1 / 12) : 1;
 
@@ -341,9 +364,9 @@ export function runMonteCarloSimulation(inputConfig: MonteCarloConfig): MonteCar
   const depletionMonths: number[] = [];
 
   const rng = createMulberry32(config.seed);
-  const baseSip = Math.max(0, config.monthlySipInr ?? 0);
-  const stepUpAnnual = Math.max(0, config.annualStepUpPct ?? 0) / 100;
-  const baseWithdrawal = Math.max(0, config.monthlyWithdrawalInr ?? 0);
+  const baseSip = Math.max(0, safeNum(config.monthlySipInr, 0));
+  const stepUpAnnual = Math.max(0, safeNum(config.annualStepUpPct, 0)) / 100;
+  const baseWithdrawal = Math.max(0, safeNum(config.monthlyWithdrawalInr, 0));
 
   let totalContributedOrWithdrawnInr = 0;
   if (config.mode === 'accumulation') {
@@ -388,14 +411,16 @@ export function runMonteCarloSimulation(inputConfig: MonteCarloConfig): MonteCar
 
       const yearIdx = Math.floor((m - 1) / 12);
 
+      const growthFactor = Math.max(0, 1 + portRet);
+
       if (config.mode === 'accumulation') {
         const sipThisMonth = baseSip * Math.pow(1 + stepUpAnnual, yearIdx);
-        wealth = Math.max(0, wealth * (1 + portRet) + sipThisMonth);
+        wealth = Math.max(0, wealth * growthFactor + sipThisMonth);
       } else {
         if (wealth > 0) {
           const withdrawalThisMonth = baseWithdrawal * Math.pow(1 + inflAnnual, yearIdx);
-          wealth = wealth * (1 + portRet) - withdrawalThisMonth;
-          if (wealth <= 0) {
+          wealth = wealth * growthFactor - withdrawalThisMonth;
+          if (wealth <= 0 || !Number.isFinite(wealth)) {
             wealth = 0;
             if (depletedMonth === null) depletedMonth = m;
           }
@@ -466,13 +491,23 @@ export function runMonteCarloSimulation(inputConfig: MonteCarloConfig): MonteCar
       medianDepletionYear = Number((depletionMonths[medianIdx] / 12).toFixed(1));
     }
 
-    // Solve for Safe Monthly Withdrawal at >= 90.0% survival confidence via 16-step binary search
+    // Solve for Safe Monthly Withdrawal at >= 90.0% survival confidence using full configured pathsCount
     if (config.initialCorpusInr > 0) {
-      const searchPaths = Math.min(pathsCount, 1200);
-      const searchConfig: MonteCarloConfig = { ...config, pathsCount: searchPaths };
+      const searchConfig: MonteCarloConfig = { ...config, pathsCount };
       let lo = 0;
-      let hi = Math.max(baseWithdrawal * 2, config.initialCorpusInr / (horizonYears * 4));
-      for (let iter = 0; iter < 16; iter += 1) {
+      let hi = Math.max(
+        1000,
+        baseWithdrawal * 2,
+        config.initialCorpusInr / Math.max(1, horizonYears * 3)
+      );
+      while (
+        hi < config.initialCorpusInr &&
+        simulateSwpSurvivalFast(searchConfig, hi, chol, weights).survivalProbabilityPct >= 90.0
+      ) {
+        hi = Math.min(config.initialCorpusInr, hi * 2);
+        if (hi >= config.initialCorpusInr) break;
+      }
+      for (let iter = 0; iter < 18; iter += 1) {
         const mid = (lo + hi) / 2;
         const probe = simulateSwpSurvivalFast(searchConfig, mid, chol, weights);
         if (probe.survivalProbabilityPct >= 90.0) {

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import {
   computePortfolioXray,
   type PortfolioXraySchemeInput,
@@ -9,7 +9,11 @@ import {
   type LiquidityStressAssessment,
   type Sebi2026TaxonomyResult,
 } from '../../frontend/utils/sebiTaxonomyEngine.ts';
+import { createRateLimiter, extractClientIp } from '../middleware/securityMiddleware.ts';
 import { marketApiGateway } from '../services/apiGatewayCache.ts';
+import { getAuthenticatedUser } from '../services/authService.ts';
+import { securityAuditLog } from '../services/auditLogService.ts';
+import type { PersistenceStore } from '../services/persistenceService.ts';
 import {
   refreshSchemeNavLive,
   syncCatalogFromAmfiNavAll,
@@ -171,7 +175,7 @@ export function buildUniformFundDossier(
     exit_load: raw.exit_load,
     objective: `${raw.sub_category} ${raw.instrument_type} managed by ${raw.amc} targeting long-term risk-adjusted capital compounding.`,
     asset_allocation: deriveAssetAllocation(raw.asset_class),
-    top_10_holdings: holdings,
+    top_10_holdings: holdings.slice(0, 10),
     holdings_source: dbHoldings.length > 0 ? 'sqlite_portfolio_holdings' : 'mandate_derived',
     hygiene_status: raw.hygiene_status ?? 'verified_live',
     hygiene_reason: raw.hygiene_reason ?? 'Active NAV verified against latest AMFI feed',
@@ -181,6 +185,33 @@ export function buildUniformFundDossier(
 }
 
 const SCHEME_CODE_PATTERN = /^[A-Za-z0-9_.-]{1,40}$/;
+
+function parseBoundedInt(raw: unknown, defaultVal: number, min: number, max: number): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return defaultVal;
+  return Math.max(min, Math.min(max, Math.floor(num)));
+}
+
+function asyncHandler(
+  fn: (req: Request, res: Response, next: NextFunction) => Promise<void>
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    void fn(req, res, next).catch(next);
+  };
+}
+
+function isV1Admin(
+  user: { email: string; role?: 'investor' | 'admin' },
+  extraAdmins?: string[]
+): boolean {
+  if (user.role === 'admin') return true;
+  const fromEnv = String(process.env.FINANCIA_ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  const fromOpt = (extraAdmins || []).map((e) => e.trim().toLowerCase()).filter(Boolean);
+  return new Set([...fromEnv, ...fromOpt]).has(user.email.trim().toLowerCase());
+}
 
 function estimateObservedEquityPct(raw: TerminalSchemeRecord | null): number | null {
   if (!raw) return null;
@@ -193,86 +224,155 @@ function estimateObservedEquityPct(raw: TerminalSchemeRecord | null): number | n
 
 export function createV1Router(
   mfDb: FinanciaMutualFundDatabase,
-  navDb?: NavDatabaseService | null
+  navDb?: NavDatabaseService | null,
+  options: { store?: PersistenceStore; adminEmails?: string[] } = {}
 ): Router {
   const router = Router();
-
-  router.get('/funds/search', async (req, res) => {
-    const q = typeof req.query.q === 'string' ? req.query.q : '';
-    const instrumentType =
-      typeof req.query.instrument_type === 'string' ? req.query.instrument_type : 'ALL';
-    const category = typeof req.query.category === 'string' ? req.query.category : 'ALL';
-    const planType = typeof req.query.plan_type === 'string' ? req.query.plan_type : 'ALL';
-    const activeOnly = String(req.query.active_only || '') === 'true';
-    const limit = Math.max(1, Math.min(200, Number(req.query.limit || 25)));
-    const offset = Math.max(0, Math.floor(Number(req.query.offset || 0)));
-
-    const cacheKey = `amfi:search:${q.toLowerCase()}:${instrumentType}:${category}:${planType}:${activeOnly}:${limit}:${offset}`;
-    const result = await marketApiGateway.getOrFetch({
-      key: cacheKey,
-      provider: 'sqlite-amfi-catalog',
-      softTtlMs: 30_000,
-      hardTtlMs: 300_000,
-      fetcher: async () => {
-        const items = mfDb.searchTerminalFunds({
-          q,
-          instrumentType,
-          category,
-          planType,
-          activeOnly,
-          limit,
-          offset,
-        });
-        const total = mfDb.countTerminalFunds({
-          q,
-          instrumentType,
-          category,
-          planType,
-          activeOnly,
-        });
-        return { items, total };
-      },
-    });
-
-    res.json({
-      items: result.data.items,
-      total: result.data.total,
-      limit,
-      offset,
-      cacheStatus: result.cacheStatus,
-      updatedAtUtc: result.updatedAtUtc,
-    });
+  const refreshRateLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 20,
+    keyPrefix: 'v1-refresh',
   });
 
-  router.post('/funds/:code/refresh-nav', async (req, res) => {
-    const code = String(req.params.code || '').trim();
-    if (!code || !SCHEME_CODE_PATTERN.test(code)) {
-      res.status(400).json({ error: 'Valid scheme code is required.' });
-      return;
-    }
-    const result = await refreshSchemeNavLive(mfDb, code);
-    res.json(result);
-  });
+  router.get(
+    '/funds/search',
+    asyncHandler(async (req, res) => {
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const instrumentType =
+        typeof req.query.instrument_type === 'string' ? req.query.instrument_type : 'ALL';
+      const category = typeof req.query.category === 'string' ? req.query.category : 'ALL';
+      const planType = typeof req.query.plan_type === 'string' ? req.query.plan_type : 'ALL';
+      const activeOnly = String(req.query.active_only || '') === 'true';
+      const limit = parseBoundedInt(req.query.limit, 25, 1, 200);
+      const offset = parseBoundedInt(req.query.offset, 0, 0, 100_000);
 
-  router.post('/catalog/sync-amfi', async (_req, res) => {
-    const result = await syncCatalogFromAmfiNavAll(mfDb);
-    res.json(result);
-  });
+      const cacheKey = `amfi:search:${q.toLowerCase()}:${instrumentType}:${category}:${planType}:${activeOnly}:${limit}:${offset}`;
+      const result = await marketApiGateway.getOrFetch({
+        key: cacheKey,
+        provider: 'sqlite-amfi-catalog',
+        softTtlMs: 30_000,
+        hardTtlMs: 300_000,
+        fetcher: async () => {
+          const items = mfDb.searchTerminalFunds({
+            q,
+            instrumentType,
+            category,
+            planType,
+            activeOnly,
+            limit,
+            offset,
+          });
+          const total = mfDb.countTerminalFunds({
+            q,
+            instrumentType,
+            category,
+            planType,
+            activeOnly,
+          });
+          return { items, total };
+        },
+      });
 
-  router.get('/funds/:code/analytics', async (req, res) => {
-    const code = String(req.params.code || '').trim();
-    if (!code || !SCHEME_CODE_PATTERN.test(code)) {
-      res.status(400).json({ error: 'Valid scheme code is required.' });
-      return;
-    }
+      res.json({
+        items: result.data.items,
+        total: result.data.total,
+        limit,
+        offset,
+        cacheStatus: result.cacheStatus,
+        updatedAtUtc: result.updatedAtUtc,
+      });
+    })
+  );
 
-    const raw = mfDb.getTerminalFundDossier(code);
-    if (!raw) {
-      res.status(404).json({ error: 'Instrument not found in terminal catalog.' });
-      return;
-    }
+  router.post(
+    '/funds/:code/refresh-nav',
+    refreshRateLimiter,
+    asyncHandler(async (req, res) => {
+      const code = String(req.params.code || '').trim();
+      if (!code || !SCHEME_CODE_PATTERN.test(code)) {
+        res.status(400).json({ error: 'Valid scheme code is required.' });
+        return;
+      }
+      const result = await refreshSchemeNavLive(mfDb, code);
+      if (result.updated) {
+        marketApiGateway.invalidatePrefix('amfi:');
+      }
+      res.json(result);
+    })
+  );
 
-    const cacheKey = `amfi:analytics:${raw.scheme_code.toUpperCase()}`;
+  router.post(
+    '/catalog/sync-amfi',
+    asyncHandler(async (req, res) => {
+      const user = getAuthenticatedUser(req, options.store);
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required to trigger catalog sync.' });
+        return;
+      }
+      if (!isV1Admin(user, options.adminEmails)) {
+        res.status(403).json({ error: 'Admin authorization required to trigger catalog sync.' });
+        return;
+      }
+      const result = await syncCatalogFromAmfiNavAll(mfDb);
+      marketApiGateway.invalidatePrefix('amfi:');
+      securityAuditLog.record({
+        event: 'catalog.sync',
+        userId: user.id,
+        rawIp: extractClientIp(req),
+        detail: `V1 AMFI catalog sync updated ${result.updatedCount} schemes (${result.source})`,
+      });
+      res.json(result);
+    })
+  );
+
+  router.get(
+    '/nav/history/:code',
+    asyncHandler(async (req, res) => {
+      const code = String(req.params.code || '').trim();
+      if (!code || !SCHEME_CODE_PATTERN.test(code)) {
+        res.status(400).json({ error: 'Valid scheme code is required.' });
+        return;
+      }
+      const raw = mfDb.getTerminalFundDossier(code);
+      const resolvedCode = raw?.scheme_code || code;
+      const cacheKey = `amfi:nav-history:${resolvedCode.toUpperCase()}`;
+      const result = await marketApiGateway.getOrFetch({
+        key: cacheKey,
+        provider: 'terminal-analytics-engine',
+        softTtlMs: 60_000,
+        hardTtlMs: 600_000,
+        fetcher: async () =>
+          fetchLiveNavHistory(resolvedCode, navDb ?? null, {
+            catalogFallback: raw ? { nav: raw.nav, navDate: raw.nav_date } : null,
+          }),
+      });
+      res.json({
+        schemeCode: resolvedCode,
+        source: result.data.source,
+        history: result.data.fullSeries,
+        data: result.data.fullSeries,
+        cacheStatus: result.cacheStatus,
+        updatedAtUtc: result.updatedAtUtc,
+      });
+    })
+  );
+
+  router.get(
+    '/funds/:code/analytics',
+    asyncHandler(async (req, res) => {
+      const code = String(req.params.code || '').trim();
+      if (!code || !SCHEME_CODE_PATTERN.test(code)) {
+        res.status(400).json({ error: 'Valid scheme code is required.' });
+        return;
+      }
+
+      const raw = mfDb.getTerminalFundDossier(code);
+      if (!raw) {
+        res.status(404).json({ error: 'Instrument not found in terminal catalog.' });
+        return;
+      }
+
+      const cacheKey = `amfi:analytics:${raw.scheme_code.toUpperCase()}`;
     const result = await marketApiGateway.getOrFetch({
       key: cacheKey,
       provider: 'terminal-analytics-engine',
@@ -361,7 +461,7 @@ export function createV1Router(
       cacheStatus: result.cacheStatus,
       updatedAtUtc: result.updatedAtUtc,
     });
-  });
+  }));
 
   router.get('/funds/:code/stress-test', (req, res) => {
     const code = String(req.params.code || '').trim();
@@ -371,9 +471,13 @@ export function createV1Router(
     }
 
     const raw = mfDb.getTerminalFundDossier(code);
+    if (!raw) {
+      res.status(404).json({ error: 'Instrument not found in terminal catalog.' });
+      return;
+    }
     const stressRow =
       mfDb.getSchemeLiquidityStress(code) ??
-      (raw?.scheme_code ? mfDb.getSchemeLiquidityStress(raw.scheme_code) : null);
+      mfDb.getSchemeLiquidityStress(raw.scheme_code);
 
     const sebi2026: Sebi2026TaxonomyResult = classifySebi2026Scheme({
       schemeName: raw?.scheme_name ?? code,
@@ -633,46 +737,53 @@ export function createV1Router(
     });
   });
 
-  router.get('/funds/:code', async (req, res) => {
-    const code = String(req.params.code || '').trim();
-    if (!code) {
-      res.status(400).json({ error: 'Scheme code required.' });
-      return;
-    }
+  router.get(
+    '/funds/:code',
+    asyncHandler(async (req, res) => {
+      const code = String(req.params.code || '').trim();
+      if (!code || !SCHEME_CODE_PATTERN.test(code)) {
+        res.status(400).json({ error: 'Valid scheme code required.' });
+        return;
+      }
 
-    const result = await marketApiGateway.getOrFetch({
-      key: `amfi:dossier:${code.toUpperCase()}`,
-      provider: 'sqlite-amfi-catalog',
-      softTtlMs: 60_000,
-      hardTtlMs: 600_000,
-      fetcher: async () => {
-        const raw = mfDb.getTerminalFundDossier(code);
-        return buildUniformFundDossier(mfDb, raw);
-      },
-    });
+      const result = await marketApiGateway.getOrFetch({
+        key: `amfi:dossier:${code.toUpperCase()}`,
+        provider: 'sqlite-amfi-catalog',
+        softTtlMs: 60_000,
+        hardTtlMs: 600_000,
+        fetcher: async () => {
+          const raw = mfDb.getTerminalFundDossier(code);
+          return buildUniformFundDossier(mfDb, raw);
+        },
+      });
 
-    if (!result.data) {
-      res.status(404).json({ error: 'Instrument not found in terminal catalog.' });
-      return;
-    }
+      if (!result.data) {
+        res.status(404).json({ error: 'Instrument not found in terminal catalog.' });
+        return;
+      }
 
-    res.json({
-      fund: result.data,
-      cacheStatus: result.cacheStatus,
-      updatedAtUtc: result.updatedAtUtc,
-    });
-  });
+      res.json({
+        fund: result.data,
+        cacheStatus: result.cacheStatus,
+        updatedAtUtc: result.updatedAtUtc,
+      });
+    })
+  );
 
   router.get('/overlap', (req, res) => {
     const fundA = String(req.query.fund_a || '').trim();
     const fundB = String(req.query.fund_b || '').trim();
-    if (!fundA || !fundB) {
-      res.status(400).json({ error: 'fund_a and fund_b query parameters are required.' });
+    if (!fundA || !fundB || !SCHEME_CODE_PATTERN.test(fundA) || !SCHEME_CODE_PATTERN.test(fundB)) {
+      res.status(400).json({ error: 'Valid fund_a and fund_b query parameters are required.' });
       return;
     }
 
     const dossierA = buildUniformFundDossier(mfDb, mfDb.getTerminalFundDossier(fundA));
     const dossierB = buildUniformFundDossier(mfDb, mfDb.getTerminalFundDossier(fundB));
+    if (!dossierA || !dossierB) {
+      res.status(404).json({ error: 'One or both fund codes could not be resolved.' });
+      return;
+    }
 
     const mapA = new Map<string, UniformFundHolding>();
     for (const h of dossierA?.top_10_holdings ?? []) {

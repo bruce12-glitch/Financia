@@ -81,7 +81,12 @@ async function startTestServer() {
   ]);
   mfDb.runHygieneAudit();
 
-  const app = await createBackendApp(undefined, { store, mfDb, skipVite: true });
+  const app = await createBackendApp(undefined, {
+    store,
+    mfDb,
+    skipVite: true,
+    adminEmails: ['hygiene_admin@financia.test'],
+  });
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const addr = server.address();
@@ -94,6 +99,7 @@ async function startTestServer() {
     cleanup: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       mfDb.close();
+      store.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     },
   };
@@ -329,6 +335,17 @@ test('SQLite screener AST endpoint executes nested (TER < 0.75 AND CAGR_3Y > 15)
       body: JSON.stringify({ reason: 'Interval fund' }),
     });
     assert.equal(unauthWhitelist.status, 401);
+
+    const nonAdmin = await registerUser(baseUrl, 'hygiene_viewer@financia.test');
+    const forbiddenWhitelist = await fetch(`${baseUrl}/api/db/hygiene/whitelist/999001`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${nonAdmin.token}`,
+      },
+      body: JSON.stringify({ reason: 'Unauthorized attempt' }),
+    });
+    assert.equal(forbiddenWhitelist.status, 403);
 
     const analyst = await registerUser(baseUrl, 'hygiene_admin@financia.test');
     const whitelistPut = await fetch(`${baseUrl}/api/db/hygiene/whitelist/999001`, {

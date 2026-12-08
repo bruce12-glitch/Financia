@@ -18,6 +18,9 @@ import { SCREENER_FUNDS } from '../utils/screenerEngine';
 import { computePortfolioXray } from '../utils/portfolioXrayEngine';
 import { classifySebi2026Scheme } from '../utils/sebiTaxonomyEngine';
 import { getFundIntelligence } from '../utils/fundIntelligenceEngine';
+import { loadStoredAuthSession } from '../utils/authEngine';
+import { evaluatePortfolioLedger, type PortfolioTransaction } from '../utils/portfolioLedgerEngine';
+import { AiResearchCopilotPanel } from './AiResearchCopilotPanel';
 
 export interface PortfolioXrayPanelProps {
   onXrayUpdate?: (response: V1PortfolioXrayResponse | null) => void;
@@ -85,57 +88,58 @@ export const PortfolioXrayPanel: React.FC<PortfolioXrayPanelProps> = ({
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [dataSourceLabel, setDataSourceLabel] = useState<string>('Sample Indian MF Basket');
 
-  // Opportunistically hydrate from signed-in Wave 4 Portfolio Ledger if available
+  // Hydrate from signed-in Portfolio Ledger via accurate FIFO holding valuation
+  const syncFromPortfolioLedger = useCallback(
+    async (isCancelled?: () => boolean) => {
+      const session = loadStoredAuthSession();
+      if (!session?.token) return;
+      try {
+        const res = await fetch('/api/portfolio-ledger', {
+          headers: { Authorization: `Bearer ${session.token}` },
+          credentials: 'same-origin',
+        });
+        if (!res.ok || isCancelled?.()) return;
+        const payload = (await res.json()) as { transactions?: PortfolioTransaction[] } | null;
+        if (!payload?.transactions || payload.transactions.length === 0 || isCancelled?.()) return;
+
+        const evalRes = evaluatePortfolioLedger(payload.transactions);
+        if (!evalRes.valid || evalRes.holdings.length === 0) return;
+
+        const liveRows: EditablePositionRow[] = evalRes.holdings
+          .filter((h) => h.unitsHeld > 0 && h.currentValueInr > 0)
+          .map((h) => {
+            const code = h.schemeCode.trim().toUpperCase();
+            const match = SCREENER_FUNDS.find(
+              (f) => f.symbol.toUpperCase() === code || (f.amfiCode && f.amfiCode.toUpperCase() === code)
+            );
+            return {
+              schemeCode: code,
+              schemeName: h.schemeName || match?.name || code,
+              amc: match?.about?.issuer || 'AMFI Registered AMC',
+              category: match?.subCategory || h.assetClass || match?.category || 'Equity',
+              expenseRatioPct: match?.about?.expenseRatioPct ?? 0.65,
+              marketValueInr: Math.round(h.currentValueInr),
+            };
+          });
+
+        if (liveRows.length > 0 && !isCancelled?.()) {
+          setPositions(liveRows);
+          setDataSourceLabel('Synced from Portfolio Ledger (FIFO)');
+        }
+      } catch {
+        // Keep sample basket silently when ledger is unavailable
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     let active = true;
-    const token =
-      typeof window !== 'undefined' ? window.localStorage.getItem('financia_auth_token') : null;
-    if (!token) return;
-
-    fetch('/api/portfolio-ledger', {
-      headers: { Authorization: `Bearer ${token}` },
-      credentials: 'include',
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((payload: { transactions?: Array<{ schemeCode: string; schemeName: string; type: string; units: number; nav: number; category?: string }> } | null) => {
-        if (!active || !payload?.transactions || payload.transactions.length === 0) return;
-        const agg = new Map<string, EditablePositionRow>();
-        for (const tx of payload.transactions) {
-          const code = (tx.schemeCode || '').trim().toUpperCase();
-          if (!code) continue;
-          const sign = tx.type === 'SELL' || tx.type === 'SWP' || tx.type === 'SWITCH_OUT' ? -1 : 1;
-          const deltaVal = sign * Number(tx.units || 0) * Number(tx.nav || 0);
-          const match = SCREENER_FUNDS.find(
-            (f) => f.symbol.toUpperCase() === code || (f.amfiCode && f.amfiCode.toUpperCase() === code)
-          );
-          const cur = agg.get(code);
-          if (cur) {
-            cur.marketValueInr = Math.max(0, cur.marketValueInr + deltaVal);
-          } else {
-            agg.set(code, {
-              schemeCode: code,
-              schemeName: tx.schemeName || match?.name || code,
-              amc: match?.about?.issuer || 'AMFI Registered AMC',
-              category: tx.category || match?.subCategory || match?.category || 'Equity',
-              expenseRatioPct: match?.about?.expenseRatioPct ?? 0.65,
-              marketValueInr: Math.max(0, deltaVal),
-            });
-          }
-        }
-        const liveRows = Array.from(agg.values()).filter((r) => r.marketValueInr > 0);
-        if (liveRows.length > 0) {
-          setPositions(liveRows);
-          setDataSourceLabel('Synced from Portfolio Ledger');
-        }
-      })
-      .catch(() => {
-        // Keep sample basket silently when ledger is unavailable
-      });
-
+    void syncFromPortfolioLedger(() => !active);
     return () => {
       active = false;
     };
-  }, []);
+  }, [syncFromPortfolioLedger]);
 
   // Local instant fallback calculation while backend batch API responds
   const localFallbackResponse = useMemo<V1PortfolioXrayResponse>(() => {
@@ -270,6 +274,18 @@ export const PortfolioXrayPanel: React.FC<PortfolioXrayPanelProps> = ({
     (s) => s.assessment.tier === 'Elevated Illiquidity'
   ).length;
 
+  const aiPortfolioSummary = useMemo(() => {
+    const schemePart = positions
+      .slice(0, 6)
+      .map((p) => `${p.schemeName} (${p.schemeCode}: ₹${Math.round(p.marketValueInr).toLocaleString('en-IN')}, TER ${p.expenseRatioPct.toFixed(2)}%)`)
+      .join('; ');
+    const amcPart = xray.amcConcentration
+      .slice(0, 4)
+      .map((a) => `${a.amc}: ${a.weightPct.toFixed(1)}%`)
+      .join(', ');
+    return `Weighted TER: ${xray.weightedTerPct.toFixed(2)}% | Eff. Holdings: ${xray.effectiveHoldingsCount.toFixed(1)} | AMC Mix: ${amcPart} | Positions: ${schemePart}`;
+  }, [positions, xray]);
+
   return (
     <div data-testid="portfolio-xray-panel" className="space-y-6">
       {/* Header & Basket Editor */}
@@ -316,7 +332,10 @@ export const PortfolioXrayPanel: React.FC<PortfolioXrayPanelProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void runBatchXray()}
+              onClick={() => {
+                void syncFromPortfolioLedger();
+                void runBatchXray();
+              }}
               disabled={loading}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
@@ -704,6 +723,14 @@ export const PortfolioXrayPanel: React.FC<PortfolioXrayPanelProps> = ({
           </div>
         </div>
       </div>
+
+      {/* AI Portfolio X-Ray Copilot */}
+      <AiResearchCopilotPanel
+        variant="portfolio"
+        portfolioName={`X-Ray Portfolio (${positions.length} schemes)`}
+        totalNetWorth={xray.totalValueInr}
+        holdingsSummary={aiPortfolioSummary}
+      />
 
       {/* Compliance Footer */}
       <p className="text-[11px] text-slate-500 dark:text-slate-400">

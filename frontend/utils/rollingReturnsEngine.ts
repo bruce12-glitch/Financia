@@ -119,15 +119,14 @@ function findPriorNavWithinTolerance(
   return candidate;
 }
 
-function computeAnnualizedCagrPct(
+function computeAnnualizedCagrRaw(
   startNav: number,
   endNav: number,
   elapsedDays: number
-): number {
+): Decimal {
   const ratio = new FinDecimal(endNav).div(new FinDecimal(startNav));
-  const years = new FinDecimal(elapsedDays).div(365);
-  const cagr = ratio.pow(new FinDecimal(1).div(years)).minus(1).times(100);
-  return cagr.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+  const years = new FinDecimal(elapsedDays).div('365.25');
+  return ratio.pow(new FinDecimal(1).div(years)).minus(1).times(100);
 }
 
 function buildEmptyBuckets(): RollingDistributionBucket[] {
@@ -178,6 +177,13 @@ export function calculateRollingReturns(params: {
 
   const rollingSeries: RollingReturnPoint[] = [];
 
+  const rawFundCagrs: Decimal[] = [];
+  const rawExcessCagrs: Decimal[] = [];
+  let positiveCount = 0;
+  let benchComparedCount = 0;
+  let benchBeatCount = 0;
+  const buckets = buildEmptyBuckets();
+
   for (const endPt of normFund) {
     const targetStartMs = endPt.dayMs - windowDays * MS_PER_DAY;
     const startPt = findPriorNavWithinTolerance(normFund, targetStartMs, holidayToleranceDays);
@@ -186,14 +192,16 @@ export function calculateRollingReturns(params: {
     const elapsedDays = Math.round((endPt.dayMs - startPt.dayMs) / MS_PER_DAY);
     if (elapsedDays < windowDays - holidayToleranceDays) continue;
 
-    const fundCagr = computeAnnualizedCagrPct(startPt.close, endPt.close, elapsedDays);
+    const rawFundDec = computeAnnualizedCagrRaw(startPt.close, endPt.close, elapsedDays);
+    const fundCagr = rawFundDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 
     let benchmarkCagr: number | null = null;
     let excessCagr: number | null = null;
 
-    // Only compute benchmark rolling return if benchmark has an exact observation on endPt.time
-    // (or within tolerance) AND a matching start observation within tolerance.
-    const benchEnd = benchByDate.get(endPt.time) ?? null;
+    // Resolve benchmark endPt on exact date or within holidayToleranceDays (for cross-exchange calendar diffs)
+    const benchEnd =
+      benchByDate.get(endPt.time) ??
+      findPriorNavWithinTolerance(normBench, endPt.dayMs, holidayToleranceDays);
     if (benchEnd) {
       const benchStart = findPriorNavWithinTolerance(
         normBench,
@@ -203,14 +211,21 @@ export function calculateRollingReturns(params: {
       if (benchStart) {
         const bElapsed = Math.round((benchEnd.dayMs - benchStart.dayMs) / MS_PER_DAY);
         if (bElapsed >= windowDays - holidayToleranceDays) {
-          benchmarkCagr = computeAnnualizedCagrPct(benchStart.close, benchEnd.close, bElapsed);
-          excessCagr = new FinDecimal(fundCagr)
-            .minus(new FinDecimal(benchmarkCagr))
-            .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
-            .toNumber();
+          const rawBenchDec = computeAnnualizedCagrRaw(benchStart.close, benchEnd.close, bElapsed);
+          const rawExcessDec = rawFundDec.minus(rawBenchDec);
+          benchmarkCagr = rawBenchDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+          excessCagr = rawExcessDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+
+          benchComparedCount++;
+          rawExcessCagrs.push(rawExcessDec);
+          if (rawFundDec.gt(rawBenchDec)) benchBeatCount++;
         }
       }
     }
+
+    rawFundCagrs.push(rawFundDec);
+    if (rawFundDec.gt(0)) positiveCount++;
+    buckets[classifyBucketIndex(fundCagr)].count++;
 
     rollingSeries.push({
       time: endPt.time,
@@ -221,7 +236,6 @@ export function calculateRollingReturns(params: {
     });
   }
 
-  const buckets = buildEmptyBuckets();
   const n = rollingSeries.length;
 
   if (n === 0) {
@@ -245,37 +259,19 @@ export function calculateRollingReturns(params: {
     };
   }
 
-  let sumDec = new FinDecimal(0);
-  let positiveCount = 0;
-  let benchComparedCount = 0;
-  let benchBeatCount = 0;
-  let excessSumDec = new FinDecimal(0);
-  const sortedVals: number[] = [];
+  const sumDec = rawFundCagrs.reduce((acc, v) => acc.plus(v), new FinDecimal(0));
+  const excessSumDec = rawExcessCagrs.reduce((acc, v) => acc.plus(v), new FinDecimal(0));
+  const sortedDecs = [...rawFundCagrs].sort((a, b) => (a.lt(b) ? -1 : a.gt(b) ? 1 : 0));
 
-  for (const pt of rollingSeries) {
-    const valDec = new FinDecimal(pt.fundCagr);
-    sumDec = sumDec.plus(valDec);
-    sortedVals.push(pt.fundCagr);
-    if (pt.fundCagr > 0) positiveCount++;
-    buckets[classifyBucketIndex(pt.fundCagr)].count++;
-
-    if (pt.benchmarkCagr !== null && pt.excessCagr !== null) {
-      benchComparedCount++;
-      excessSumDec = excessSumDec.plus(new FinDecimal(pt.excessCagr));
-      if (pt.fundCagr > pt.benchmarkCagr) benchBeatCount++;
-    }
-  }
-
-  sortedVals.sort((a, b) => a - b);
   const meanDec = sumDec.div(n);
   const medianDec =
     n % 2 === 1
-      ? new FinDecimal(sortedVals[(n - 1) >> 1])
-      : new FinDecimal(sortedVals[n / 2 - 1]).plus(sortedVals[n / 2]).div(2);
+      ? sortedDecs[(n - 1) >> 1]
+      : sortedDecs[n / 2 - 1].plus(sortedDecs[n / 2]).div(2);
 
   let varianceSum = new FinDecimal(0);
-  for (const v of sortedVals) {
-    const diff = new FinDecimal(v).minus(meanDec);
+  for (const v of sortedDecs) {
+    const diff = v.minus(meanDec);
     varianceSum = varianceSum.plus(diff.times(diff));
   }
   const stdDevDec = n > 1 ? varianceSum.div(n - 1).sqrt() : new FinDecimal(0);
@@ -317,8 +313,8 @@ export function calculateRollingReturns(params: {
     windowCount: n,
     mean: meanDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
     median: medianDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
-    min: new FinDecimal(sortedVals[0]).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
-    max: new FinDecimal(sortedVals[n - 1]).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
+    min: sortedDecs[0].toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
+    max: sortedDecs[n - 1].toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
     stdDev: stdDevDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
     positiveWindowsPct,
     benchmarkBeatRatePct,

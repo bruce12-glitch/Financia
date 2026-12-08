@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
+import { formatSafeCsvCell } from '../../utils/mlDatasetExporter';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -332,19 +333,19 @@ export const PortfolioTrackerPage: React.FC<PortfolioTrackerPageProps> = ({
       ].join(','),
       ...valuation.holdings.map((h) =>
         [
-          h.symbol,
-          `"${h.schemeName.replace(/"/g, '""')}"`,
-          h.assetClass,
-          h.units,
-          h.avgCost,
-          h.currentPrice,
-          h.investedAmount,
-          h.currentValue,
-          h.unrealizedPnl,
-          h.xirrPct ?? '',
-          h.ltcgEligibleGain,
-          h.stcgGain,
-          h.annualFeeDrag,
+          formatSafeCsvCell(h.symbol, true),
+          formatSafeCsvCell(h.schemeName, true),
+          formatSafeCsvCell(h.assetClass, true),
+          formatSafeCsvCell(h.units),
+          formatSafeCsvCell(h.avgCost),
+          formatSafeCsvCell(h.currentPrice),
+          formatSafeCsvCell(h.investedAmount),
+          formatSafeCsvCell(h.currentValue),
+          formatSafeCsvCell(h.unrealizedPnl),
+          formatSafeCsvCell(h.xirrPct ?? ''),
+          formatSafeCsvCell(h.ltcgEligibleGain),
+          formatSafeCsvCell(h.stcgGain),
+          formatSafeCsvCell(h.annualFeeDrag),
         ].join(',')
       ),
     ];

@@ -35,6 +35,10 @@ export const MonteCarloGoalPlanner: React.FC<MonteCarloGoalPlannerProps> = ({
 
   const workerRef = useRef<Worker | null>(null);
   const requestIdRef = useRef<number>(0);
+  const configRef = useRef<MonteCarloConfig>(config);
+  configRef.current = config;
+  const onResultUpdateRef = useRef(onResultUpdate);
+  onResultUpdateRef.current = onResultUpdate;
 
   // Initialize Vite module Web Worker once
   useEffect(() => {
@@ -50,12 +54,19 @@ export const MonteCarloGoalPlanner: React.FC<MonteCarloGoalPlannerProps> = ({
         if (msg.result) {
           setResult(msg.result);
           setDurationMs(msg.durationMs);
+        } else if (msg.error) {
+          const started = performance.now();
+          setResult(runMonteCarloSimulation(configRef.current));
+          setDurationMs(Math.round(performance.now() - started));
         }
         setComputing(false);
       };
       worker.onerror = () => {
         // Fallback cleanly to synchronous execution if worker fails in restricted environments
         workerRef.current = null;
+        const started = performance.now();
+        setResult(runMonteCarloSimulation(configRef.current));
+        setDurationMs(Math.round(performance.now() - started));
         setComputing(false);
       };
       workerRef.current = worker;
@@ -88,8 +99,8 @@ export const MonteCarloGoalPlanner: React.FC<MonteCarloGoalPlannerProps> = ({
   }, [config]);
 
   useEffect(() => {
-    onResultUpdate?.(result, config);
-  }, [result, config, onResultUpdate]);
+    onResultUpdateRef.current?.(result, config);
+  }, [result, config]);
 
   const setMode = (mode: MonteCarloMode) => {
     setConfig((prev) => ({

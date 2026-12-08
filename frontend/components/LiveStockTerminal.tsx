@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { StockQuote } from '../types/financia';
 import { PriceAlert } from '../utils/alertEngine';
-import { formatCurrency, validateTickerInput } from '../utils/stockEngine';
+import { formatCurrency, toSafeHttpUrl, validateTickerInput } from '../utils/stockEngine';
 import { buildWatchlistCsv } from '../utils/sparkline24h';
 import { TerminalMainChartCard } from './TerminalMainChartCard';
 import { TerminalPriceTrendChart } from './TerminalPriceTrendChart';
@@ -49,6 +49,7 @@ import {
 import { TerminalCrossFundComparePanel } from './TerminalCrossFundComparePanel';
 import { TerminalCorrelationMatrix90d } from './TerminalCorrelationMatrix90d';
 import { TerminalPeerAndPerformancePanel } from './TerminalPeerAndPerformancePanel';
+import { AiResearchCopilotPanel } from './AiResearchCopilotPanel';
 import { SCREENER_FUNDS, ScreenerFundRecord } from '../utils/screenerEngine';
 import { getFundIntelligence, selectPeerComparisonSymbols } from '../utils/fundIntelligenceEngine';
 import { synthesizeScreenerFundFromQuote } from '../utils/rebalanceEngine';
@@ -106,6 +107,7 @@ interface LiveStockTerminalProps {
   initialTab?: TerminalTabId;
   tabRequestNonce?: number;
   onBackToWorkspace?: () => void;
+  authToken?: string | null;
 }
 
 export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
@@ -122,6 +124,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
   initialTab = 'individual',
   tabRequestNonce = 0,
   onBackToWorkspace,
+  authToken,
 }) => {
   const [tickerInput, setTickerInput] = useState<string>('');
   const [inputError, setInputError] = useState<string | null>(null);
@@ -217,7 +220,7 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
         suggestionFilter === 'ETF'
           ? 'ETF'
           : suggestionFilter === 'Mutual Fund'
-            ? 'MUTUAL_FUND'
+            ? 'Mutual Fund'
             : 'ALL';
       searchV1Funds({
         q: tickerInput,
@@ -345,16 +348,16 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
     return stocks.find((s) => s.ticker === selectedTicker) || stocks[0];
   }, [stocks, selectedTicker]);
 
-  // Hydrate authenticated user's Portfolio Ledger so held schemes overlay Avg Cost NAV & SIP markers
+  // Hydrate authenticated user's Portfolio Ledger once per session/token
   useEffect(() => {
     let cancelled = false;
-    const session = loadStoredAuthSession();
-    if (!session?.token) {
+    const activeToken = authToken ?? loadStoredAuthSession()?.token ?? null;
+    if (!activeToken) {
       setPortfolioTxs([]);
       return;
     }
     fetch('/api/portfolio-ledger', {
-      headers: { Authorization: `Bearer ${session.token}` },
+      headers: { Authorization: `Bearer ${activeToken}` },
       credentials: 'include',
     })
       .then((res) => (res.ok ? res.json() : null))
@@ -368,10 +371,10 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeStock.ticker]);
+  }, [authToken]);
 
-  // Match active terminal ticker or AMFI scheme code against user's FIFO portfolio holdings
-  const activeHeldPosition = useMemo(() => {
+  // Separate static cost-line & markers from live ticking market price so canvas overlays never churn every 3.5s
+  const activeHeldBase = useMemo(() => {
     if (portfolioTxs.length === 0) return null;
     const activeSym = activeStock.ticker.trim().toUpperCase();
     const matchedFund =
@@ -390,24 +393,15 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
     );
     if (matchingTxs.length === 0) return null;
 
-    // Normalize all matching transactions under activeSym so FIFO aggregates seamlessly
     const normalizedTxs = matchingTxs.map((tx) => ({
       ...tx,
       schemeCode: activeSym,
     }));
-    const evalRes = evaluatePortfolioLedger(normalizedTxs, {
-      [activeSym]: activeStock.price,
-    });
-    if (!evalRes.valid || evalRes.holdings.length === 0) return null;
+    const baseEval = evaluatePortfolioLedger(normalizedTxs);
+    if (!baseEval.valid || baseEval.holdings.length === 0) return null;
 
-    const holding = evalRes.holdings[0];
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const isEtf = matchedFund?.instrumentType === 'ETF';
-    const tax = evaluateSchemeTaxAndExitLoad(holding, todayIso, {
-      exitLoadDaysByScheme: isEtf ? { [activeSym]: 0 } : undefined,
-    });
-
-    const markers = holding.transactions.map((tx) => {
+    const baseHolding = baseEval.holdings[0];
+    const markers = baseHolding.transactions.map((tx) => {
       const isSell = tx.type === 'redemption';
       return {
         time: tx.date,
@@ -421,15 +415,38 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
     });
 
     return {
-      holding,
-      tax,
+      activeSym,
+      matchedFund,
+      normalizedTxs,
       averageCostLine: {
-        price: holding.weightedAvgCostNav,
-        label: `Avg Cost ₹${holding.weightedAvgCostNav.toFixed(2)}`,
+        price: baseHolding.weightedAvgCostNav,
+        label: `Avg Cost ₹${baseHolding.weightedAvgCostNav.toFixed(2)}`,
       },
       transactionMarkers: markers,
     };
-  }, [portfolioTxs, activeStock.ticker, activeStock.price, hydratedFundsBySymbol, hydratedDossiersBySymbol]);
+  }, [portfolioTxs, activeStock.ticker, hydratedFundsBySymbol, hydratedDossiersBySymbol]);
+
+  const activeHeldPosition = useMemo(() => {
+    if (!activeHeldBase) return null;
+    const evalRes = evaluatePortfolioLedger(activeHeldBase.normalizedTxs, {
+      [activeHeldBase.activeSym]: activeStock.price,
+    });
+    if (!evalRes.valid || evalRes.holdings.length === 0) return null;
+
+    const holding = evalRes.holdings[0];
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const isEtf = activeHeldBase.matchedFund?.instrumentType === 'ETF';
+    const tax = evaluateSchemeTaxAndExitLoad(holding, todayIso, {
+      exitLoadDaysByScheme: isEtf ? { [activeHeldBase.activeSym]: 0 } : undefined,
+    });
+
+    return {
+      holding,
+      tax,
+      averageCostLine: activeHeldBase.averageCostLine,
+      transactionMarkers: activeHeldBase.transactionMarkers,
+    };
+  }, [activeHeldBase, activeStock.price]);
 
   const activeDossier = hydratedDossiersBySymbol[activeStock.ticker.toUpperCase()];
 
@@ -1874,6 +1891,13 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                 onComparePeer={handleCompareWithPeer}
               />
             )}
+
+            <AiResearchCopilotPanel
+              variant="ticker"
+              authToken={authToken}
+              ticker={activeStock.ticker}
+              instrumentName={activeStock.name}
+            />
           </div>
         </div>
 
@@ -2277,15 +2301,17 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
                             Updated: {finding.date}
                           </div>
                         </div>
-                        <a
-                          href={finding.sourceUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs font-mono text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 shrink-0"
-                        >
-                          <span>SOURCE</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
+                        {toSafeHttpUrl(finding.sourceUrl) && (
+                          <a
+                            href={toSafeHttpUrl(finding.sourceUrl) || undefined}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs font-mono text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 shrink-0"
+                          >
+                            <span>SOURCE</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
                       </div>
                       <ul className="space-y-2">
                         {finding.keyInsights.map((ki, kIdx) => (

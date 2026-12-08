@@ -14,6 +14,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { toSafeHttpUrl } from '../utils/stockEngine';
 import {
   computeRangeMarkerPct,
   filterAndSortScreenerFunds,
@@ -355,9 +356,13 @@ export const MutualFundEtfScreenerSection: React.FC<MutualFundEtfScreenerSection
       .then((res) => (res.ok ? res.json() : null))
       .then((payload) => {
         if (cancelled || !payload) return;
+        const rawFund =
+          payload && typeof payload === 'object' && 'payload' in payload && payload.payload
+            ? payload.payload
+            : payload;
         setFunds((prev) =>
           prev.map((item) =>
-            item.id === activeFund.id ? mergeLiveAmfiIntoScreenerFund(item, payload) : item
+            item.id === activeFund.id ? mergeLiveAmfiIntoScreenerFund(item, rawFund) : item
           )
         );
       })
@@ -839,15 +844,17 @@ export const MutualFundEtfScreenerSection: React.FC<MutualFundEtfScreenerSection
                       className="text-xl md:text-2xl font-display font-semibold text-[#0f172a] dark:text-white tracking-tight inline-flex items-center gap-2"
                     >
                       <span>{activeFund.name}</span>
-                      <a
-                        href={activeFund.about.homePageUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Open ${activeFund.name} issuer page`}
-                        className="text-[#64748b] hover:text-[#2563eb] transition-colors"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                      </a>
+                      {toSafeHttpUrl(activeFund.about.homePageUrl) && (
+                        <a
+                          href={toSafeHttpUrl(activeFund.about.homePageUrl) || undefined}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open ${activeFund.name} issuer page`}
+                          className="text-[#64748b] hover:text-[#2563eb] transition-colors"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </a>
+                      )}
                     </h3>
                     <DataHealthBadge
                       status={activeHealth?.status ?? 'verified_live'}
@@ -1498,15 +1505,21 @@ export const MutualFundEtfScreenerSection: React.FC<MutualFundEtfScreenerSection
                 </div>
                 <div>
                   <div className="font-semibold text-[#0f172a] dark:text-slate-200">Home page</div>
-                  <a
-                    href={activeFund.about.homePageUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[#2563eb] hover:underline inline-flex items-center gap-1 mt-0.5"
-                  >
-                    <span className="truncate">{activeFund.about.homePage}</span>
-                    <ExternalLink className="w-3 h-3 shrink-0" />
-                  </a>
+                  {toSafeHttpUrl(activeFund.about.homePageUrl) ? (
+                    <a
+                      href={toSafeHttpUrl(activeFund.about.homePageUrl) || undefined}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#2563eb] hover:underline inline-flex items-center gap-1 mt-0.5"
+                    >
+                      <span className="truncate">{activeFund.about.homePage}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  ) : (
+                    <div className="text-[#475569] dark:text-slate-400 mt-0.5 truncate">
+                      {activeFund.about.homePage}
+                    </div>
+                  )}
                 </div>
                 <div className="col-span-2">
                   <div className="font-semibold text-[#0f172a] dark:text-slate-200">Index tracked</div>

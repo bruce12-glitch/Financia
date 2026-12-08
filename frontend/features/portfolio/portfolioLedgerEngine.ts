@@ -228,9 +228,21 @@ export function computeFifoPortfolioValuation(params: {
     driftThresholdPct: 5,
   };
 
-  const sorted = [...params.transactions].sort((a, b) =>
-    a.tradeDate.localeCompare(b.tradeDate)
-  );
+  const txTypeOrder: Record<LedgerTxType, number> = {
+    BUY: 0,
+    SIP: 1,
+    SWITCH_IN: 2,
+    DIVIDEND: 3,
+    SELL: 4,
+    SWITCH_OUT: 5,
+  };
+  const sorted = [...params.transactions].sort((a, b) => {
+    if (a.tradeDate !== b.tradeDate) return a.tradeDate.localeCompare(b.tradeDate);
+    if (txTypeOrder[a.txType] !== txTypeOrder[b.txType]) {
+      return txTypeOrder[a.txType] - txTypeOrder[b.txType];
+    }
+    return a.id.localeCompare(b.id);
+  });
 
   interface InternalLot {
     acquiredDate: string;
@@ -283,7 +295,15 @@ export function computeFifoPortfolioValuation(params: {
         portfolioCashflows.push({ date: tx.tradeDate, amount: cf });
       }
     } else if (tx.txType === 'SELL' || tx.txType === 'SWITCH_OUT') {
-      let unitsToConsume = units;
+      const heldBefore = state.lots.reduce(
+        (acc, lot) => acc.plus(lot.remainingUnits),
+        new Decimal(0)
+      );
+      if (heldBefore.lte(new Decimal('0.000001')) || units.lte(0)) {
+        continue;
+      }
+      const actualUnitsSold = Decimal.min(units, heldBefore);
+      let unitsToConsume = actualUnitsSold;
       let costBasisConsumed = new Decimal(0);
 
       for (const lot of state.lots) {
@@ -296,7 +316,10 @@ export function computeFifoPortfolioValuation(params: {
       }
       state.lots = state.lots.filter((l) => l.remainingUnits.gt(new Decimal('0.000001')));
 
-      const proceeds = amount.gt(0) ? amount : units.times(price);
+      const rawProceeds = amount.gt(0) ? amount : units.times(price);
+      const proceeds = actualUnitsSold.lt(units)
+        ? rawProceeds.times(actualUnitsSold).div(units)
+        : rawProceeds;
       state.realizedPnl = state.realizedPnl.plus(proceeds.minus(costBasisConsumed));
       state.cashflows.push({ date: tx.tradeDate, amount: proceeds });
       portfolioCashflows.push({ date: tx.tradeDate, amount: proceeds });
@@ -353,11 +376,15 @@ export function computeFifoPortfolioValuation(params: {
       let taxBucket: 'LTCG' | 'STCG' | 'SLAB';
 
       if (state.assetClass === 'Debt') {
-        taxBucket = 'SLAB';
+        if (lot.acquiredDate < '2023-04-01') {
+          taxBucket = days > 730 ? 'LTCG' : 'STCG';
+        } else {
+          taxBucket = 'SLAB';
+        }
       } else if (state.assetClass === 'Gold' || state.assetClass === 'Global ETF') {
-        taxBucket = days >= 730 ? 'LTCG' : 'STCG';
+        taxBucket = days > 730 ? 'LTCG' : 'STCG';
       } else {
-        taxBucket = days >= 365 ? 'LTCG' : 'STCG';
+        taxBucket = days > 365 ? 'LTCG' : 'STCG';
       }
 
       if (taxBucket === 'LTCG') {

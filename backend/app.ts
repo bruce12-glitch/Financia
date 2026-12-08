@@ -40,6 +40,8 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 let sharedMfDb: FinanciaMutualFundDatabase | null = null;
 let sharedSyncService: DatasetSyncService | null = null;
 let sharedFinnhubService: FinnhubService | null = null;
+let sharedNavDb: NavDatabaseService | null = null;
+let sharedViteInstance: ViteDevServer | null = null;
 
 function getOrInitMfEngine(skipWarmup = false): {
   mfDb: FinanciaMutualFundDatabase;
@@ -116,7 +118,14 @@ export async function createBackendApp(
 ): Promise<express.Express> {
   const store = options.store ?? financiaStore;
   securityAuditLog.setPersistentSink(store);
-  const navDb = options.navDb ?? initNavDatabase({ cwd: ROOT_DIR });
+  const navDb =
+    options.navDb ??
+    (() => {
+      if (!sharedNavDb) {
+        sharedNavDb = initNavDatabase({ cwd: ROOT_DIR });
+      }
+      return sharedNavDb;
+    })();
   const engine = options.mfDb
     ? {
         mfDb: options.mfDb,
@@ -153,10 +162,28 @@ export async function createBackendApp(
     keyPrefix: 'api',
   });
 
+  const aiRateLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    maxRequests: 25,
+    keyPrefix: 'ai',
+    onLimitExceeded: (_req, ip) => {
+      securityAuditLog.record({
+        event: 'security.rate_limited',
+        rawIp: ip,
+        detail: 'AI endpoint rate limit threshold exceeded',
+        severity: 'warning',
+      });
+    },
+  });
+
   app.use('/api', apiRateLimiter);
   app.use('/api', verifyMutationOrigin);
   app.use('/api/auth/login', authRateLimiter);
   app.use('/api/auth/register', authRateLimiter);
+  app.use('/api/auth/oauth', authRateLimiter);
+  app.use('/api/auth/change-password', authRateLimiter);
+  app.use('/api/auth/logout-all', authRateLimiter);
+  app.use('/api/ai', aiRateLimiter);
 
   // 1. Mount Modular Backend API Routes + Integrated SQLite 14k DB + /api/v1 + Finnhub Proxy
   app.use('/api/auth', createAuthRouter(store));
@@ -165,17 +192,21 @@ export async function createBackendApp(
     createDatabaseRouter(engine.mfDb, engine.syncService, ROOT_DIR, {
       autoWarmupHoldings: !options.skipVite,
       adminEmails: options.adminEmails,
+      store,
     })
   );
-  app.use('/api/v1', createV1Router(engine.mfDb, navDb));
+  app.use('/api/v1', createV1Router(engine.mfDb, navDb, { store, adminEmails: options.adminEmails }));
   app.use('/api/global', createGlobalExchangeRouter(engine.finnhubService));
-  app.use('/api/portfolio/cas', createCasParserRouter(engine.mfDb));
-  app.use('/api', createScreenerRouter());
+  app.use('/api/portfolio/cas', createCasParserRouter(engine.mfDb, store));
+  app.use('/api', createScreenerRouter({ store, adminEmails: options.adminEmails }));
   app.use('/api', createStocksRouter(navDb, engine.mfDb));
   app.use('/api', createMarketsRouter());
   app.use('/api', createWorkspaceRouter(store));
-  app.use('/api', createAiRouter());
+  app.use('/api', createAiRouter(store));
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
   app.use('/api', apiErrorHandler);
 
   if (options.skipVite) {
@@ -221,6 +252,7 @@ export async function createBackendApp(
       appType: 'spa',
     }).then((server) => {
       viteInstance = server;
+      sharedViteInstance = server;
       return server;
     });
 
@@ -256,6 +288,9 @@ export async function startBackendServer(): Promise<void> {
   const appPromise = createBackendApp(httpServer).then((configured) => {
     readyApp = configured;
     return configured;
+  });
+  appPromise.catch(() => {
+    // Handled via await appPromise below so startup errors fail deterministically
   });
 
   app.get('/api/health', (_req, res, next) => {
@@ -301,6 +336,16 @@ export async function startBackendServer(): Promise<void> {
       sharedMfDb?.close();
     } catch {
       // ignore
+    }
+    try {
+      sharedNavDb?.close();
+    } catch {
+      // ignore
+    }
+    if (sharedViteInstance) {
+      sharedViteInstance.close().catch(() => {
+        // ignore
+      });
     }
     httpServer.close(() => {
       process.exit(0);

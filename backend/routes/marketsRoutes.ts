@@ -1,4 +1,4 @@
-import { Request, Response, Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import {
   FOREX_NEWS,
   FOREX_PERFORMANCE_PAIRS,
@@ -34,6 +34,23 @@ import {
 
 export function createMarketsRouter(): Router {
   const router = Router();
+
+  const asyncHandler =
+    (fn: (req: Request, res: Response) => Promise<void>) =>
+    (req: Request, res: Response, next: NextFunction) => {
+      Promise.resolve(fn(req, res)).catch(next);
+    };
+
+  const parseFmpIsoDate = (raw: string | undefined, fallbackMs: number): string => {
+    if (raw) {
+      const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+      const parsed = Date.parse(normalized.endsWith('Z') ? normalized : `${normalized}Z`);
+      if (Number.isFinite(parsed)) {
+        return new Date(parsed).toISOString();
+      }
+    }
+    return new Date(fallbackMs).toISOString();
+  };
 
   router.get('/markets/overview', (_req, res) => {
     res.json({
@@ -95,7 +112,7 @@ export function createMarketsRouter(): Router {
     });
   });
 
-  router.get('/sentiment', async (req, res) => {
+  router.get('/sentiment', asyncHandler(async (req, res) => {
     const forceRefresh = req.query.refresh === '1';
     const now = Date.now();
     if (!forceRefresh && sentimentCache && now - sentimentCache.fetchedAt < 5 * 60 * 1000) {
@@ -141,9 +158,11 @@ export function createMarketsRouter(): Router {
       nowIso: new Date().toISOString(),
     });
 
-    setSentimentCache({ fetchedAt: now, payload });
+    if (liveSpotGoldChangePercent !== null) {
+      setSentimentCache({ fetchedAt: now, payload });
+    }
     res.json(payload);
-  });
+  }));
 
   const handlePolicyCalendar = async (req: Request, res: Response) => {
     const forceRefresh = req.query.refresh === '1';
@@ -186,7 +205,7 @@ export function createMarketsRouter(): Router {
             .slice(0, 4);
 
           const mappedMacro = macroRows.map((row, idx) => {
-            const iso = row.date ? new Date(row.date.replace(' ', 'T') + (row.date.includes('Z') ? '' : 'Z')).toISOString() : new Date(now + (idx + 2) * 86400 * 1000).toISOString();
+            const iso = parseFmpIsoDate(row.date, now + (idx + 2) * 86400 * 1000);
             const isIndia = String(row.country || '').toUpperCase() === 'IN';
             return {
               id: `fmp-macro-${idx}-${String(row.event || 'macro').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)}`,
@@ -215,7 +234,9 @@ export function createMarketsRouter(): Router {
       } catch {
         // Fallback silently
       }
-    } else if (process.env.FINNHUB_API_KEY) {
+    }
+
+    if (source === 'financia-4pillar-policy-schedule' && process.env.FINNHUB_API_KEY) {
       try {
         const fhRes = await fetchWithTimeout(
           `https://finnhub.io/api/v1/calendar/earnings?from=${from}&to=${to}&token=${encodeURIComponent(
@@ -232,7 +253,10 @@ export function createMarketsRouter(): Router {
       }
     }
 
-    setEarningsCache({ fetchedAt: now, source, events });
+    const noExternalKeysConfigured = !process.env.FMP_API_KEY && !process.env.FINNHUB_API_KEY;
+    if (source !== 'financia-4pillar-policy-schedule' || noExternalKeysConfigured) {
+      setEarningsCache({ fetchedAt: now, source, events });
+    }
     res.json({
       source,
       updatedAt: new Date(now).toISOString(),
@@ -240,8 +264,8 @@ export function createMarketsRouter(): Router {
     });
   };
 
-  router.get('/policy-calendar', handlePolicyCalendar);
-  router.get('/earnings-calendar', handlePolicyCalendar);
+  router.get('/policy-calendar', asyncHandler(handlePolicyCalendar));
+  router.get('/earnings-calendar', asyncHandler(handlePolicyCalendar));
 
   return router;
 }

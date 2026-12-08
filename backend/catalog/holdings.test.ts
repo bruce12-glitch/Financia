@@ -85,6 +85,7 @@ test('portfolio holdings database & /api/db/holdings endpoints aggregate ISIN li
     await new Promise<void>((resolve) => server.close(() => resolve()));
     navDb.close();
     mfDb.close();
+    store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

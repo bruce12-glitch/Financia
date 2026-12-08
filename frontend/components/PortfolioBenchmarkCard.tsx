@@ -13,6 +13,7 @@ import {
 } from '../utils/portfolioLedgerEngine.ts';
 import {
   computeShadowBenchmark,
+  computeTwrr,
   type BenchmarkNavPoint,
 } from '../utils/xirrEngine.ts';
 import { computePortfolioRebalancePlan } from '../utils/rebalanceEngine.ts';
@@ -218,6 +219,16 @@ export const PortfolioBenchmarkCard: React.FC<PortfolioBenchmarkCardProps> = ({
     [transactions, evaluation.totals.totalCurrentValueInr, valuationDateIso, selectedBench, benchmarkNavSeries]
   );
 
+  const twrrResult = useMemo(
+    () =>
+      computeTwrr({
+        transactions,
+        portfolioCurrentValueInr: evaluation.totals.totalCurrentValueInr,
+        valuationDateIso,
+      }),
+    [transactions, evaluation.totals.totalCurrentValueInr, valuationDateIso]
+  );
+
   // Build CompareChartSeriesInput for lightweight-charts v5 FinanciaProChart
   const compareSeries = useMemo<CompareChartSeriesInput[]>(() => {
     const validCurve = shadowResult.curve.filter(
@@ -348,6 +359,20 @@ export const PortfolioBenchmarkCard: React.FC<PortfolioBenchmarkCardProps> = ({
                 ? formatInr(shadowResult.portfolioFinalValueInr)
                 : shadowResult.portfolioXirr.note ?? 'Abs. return'}
             </div>
+            {twrrResult.method === 'twrr_chain' && (
+              <div
+                data-testid="portfolio-twrr-value"
+                className="mt-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-800 text-[10.5px] font-mono text-indigo-700 dark:text-indigo-300"
+              >
+                TWRR:{' '}
+                <strong>
+                  {twrrResult.annualizedTwrrPct !== null
+                    ? `${twrrResult.annualizedTwrrPct >= 0 ? '+' : ''}${twrrResult.annualizedTwrrPct.toFixed(2)}% p.a.`
+                    : `${(twrrResult.cumulativeTwrrPct ?? 0) >= 0 ? '+' : ''}${(twrrResult.cumulativeTwrrPct ?? 0).toFixed(2)}% cum`}
+                </strong>{' '}
+                <span className="text-slate-500 dark:text-slate-400">({twrrResult.subPeriodCount}P)</span>
+              </div>
+            )}
           </div>
 
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3">

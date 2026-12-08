@@ -77,18 +77,18 @@ export const HoldingNoteComposer: React.FC<HoldingNoteComposerProps> = ({
     <form
       onSubmit={handleSubmit}
       data-testid="holding-note-composer"
-      className="rounded-[10px] bg-white border border-[#93c5fd] shadow-sm p-3.5 space-y-2.5"
+      className="rounded-[10px] bg-white dark:bg-[#0b1220] border border-[#93c5fd] dark:border-blue-800/70 shadow-sm p-3.5 space-y-2.5"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider text-[#1d4ed8] font-semibold">
+          <div className="flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider text-[#1d4ed8] dark:text-blue-400 font-semibold">
             <StickyNote className="w-3.5 h-3.5 shrink-0" />
             <span>{existingNote ? 'Edit Holding Note' : 'Attach Holding Note'}</span>
           </div>
-          <div className="text-xs font-semibold text-[#0f172a] truncate mt-0.5">
+          <div className="text-xs font-semibold text-[#0f172a] dark:text-slate-100 truncate mt-0.5">
             {target.securityName}
           </div>
-          <div className="text-[10.5px] font-mono text-[#64748b] truncate">
+          <div className="text-[10.5px] font-mono text-[#64748b] dark:text-slate-400 truncate">
             {target.fundCode}
             {target.isin ? ` · ${target.isin}` : ''}
             {existingNote?.updatedAt ? ` · Saved ${formatNoteTimestamp(existingNote.updatedAt)}` : ''}
@@ -98,7 +98,7 @@ export const HoldingNoteComposer: React.FC<HoldingNoteComposerProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close holding note editor"
-          className="p-1 rounded-[6px] text-[#64748b] hover:text-[#0f172a] hover:bg-[#f1f5f9] cursor-pointer shrink-0"
+          className="p-1 rounded-[6px] text-[#64748b] dark:text-slate-400 hover:text-[#0f172a] dark:hover:text-white hover:bg-[#f1f5f9] dark:hover:bg-slate-800 cursor-pointer shrink-0"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -124,7 +124,7 @@ export const HoldingNoteComposer: React.FC<HoldingNoteComposerProps> = ({
               className={`px-2 py-0.5 rounded-[5px] border text-[11px] font-semibold transition-colors cursor-pointer ${
                 active
                   ? ''
-                  : 'bg-[#f8fafc] border-[#e2e8f0] text-[#475569] hover:border-[#cbd5e1] hover:text-[#0f172a]'
+                  : 'bg-[#f8fafc] dark:bg-slate-900 border-[#e2e8f0] dark:border-slate-700 text-[#475569] dark:text-slate-300 hover:border-[#cbd5e1] dark:hover:border-slate-500 hover:text-[#0f172a] dark:hover:text-white'
               }`}
             >
               {meta.label}
@@ -149,13 +149,13 @@ export const HoldingNoteComposer: React.FC<HoldingNoteComposerProps> = ({
             if (localError) setLocalError(null);
           }}
           placeholder="Record investment thesis, valuation targets, earnings watch items, or rebalance reminders..."
-          className="w-full rounded-[7px] border border-[#cbd5e1] bg-[#f8fafc] focus:bg-white focus:border-[#2563eb] focus:outline-none p-2.5 text-xs text-[#0f172a] leading-relaxed resize-y"
+          className="w-full rounded-[7px] border border-[#cbd5e1] dark:border-slate-700 bg-[#f8fafc] dark:bg-slate-900 focus:bg-white dark:focus:bg-slate-950 focus:border-[#2563eb] focus:outline-none p-2.5 text-xs text-[#0f172a] dark:text-slate-100 leading-relaxed resize-y"
         />
         <div className="flex items-center justify-between text-[10.5px] font-mono mt-1">
-          <span className={displayError ? 'text-[#dc2626] font-semibold' : 'text-[#64748b]'}>
+          <span className={displayError ? 'text-[#dc2626] dark:text-rose-400 font-semibold' : 'text-[#64748b] dark:text-slate-400'}>
             {displayError || 'Synced privately to your account'}
           </span>
-          <span className={remaining < 100 ? 'text-[#b45309]' : 'text-[#64748b]'}>
+          <span className={remaining < 100 ? 'text-[#b45309] dark:text-amber-400' : 'text-[#64748b] dark:text-slate-400'}>
             {noteText.length}/{MAX_HOLDING_NOTE_LENGTH}
           </span>
         </div>
@@ -170,7 +170,7 @@ export const HoldingNoteComposer: React.FC<HoldingNoteComposerProps> = ({
               data-testid="holding-note-delete-btn"
               disabled={isSaving}
               onClick={() => onDelete(existingNote.id)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] border border-[#fecaca] bg-[#fef2f2] hover:bg-[#fee2e2] text-[11px] font-semibold text-[#b91c1c] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] border border-[#fecaca] dark:border-rose-900 bg-[#fef2f2] dark:bg-rose-950/50 hover:bg-[#fee2e2] dark:hover:bg-rose-900/60 text-[11px] font-semibold text-[#b91c1c] dark:text-rose-300 disabled:opacity-50 cursor-pointer"
             >
               <Trash2 className="w-3 h-3" />
               <span>Delete</span>
@@ -183,7 +183,7 @@ export const HoldingNoteComposer: React.FC<HoldingNoteComposerProps> = ({
             type="button"
             onClick={onClose}
             disabled={isSaving}
-            className="px-2.5 py-1.5 rounded-[7px] border border-[#cbd5e1] bg-white hover:bg-[#f8fafc] text-[11px] font-semibold text-[#475569] cursor-pointer"
+            className="px-2.5 py-1.5 rounded-[7px] border border-[#cbd5e1] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-[#f8fafc] dark:hover:bg-slate-800 text-[11px] font-semibold text-[#475569] dark:text-slate-300 cursor-pointer"
           >
             Cancel
           </button>
@@ -191,7 +191,7 @@ export const HoldingNoteComposer: React.FC<HoldingNoteComposerProps> = ({
             type="submit"
             data-testid="holding-note-save-btn"
             disabled={isSaving}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#0f172a] hover:bg-[#1e293b] text-[11px] font-semibold text-white disabled:opacity-60 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#0f172a] dark:bg-[#2563eb] hover:bg-[#1e293b] dark:hover:bg-[#1d4ed8] text-[11px] font-semibold text-white disabled:opacity-60 cursor-pointer"
           >
             {isSaving ? (
               <Loader2 className="w-3 h-3 animate-spin" />

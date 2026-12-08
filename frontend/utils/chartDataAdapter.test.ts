@@ -95,3 +95,40 @@ test('buildExtendedDailySeries and sliceBarsByTimeframe produce strictly ascendi
   const oneMonth = sliceBarsByTimeframe(ds.bars, '1M');
   assert.ok(oneMonth.length >= 15 && oneMonth.length < ds.bars.length);
 });
+
+test('normalizeChartSeries handles Dec-to-Jan year-less dates, post-dedup OHLCV counts, and micro-scale prices', () => {
+  const yearWrap = normalizeChartSeries([
+    { date: 'Dec 10', nav: 100 },
+    { date: 'Dec 20', nav: 101 },
+    { date: 'Dec 29', nav: 102 },
+    { date: 'Jan 02', nav: 103 },
+  ]);
+  assert.equal(yearWrap.bars.length, 4);
+  assert.equal(yearWrap.bars[0].close, 100);
+  assert.equal(yearWrap.bars[3].close, 103);
+  assert.ok(yearWrap.bars[0].time < yearWrap.bars[1].time);
+  assert.ok(yearWrap.bars[2].time < yearWrap.bars[3].time);
+
+  // 2 distinct OHLC timestamps repeated must not be misclassified as full >=3 OHLCV
+  const dupOhlc = normalizeChartSeries([
+    { date: '2026-01-01', open: 100, high: 105, low: 99, close: 103 },
+    { date: '2026-01-01', open: 100, high: 105, low: 99, close: 103 },
+    { date: '2026-01-02', open: 103, high: 106, low: 101, close: 104 },
+    { date: '2026-01-02', open: 103, high: 106, low: 101, close: 104 },
+    { date: '2026-01-03', nav: 105 },
+  ]);
+  assert.equal(dupOhlc.kind, 'nav_only');
+
+  const micro = buildExtendedDailySeries({
+    symbol: 'MICRO',
+    spotPrice: 0.004521,
+    annualReturnPct: 12,
+    volatilityPct: 20,
+    navOnly: false,
+    totalDays: 30,
+  });
+  for (const bar of micro.bars) {
+    assert.ok(bar.low > 0 && bar.low <= bar.close && bar.close <= bar.high);
+    assert.ok(bar.high < 0.05);
+  }
+});

@@ -67,6 +67,10 @@ export class ScreenerCompileError extends Error {
   }
 }
 
+function escapeSqlLike(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 function getVerifiedColumn(field: unknown): AllowedColumnDef {
   if (typeof field !== 'string' || !Object.prototype.hasOwnProperty.call(ALLOWED_SCREENER_COLUMNS, field)) {
     throw new ScreenerCompileError('Invalid or unsupported screener column.');
@@ -89,8 +93,8 @@ function compileRuleNode(rule: RuleNode, params: Array<string | number>): string
       }
       const val = String(rule.value ?? '').trim().toLowerCase();
       if (isCategoryField) {
-        params.push(val, val, `%${val}%`);
-        return `(LOWER(COALESCE(c.sub_category, '')) = ? OR LOWER(COALESCE(c.asset_class, '')) = ? OR LOWER(COALESCE(c.sub_category, '')) LIKE ?)`;
+        params.push(val, val, `%${escapeSqlLike(val)}%`);
+        return `(LOWER(COALESCE(c.sub_category, '')) = ? OR LOWER(COALESCE(c.asset_class, '')) = ? OR LOWER(COALESCE(c.sub_category, '')) LIKE ? ESCAPE '\\')`;
       }
       params.push(val);
       return `LOWER(COALESCE(${lhs}, '')) = ?`;
@@ -102,6 +106,10 @@ function compileRuleNode(rule: RuleNode, params: Array<string | number>): string
         return `${lhs} != ?`;
       }
       const val = String(rule.value ?? '').trim().toLowerCase();
+      if (isCategoryField) {
+        params.push(val, val, `%${escapeSqlLike(val)}%`);
+        return `(LOWER(COALESCE(c.sub_category, '')) != ? AND LOWER(COALESCE(c.asset_class, '')) != ? AND LOWER(COALESCE(c.sub_category, '')) NOT LIKE ? ESCAPE '\\')`;
+      }
       params.push(val);
       return `LOWER(COALESCE(${lhs}, '')) != ?`;
     }
@@ -142,13 +150,13 @@ function compileRuleNode(rule: RuleNode, params: Array<string | number>): string
     }
 
     case 'contains': {
-      const needle = `%${String(rule.value ?? '').trim().toLowerCase()}%`;
+      const needle = `%${escapeSqlLike(String(rule.value ?? '').trim().toLowerCase())}%`;
       if (isCategoryField) {
         params.push(needle, needle, needle);
-        return `(LOWER(COALESCE(c.sub_category, '')) LIKE ? OR LOWER(COALESCE(c.asset_class, '')) LIKE ? OR LOWER(COALESCE(c.scheme_name, '')) LIKE ?)`;
+        return `(LOWER(COALESCE(c.sub_category, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(c.asset_class, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(c.scheme_name, '')) LIKE ? ESCAPE '\\')`;
       }
       params.push(needle);
-      return `LOWER(COALESCE(${lhs}, '')) LIKE ?`;
+      return `LOWER(COALESCE(${lhs}, '')) LIKE ? ESCAPE '\\'`;
     }
 
     case 'field_gt': {
@@ -214,10 +222,10 @@ export function compileScreenerQuery(input: CompileScreenerQueryInput): Compiled
 
   // Optional free-text search filter (strictly bound via ? parameters)
   if (typeof input.searchText === 'string' && input.searchText.trim().length > 0) {
-    const cleanQ = input.searchText.trim().slice(0, 80).toLowerCase();
+    const cleanQ = escapeSqlLike(input.searchText.trim().slice(0, 80).toLowerCase());
     const likePat = `%${cleanQ}%`;
     clauses.push(
-      `(LOWER(c.scheme_name) LIKE ? OR LOWER(c.amc) LIKE ? OR LOWER(c.scheme_code) LIKE ? OR LOWER(COALESCE(c.isin, '')) LIKE ?)`
+      `(LOWER(c.scheme_name) LIKE ? ESCAPE '\\' OR LOWER(c.amc) LIKE ? ESCAPE '\\' OR LOWER(c.scheme_code) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(c.isin, '')) LIKE ? ESCAPE '\\')`
     );
     params.push(likePat, likePat, likePat, likePat);
   }

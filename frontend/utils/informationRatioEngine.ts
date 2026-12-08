@@ -101,9 +101,20 @@ function buildAlignedDailyReturns(
 
     if (pPrev.lte(0) || bPrev.lte(0)) continue;
 
-    const rP = pCurr.minus(pPrev).div(pPrev);
-    const rB = bCurr.minus(bPrev).div(bPrev);
-    const excess = rP.minus(rB);
+    // Normalize extended multi-week gaps (> 7 calendar days) onto per-trading-day basis while preserving standard 1-day/weekend steps
+    const calGapDays = Math.round(
+      (Date.parse(`${currDate}T00:00:00Z`) - Date.parse(`${prevDate}T00:00:00Z`)) / 86_400_000
+    );
+    const stepDays =
+      calGapDays > 7 ? Math.max(2, Math.round((calGapDays * TRADING_DAYS_PER_YEAR) / 365.25)) : 1;
+
+    const rawP = pCurr.minus(pPrev).div(pPrev);
+    const rawB = bCurr.minus(bPrev).div(bPrev);
+    const sqrtStep = stepDays > 1 ? new FinDecimal(stepDays).sqrt() : new FinDecimal(1);
+
+    const rP = stepDays > 1 ? rawP.div(stepDays) : rawP;
+    const rB = stepDays > 1 ? rawB.div(stepDays) : rawB;
+    const excess = stepDays > 1 ? rawP.minus(rawB).div(sqrtStep) : rP.minus(rB);
 
     observations.push({
       date: currDate,
@@ -233,14 +244,20 @@ export function calculateMultiPeriodInformationRatio(params: {
 }): MultiPeriodInformationRatioReport {
   const aligned = buildAlignedDailyReturns(params.fundSeries, params.benchmarkSeries);
   const assetNorm = String(params.assetClass ?? 'Equity').toLowerCase();
+  const isExplicitNonEquity =
+    assetNorm.includes('debt') ||
+    assetNorm.includes('liquid') ||
+    assetNorm.includes('gilt') ||
+    assetNorm.includes('overnight') ||
+    assetNorm.includes('money market') ||
+    assetNorm.includes('gold') ||
+    assetNorm.includes('silver') ||
+    assetNorm.includes('conservative hybrid');
   const isEquityOrientedScheme =
-    assetNorm.includes('equity') ||
-    assetNorm.includes('cap') ||
-    assetNorm.includes('elss') ||
-    assetNorm.includes('index') ||
-    assetNorm.includes('flexi') ||
-    assetNorm.includes('focused') ||
-    assetNorm.includes('sectoral');
+    !isExplicitNonEquity &&
+    /\b(equity|elss|flexi|multi[\s-]*cap|large[\s-]*cap|mid[\s-]*cap|small[\s-]*cap|large\s*&\s*mid|value|contra|dividend\s*yield|focused|sectoral|thematic|index|nifty|sensex|aggressive\s*hybrid|balanced\s*advantage|arbitrage|equity\s*savings)\b/.test(
+      assetNorm
+    );
 
   const sliceFor = (w: IrWindowKey): InformationRatioWindowResult => {
     const maxDays = WINDOW_TRADING_DAYS[w];

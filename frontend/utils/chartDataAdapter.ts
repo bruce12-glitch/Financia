@@ -141,18 +141,108 @@ export function normalizeBarDate(raw: unknown): string | null {
   return null;
 }
 
+function roundAdaptive(n: number, decimals: number): number {
+  if (n === 0) return 0;
+  return Math.abs(n) < 1 ? Number(n.toPrecision(6)) : Number(n.toFixed(decimals));
+}
+
 function parsePositiveNumber(raw: unknown): number | null {
   if (raw === null || raw === undefined || raw === '') return null;
   const n = typeof raw === 'number' ? raw : Number(String(raw).replace(/,/g, '').trim());
   if (!Number.isFinite(n) || n <= 0) return null;
-  return Number(n.toFixed(6));
+  return roundAdaptive(n, 6);
 }
 
 function parseNonNegativeNumber(raw: unknown): number | null {
   if (raw === null || raw === undefined || raw === '') return null;
   const n = typeof raw === 'number' ? raw : Number(String(raw).replace(/,/g, '').trim());
   if (!Number.isFinite(n) || n < 0) return null;
-  return Number(n.toFixed(4));
+  return roundAdaptive(n, 4);
+}
+
+const SHORT_DATE_MONTHS: Record<string, number> = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
+function parseYearLessMonthDay(raw: unknown): { monIdx: number; dayNum: number } | null {
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim();
+  const mdyShort = /^([A-Za-z]{3,9})\s+(\d{1,2})$/.exec(text);
+  const dmyShort = /^(\d{1,2})\s+([A-Za-z]{3,9})$/.exec(text);
+  if (!mdyShort && !dmyShort) return null;
+  const monKey = (mdyShort ? mdyShort[1] : dmyShort![2]).toLowerCase();
+  const dayNum = Number(mdyShort ? mdyShort[2] : dmyShort![1]);
+  const monIdx = SHORT_DATE_MONTHS[monKey];
+  if (monIdx === undefined || dayNum < 1 || dayNum > 31) return null;
+  return { monIdx, dayNum };
+}
+
+function resolveSequentialYearLessDates(rawDates: unknown[]): Map<number, string> {
+  const yearLessIndices: Array<{ idx: number; monIdx: number; dayNum: number; raw: string }> = [];
+  for (let i = 0; i < rawDates.length; i++) {
+    const parsed = parseYearLessMonthDay(rawDates[i]);
+    if (parsed) {
+      yearLessIndices.push({ idx: i, monIdx: parsed.monIdx, dayNum: parsed.dayNum, raw: String(rawDates[i]).trim() });
+    }
+  }
+  const resolved = new Map<number, string>();
+  if (yearLessIndices.length < 2) return resolved;
+
+  // Detect forward chronological vs newest-first chronological series with Dec <-> Jan wraps
+  let ascSteps = 0;
+  let descSteps = 0;
+  for (let i = 1; i < yearLessIndices.length; i++) {
+    const prev = yearLessIndices[i - 1];
+    const curr = yearLessIndices[i];
+    const prevKey = prev.monIdx * 100 + prev.dayNum;
+    const currKey = curr.monIdx * 100 + curr.dayNum;
+    if (prev.monIdx >= 9 && curr.monIdx <= 2) {
+      ascSteps += 1;
+    } else if (prev.monIdx <= 2 && curr.monIdx >= 9) {
+      descSteps += 1;
+    } else if (currKey > prevKey) {
+      ascSteps += 1;
+    } else if (currKey < prevKey) {
+      descSteps += 1;
+    }
+  }
+
+  const ordered = descSteps > ascSteps ? [...yearLessIndices].reverse() : yearLessIndices;
+  const newest = ordered[ordered.length - 1];
+  const anchorIso = normalizeBarDate(newest.raw);
+  if (!anchorIso) return resolved;
+
+  resolved.set(newest.idx, anchorIso);
+  let anchorYear = Number(anchorIso.slice(0, 4));
+  let nextTs = Date.parse(`${anchorIso}T00:00:00Z`);
+
+  for (let i = ordered.length - 2; i >= 0; i--) {
+    const item = ordered[i];
+    let candidateYear = anchorYear;
+    let dt = new Date(Date.UTC(candidateYear, item.monIdx, item.dayNum));
+    if (dt.getTime() > nextTs) {
+      candidateYear -= 1;
+      dt = new Date(Date.UTC(candidateYear, item.monIdx, item.dayNum));
+    }
+    if (!Number.isNaN(dt.getTime()) && dt.getUTCMonth() === item.monIdx && dt.getUTCDate() === item.dayNum) {
+      const iso = dt.toISOString().slice(0, 10);
+      resolved.set(item.idx, iso);
+      anchorYear = candidateYear;
+      nextTs = dt.getTime();
+    }
+  }
+  return resolved;
 }
 
 /**
@@ -163,14 +253,19 @@ export function normalizeChartSeries(
   rows: ReadonlyArray<RawBarInput | [number, string | number, string | number, string | number, string | number, ...(string | number)[]]>,
   options?: { forceNavOnly?: boolean }
 ): NormalizedChartDataset {
-  const byTime = new Map<string, NormalizedChartBar>();
-  let ohlcDistinctCount = 0;
-  let volumePositiveCount = 0;
+  const rawDateList = rows.map((row) => {
+    if (!row) return null;
+    if (Array.isArray(row)) return row[0];
+    return row.time ?? row.date ?? row.nav_date ?? row.openTime;
+  });
+  const seqYearLessMap = resolveSequentialYearLessDates(rawDateList);
+  const byTime = new Map<string, { bar: NormalizedChartBar; hasDistinctOhlc: boolean }>();
 
-  for (const raw of rows) {
+  for (let idx = 0; idx < rows.length; idx++) {
+    const raw = rows[idx];
     if (!raw) continue;
 
-    let timeStr: string | null = null;
+    let timeStr: string | null = seqYearLessMap.get(idx) ?? null;
     let openVal: number | null = null;
     let highVal: number | null = null;
     let lowVal: number | null = null;
@@ -179,14 +274,14 @@ export function normalizeChartSeries(
 
     if (Array.isArray(raw)) {
       // Binance / gold kline tuple: [openTime, open, high, low, close, volume, ...]
-      timeStr = normalizeBarDate(raw[0]);
+      if (!timeStr) timeStr = normalizeBarDate(raw[0]);
       openVal = parsePositiveNumber(raw[1]);
       highVal = parsePositiveNumber(raw[2]);
       lowVal = parsePositiveNumber(raw[3]);
       closeVal = parsePositiveNumber(raw[4]);
       volVal = parseNonNegativeNumber(raw[5]);
     } else {
-      timeStr = normalizeBarDate(raw.time ?? raw.date ?? raw.nav_date ?? raw.openTime);
+      if (!timeStr) timeStr = normalizeBarDate(raw.time ?? raw.date ?? raw.nav_date ?? raw.openTime);
       closeVal = parsePositiveNumber(raw.close ?? raw.price ?? raw.nav ?? raw.value);
       openVal = parsePositiveNumber(raw.open);
       highVal = parsePositiveNumber(raw.high);
@@ -202,31 +297,30 @@ export function normalizeChartSeries(
     const safeHigh = Math.max(rawHigh, safeOpen, closeVal);
     const safeLow = Math.min(rawLow, safeOpen, closeVal);
 
-    if (
+    const hasDistinctOhlc =
       openVal !== null &&
       highVal !== null &&
       lowVal !== null &&
-      (safeHigh > safeLow || safeOpen !== closeVal)
-    ) {
-      ohlcDistinctCount += 1;
-    }
-
-    if (volVal !== null && volVal > 0) {
-      volumePositiveCount += 1;
-    }
+      (safeHigh > safeLow || safeOpen !== closeVal);
 
     byTime.set(timeStr, {
-      time: timeStr,
-      open: safeOpen,
-      high: safeHigh,
-      low: safeLow,
-      close: closeVal,
-      value: closeVal,
-      volume: volVal,
+      bar: {
+        time: timeStr,
+        open: safeOpen,
+        high: safeHigh,
+        low: safeLow,
+        close: closeVal,
+        value: closeVal,
+        volume: volVal,
+      },
+      hasDistinctOhlc,
     });
   }
 
-  const bars = Array.from(byTime.values()).sort((a, b) => a.time.localeCompare(b.time));
+  const entries = Array.from(byTime.values()).sort((a, b) => a.bar.time.localeCompare(b.bar.time));
+  const bars = entries.map((e) => e.bar);
+  const ohlcDistinctCount = entries.filter((e) => e.hasDistinctOhlc).length;
+  const volumePositiveCount = bars.filter((b) => b.volume !== null && b.volume > 0).length;
   const isOhlcv = !options?.forceNavOnly && ohlcDistinctCount >= Math.min(3, bars.length) && ohlcDistinctCount > 0;
   const hasVolume = isOhlcv && volumePositiveCount > 0;
 
@@ -386,17 +480,17 @@ export function buildExtendedDailySeries(params: {
       Math.cos((step * 0.07 + seed * 0.31)) * 0.45 +
       Math.sin((step * 0.43 + seed * 1.13)) * 0.25;
     const ret = dailyDrift + wave * dailyVol;
-    const prevClose = Math.max(1, cursorClose / (1 + ret));
-    const open = Number(prevClose.toFixed(4));
-    const close = Number(cursorClose.toFixed(4));
+    const prevClose = Math.max(1e-6, cursorClose / (1 + ret));
+    const open = roundAdaptive(prevClose, 4);
+    const close = roundAdaptive(cursorClose, 4);
 
     const rangeSpread = Math.abs(Math.sin(step * 0.61 + seed)) * dailyVol * 1.1 + dailyVol * 0.35;
     const high = params.navOnly
       ? close
-      : Number((Math.max(open, close) * (1 + rangeSpread)).toFixed(4));
+      : roundAdaptive(Math.max(open, close) * (1 + rangeSpread), 4);
     const low = params.navOnly
       ? close
-      : Number(Math.max(0.5, Math.min(open, close) * (1 - rangeSpread)).toFixed(4));
+      : roundAdaptive(Math.max(1e-6, Math.min(open, close) * (1 - rangeSpread)), 4);
     const volume = params.navOnly
       ? null
       : Math.round(900_000 + Math.abs(Math.sin(step * 0.37 + seed)) * 1_850_000);
@@ -430,13 +524,13 @@ export function buildExtendedDailySeries(params: {
     }
 
     const needsOhlc = bar.open === bar.close && bar.high === bar.low;
-    const open = needsOhlc ? Number(prevTailClose.toFixed(4)) : bar.open;
+    const open = needsOhlc ? roundAdaptive(prevTailClose, 4) : bar.open;
     const spread = Math.abs(Math.sin((idx + seed) * 0.57)) * dailyVol * 1.15 + dailyVol * 0.35;
     const high = needsOhlc
-      ? Number((Math.max(open, bar.close) * (1 + spread)).toFixed(4))
+      ? roundAdaptive(Math.max(open, bar.close) * (1 + spread), 4)
       : bar.high;
     const low = needsOhlc
-      ? Number(Math.max(0.5, Math.min(open, bar.close) * (1 - spread)).toFixed(4))
+      ? roundAdaptive(Math.max(1e-6, Math.min(open, bar.close) * (1 - spread)), 4)
       : bar.low;
     const volume =
       bar.volume !== null && bar.volume > 0

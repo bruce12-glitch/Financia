@@ -135,4 +135,30 @@ describe('portfolioXrayEngine — Institutional Look-Through Analytics', () => {
     assert.equal(empty.effectiveHoldingsCount, 0);
     assert.equal(empty.oldestDataAsOf, null);
   });
+
+  it('uses word-boundary regexes so names like Bondada or Goldiam do not misclassify as Debt or Gold', () => {
+    const res = computePortfolioXray({
+      schemes: [
+        {
+          schemeCode: 'SM1',
+          schemeName: 'India Small Cap Discovery Fund',
+          amc: 'Quant Mutual Fund',
+          category: 'Small Cap',
+          marketValueInr: 100_000,
+          expenseRatioPct: 0.7,
+          holdings: [
+            { isin: 'INE1', securityName: 'Bondada Engineering Ltd', sector: 'Industrials', weightPct: 20 },
+            { isin: 'INE2', securityName: 'Goldiam International Ltd', sector: 'Consumer Discretionary', weightPct: 20 },
+          ],
+        },
+      ],
+    });
+
+    const debt = res.assetSplit.find((b) => b.label === 'Debt');
+    const gold = res.assetSplit.find((b) => b.label === 'Gold / Commodities');
+    const smallCap = res.assetSplit.find((b) => b.label === 'Small Cap');
+    assert.equal(debt?.weightPct ?? 0, 0);
+    assert.equal(gold?.weightPct ?? 0, 0);
+    assert.equal(smallCap?.weightPct, 40);
+  });
 });

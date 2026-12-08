@@ -1,3 +1,4 @@
+import { formatSafeCsvCell } from './mlDatasetExporter';
 import { ScreenerFundRecord } from './screenerEngine';
 import {
   FundIntelligenceProfile,
@@ -400,7 +401,8 @@ export function buildCompoundingCurveSeries(
 
   const ratesBySymbol = funds.map((fund) => {
     const intel = getFundIntelligence(fund);
-    const netRate = (intel.returnOnAverage.avgAnnualReturn3Y - fund.about.expenseRatioPct) / 100;
+    // AMFI published NAV returns are already net of TER; do not subtract expenseRatioPct a second time
+    const netRate = intel.returnOnAverage.avgAnnualReturn3Y / 100;
     return { symbol: fund.symbol, netRate };
   });
 
@@ -473,6 +475,9 @@ export function computeMinVarWeights(
     bestScore = eqScore;
   }
 
+  const minPct = n <= 20 ? 5 : Math.max(0, Math.floor(100 / n));
+  const minFrac = minPct / 100;
+
   // Deterministic pairwise coordinate refinement over the simplex
   const steps = [0.1, 0.05, 0.02, 0.01];
   for (const step of steps) {
@@ -480,7 +485,7 @@ export function computeMinVarWeights(
       let improved = false;
       for (let i = 0; i < n; i++) {
         for (let j = 0; j < n; j++) {
-          if (i === j || bestW[j] < step + 0.05) continue;
+          if (i === j || bestW[j] < step + minFrac) continue;
           const cand = [...bestW];
           cand[i] += step;
           cand[j] -= step;
@@ -497,14 +502,14 @@ export function computeMinVarWeights(
   }
 
   // Round cleanly to integer percentages summing to 100
-  const ints = bestW.map((x) => Math.max(5, Math.round(x * 100)));
+  const ints = bestW.map((x) => Math.max(minPct, Math.round(x * 100)));
   let diff = 100 - ints.reduce((s, x) => s + x, 0);
   let guard = 0;
-  while (diff !== 0 && guard < 100) {
+  while (diff !== 0 && guard < 200) {
     guard++;
     const idx = diff > 0
       ? ints.indexOf(Math.max(...ints))
-      : ints.findIndex((v) => v > 5);
+      : ints.findIndex((v) => v > minPct);
     if (idx < 0) break;
     ints[idx] += diff > 0 ? 1 : -1;
     diff += diff > 0 ? -1 : 1;
@@ -582,7 +587,7 @@ export function computeBlendedPortfolioMetrics(
   // Risk-free rate approximation (5.2% blended INR/USD institutional hurdle)
   const riskFree = funds.every((f) => f.currency === 'USD') ? 4.2 : 6.0;
   const blendedSharpe = (blendedReturn - riskFree) / Math.max(0.5, blendedVol);
-  const netRate = (blendedReturn - blendedTer) / 100;
+  const netRate = blendedReturn / 100;
   const wealth10Y = Math.round(100_000 * Math.pow(1 + netRate, 10));
 
   return {
@@ -739,33 +744,27 @@ export function buildComparisonCsv(
   const rows = comparison.items.map(({ fund, intel, validation, priorityScore, tenYearNetWealthOn100k }) => {
     const rank = comparison.rankings.find((r) => r.symbol === fund.symbol)?.rank ?? '';
     const risk = riskBySymbol[fund.symbol] || computeInstrumentRiskProfile(fund, intel);
-    const esc = (v: string | number | null) => {
-      const str = v === null || v === undefined ? '' : String(v);
-      return str.includes(',') || str.includes('"') ? `"${str.replace(/"/g, '""')}"` : str;
-    };
     return [
-      fund.symbol,
-      fund.name,
-      fund.instrumentType,
-      fund.category,
-      rank,
-      priorityScore,
-      validation.overall,
-      fund.about.expenseRatioPct.toFixed(2),
-      fund.returnsTotal['1Y'] ?? '',
-      fund.returnsTotal['3Y'] ?? '',
-      intel.returnOnAverage.avgAnnualReturn3Y.toFixed(2),
-      fund.keyStats.sharpe3Y.toFixed(2),
-      intel.ratios.sortino3Y.toFixed(2),
-      intel.ratios.treynorRatio.toFixed(2),
-      risk.var95MonthlyPct.toFixed(2),
-      risk.cvar95MonthlyPct.toFixed(2),
-      risk.maxDrawdown3YPct.toFixed(1),
-      risk.calmarRatio.toFixed(2),
-      tenYearNetWealthOn100k,
-    ]
-      .map(esc)
-      .join(',');
+      formatSafeCsvCell(fund.symbol, true),
+      formatSafeCsvCell(fund.name, true),
+      formatSafeCsvCell(fund.instrumentType, true),
+      formatSafeCsvCell(fund.category, true),
+      formatSafeCsvCell(rank),
+      formatSafeCsvCell(priorityScore),
+      formatSafeCsvCell(validation.overall),
+      formatSafeCsvCell(fund.about.expenseRatioPct.toFixed(2)),
+      formatSafeCsvCell(fund.returnsTotal['1Y'] ?? ''),
+      formatSafeCsvCell(fund.returnsTotal['3Y'] ?? ''),
+      formatSafeCsvCell(intel.returnOnAverage.avgAnnualReturn3Y.toFixed(2)),
+      formatSafeCsvCell(fund.keyStats.sharpe3Y.toFixed(2)),
+      formatSafeCsvCell(intel.ratios.sortino3Y.toFixed(2)),
+      formatSafeCsvCell(intel.ratios.treynorRatio.toFixed(2)),
+      formatSafeCsvCell(risk.var95MonthlyPct.toFixed(2)),
+      formatSafeCsvCell(risk.cvar95MonthlyPct.toFixed(2)),
+      formatSafeCsvCell(risk.maxDrawdown3YPct.toFixed(1)),
+      formatSafeCsvCell(risk.calmarRatio.toFixed(2)),
+      formatSafeCsvCell(tenYearNetWealthOn100k),
+    ].join(',');
   });
 
   return [headers.join(','), ...rows].join('\n');

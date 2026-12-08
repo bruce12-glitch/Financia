@@ -97,12 +97,11 @@ export function formatSafeCsvCell(
     return String(value);
   }
   const raw = String(value);
-  const neutralized =
-    isStringMetadata && FORMULA_TRIGGER_REGEX.test(raw) ? `'${raw}` : raw;
-  const needsQuote =
-    isStringMetadata && FORMULA_TRIGGER_REGEX.test(raw)
-      ? true
-      : /[",\r\n]/.test(neutralized);
+  const formulaUnsafe =
+    isStringMetadata &&
+    (FORMULA_TRIGGER_REGEX.test(raw) || FORMULA_TRIGGER_REGEX.test(raw.trimStart()));
+  const neutralized = formulaUnsafe ? `'${raw}` : raw;
+  const needsQuote = formulaUnsafe || /[",\r\n]/.test(neutralized);
   if (!needsQuote) return neutralized;
   return `"${neutralized.replace(/"/g, '""')}"`;
 }

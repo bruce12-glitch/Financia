@@ -27,6 +27,18 @@ export interface StoredAccountRecord {
   user: AuthUser;
   salt: string;
   passwordHash: string;
+  tokenVersion?: number;
+  failedLoginAttempts?: number;
+  lockedUntilMs?: number;
+}
+
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
 }
 
 export interface UserWatchlistState {
@@ -119,6 +131,13 @@ export class UserWorkspaceDb {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     }
     this.db = new Database(dbPath);
+    if (dbPath !== ':memory:') {
+      try {
+        fs.chmodSync(dbPath, 0o600);
+      } catch {
+        // Ignore on filesystems that do not support POSIX chmod
+      }
+    }
     this.configurePragmas();
     this.initSchema();
   }
@@ -141,10 +160,22 @@ export class UserWorkspaceDb {
         initials TEXT NOT NULL,
         created_at TEXT NOT NULL,
         salt TEXT NOT NULL,
-        password_hash TEXT NOT NULL
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'investor',
+        token_version INTEGER NOT NULL DEFAULT 1,
+        failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until_ms INTEGER NOT NULL DEFAULT 0
       ) STRICT;
 
       CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+      CREATE TABLE IF NOT EXISTS revoked_tokens (
+        jti TEXT PRIMARY KEY,
+        expires_at_ms INTEGER NOT NULL
+      ) STRICT;
+
+      CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires
+        ON revoked_tokens(expires_at_ms ASC);
 
       CREATE TABLE IF NOT EXISTS alerts (
         id TEXT PRIMARY KEY,
@@ -282,6 +313,24 @@ export class UserWorkspaceDb {
       CREATE INDEX IF NOT EXISTS idx_idempotency_expires
         ON idempotency_keys(expires_at_ms ASC);
     `);
+
+    const userCols = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
+      ).map((c) => c.name)
+    );
+    if (!userCols.has('role')) {
+      this.db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'investor'");
+    }
+    if (!userCols.has('token_version')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1');
+    }
+    if (!userCols.has('failed_login_attempts')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN failed_login_attempts INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!userCols.has('locked_until_ms')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN locked_until_ms INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   public getRawDb(): Database.Database {
@@ -417,8 +466,8 @@ export class UserWorkspaceDb {
     for (const row of watchlistRows) {
       watchlistsByUser[row.user_id] = {
         primaryTicker: row.primary_ticker,
-        watchlistTickers: JSON.parse(row.watchlist_json) as string[],
-        comparisonTickers: JSON.parse(row.comparison_json) as string[],
+        watchlistTickers: safeJsonParse<string[]>(row.watchlist_json, [...DEFAULT_WATCHLIST_TICKERS]),
+        comparisonTickers: safeJsonParse<string[]>(row.comparison_json, []),
         updatedAt: row.updated_at,
       };
     }
@@ -759,7 +808,7 @@ export class UserWorkspaceDb {
     return tx.immediate();
   }
 
-  // -------------------- Accounts --------------------
+  // -------------------- Accounts & Security Lifecycle --------------------
   public getAccount(email: string): StoredAccountRecord | undefined {
     const row = this.db.prepare('SELECT * FROM users WHERE email = ?').get(email) as
       | {
@@ -771,6 +820,10 @@ export class UserWorkspaceDb {
           created_at: string;
           salt: string;
           password_hash: string;
+          role?: string;
+          token_version?: number;
+          failed_login_attempts?: number;
+          locked_until_ms?: number;
         }
       | undefined;
     if (!row) return undefined;
@@ -782,9 +835,49 @@ export class UserWorkspaceDb {
         provider: row.provider,
         initials: row.initials,
         createdAt: row.created_at,
+        role: row.role === 'admin' ? 'admin' : 'investor',
       },
       salt: row.salt,
       passwordHash: row.password_hash,
+      tokenVersion: Number(row.token_version ?? 1),
+      failedLoginAttempts: Number(row.failed_login_attempts ?? 0),
+      lockedUntilMs: Number(row.locked_until_ms ?? 0),
+    };
+  }
+
+  public getAccountById(userId: string): StoredAccountRecord | undefined {
+    const row = this.db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+      | {
+          id: string;
+          email: string;
+          name: string;
+          provider: AuthUser['provider'];
+          initials: string;
+          created_at: string;
+          salt: string;
+          password_hash: string;
+          role?: string;
+          token_version?: number;
+          failed_login_attempts?: number;
+          locked_until_ms?: number;
+        }
+      | undefined;
+    if (!row) return undefined;
+    return {
+      user: {
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        provider: row.provider,
+        initials: row.initials,
+        createdAt: row.created_at,
+        role: row.role === 'admin' ? 'admin' : 'investor',
+      },
+      salt: row.salt,
+      passwordHash: row.password_hash,
+      tokenVersion: Number(row.token_version ?? 1),
+      failedLoginAttempts: Number(row.failed_login_attempts ?? 0),
+      lockedUntilMs: Number(row.locked_until_ms ?? 0),
     };
   }
 
@@ -796,12 +889,19 @@ export class UserWorkspaceDb {
   }
 
   public setAccount(email: string, record: StoredAccountRecord): void {
+    const role = record.user.role === 'admin' ? 'admin' : 'investor';
+    const tokenVersion = Number.isInteger(record.tokenVersion) && (record.tokenVersion ?? 0) >= 1
+      ? Number(record.tokenVersion)
+      : 1;
     const tx = this.db.transaction(() => {
       this.db
         .prepare(
           `
-          INSERT INTO users (id, email, name, provider, initials, created_at, salt, password_hash)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO users (
+            id, email, name, provider, initials, created_at, salt, password_hash,
+            role, token_version, failed_login_attempts, locked_until_ms
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(email) DO UPDATE SET
             id = excluded.id,
             name = excluded.name,
@@ -809,7 +909,9 @@ export class UserWorkspaceDb {
             initials = excluded.initials,
             created_at = excluded.created_at,
             salt = excluded.salt,
-            password_hash = excluded.password_hash
+            password_hash = excluded.password_hash,
+            role = excluded.role,
+            token_version = excluded.token_version
         `
         )
         .run(
@@ -820,10 +922,128 @@ export class UserWorkspaceDb {
           record.user.initials,
           record.user.createdAt,
           record.salt,
-          record.passwordHash
+          record.passwordHash,
+          role,
+          tokenVersion,
+          Number(record.failedLoginAttempts ?? 0),
+          Number(record.lockedUntilMs ?? 0)
         );
     });
     tx.immediate();
+  }
+
+  public recordFailedLoginAttempt(
+    email: string,
+    maxAttempts = 5,
+    lockoutMs = 15 * 60 * 1000,
+    nowMs = Date.now()
+  ): { failedAttempts: number; lockedUntilMs: number; lockedNow: boolean } {
+    const tx = this.db.transaction(() => {
+      const row = this.db
+        .prepare('SELECT failed_login_attempts, locked_until_ms FROM users WHERE email = ?')
+        .get(email) as { failed_login_attempts: number; locked_until_ms: number } | undefined;
+      if (!row) return { failedAttempts: 0, lockedUntilMs: 0, lockedNow: false };
+
+      const priorAttempts =
+        row.locked_until_ms > 0 && row.locked_until_ms <= nowMs ? 0 : Number(row.failed_login_attempts || 0);
+      const nextAttempts = priorAttempts + 1;
+      const lockedNow = nextAttempts >= maxAttempts;
+      const nextLockedUntil = lockedNow ? nowMs + lockoutMs : 0;
+
+      this.db
+        .prepare('UPDATE users SET failed_login_attempts = ?, locked_until_ms = ? WHERE email = ?')
+        .run(nextAttempts, nextLockedUntil, email);
+
+      return { failedAttempts: nextAttempts, lockedUntilMs: nextLockedUntil, lockedNow };
+    });
+    return tx.immediate();
+  }
+
+  public resetFailedLoginAttempts(email: string): void {
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare('UPDATE users SET failed_login_attempts = 0, locked_until_ms = 0 WHERE email = ?')
+        .run(email);
+    });
+    tx.immediate();
+  }
+
+  public incrementTokenVersion(userId: string): number {
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?')
+        .run(userId);
+      const row = this.db
+        .prepare('SELECT token_version FROM users WHERE id = ?')
+        .get(userId) as { token_version: number } | undefined;
+      return Number(row?.token_version ?? 1);
+    });
+    return tx.immediate();
+  }
+
+  public updateUserPassword(userId: string, newSalt: string, newPasswordHash: string): number {
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `
+          UPDATE users
+          SET salt = ?, password_hash = ?, token_version = token_version + 1,
+              failed_login_attempts = 0, locked_until_ms = 0
+          WHERE id = ?
+        `
+        )
+        .run(newSalt, newPasswordHash, userId);
+      const row = this.db
+        .prepare('SELECT token_version FROM users WHERE id = ?')
+        .get(userId) as { token_version: number } | undefined;
+      return Number(row?.token_version ?? 1);
+    });
+    return tx.immediate();
+  }
+
+  public revokeTokenJti(jti: string, expiresAtMs: number, nowMs: number = Date.now()): void {
+    if (!jti) return;
+    const tx = this.db.transaction(() => {
+      this.db.prepare('DELETE FROM revoked_tokens WHERE expires_at_ms <= ?').run(nowMs);
+      this.db
+        .prepare('INSERT OR REPLACE INTO revoked_tokens (jti, expires_at_ms) VALUES (?, ?)')
+        .run(jti, expiresAtMs);
+    });
+    tx.immediate();
+  }
+
+  public isTokenJtiRevoked(jti: string, nowMs: number = Date.now()): boolean {
+    if (!jti) return false;
+    const row = this.db
+      .prepare('SELECT expires_at_ms FROM revoked_tokens WHERE jti = ?')
+      .get(jti) as { expires_at_ms: number } | undefined;
+    if (!row) return false;
+    if (row.expires_at_ms <= nowMs) {
+      this.db.prepare('DELETE FROM revoked_tokens WHERE jti = ?').run(jti);
+      return false;
+    }
+    return true;
+  }
+
+  public runInImmediateTransaction<T>(fn: () => T): T {
+    const tx = this.db.transaction(fn);
+    return tx.immediate();
+  }
+
+  public exportUserDataBundle(userId: string) {
+    const acct = this.getAccountById(userId);
+    return {
+      exportedAtUtc: new Date().toISOString(),
+      account: acct ? acct.user : null,
+      watchlist: this.getUserWatchlist(userId),
+      alerts: this.getUserAlerts(userId),
+      holdingNotes: this.getUserHoldingNotes(userId),
+      chartLayouts: this.getUserChartLayouts(userId),
+      screenerPresets: this.getUserScreenerPresets(userId),
+      portfolioTransactions: this.getUserPortfolioTransactions(userId),
+      inquiries: this.listUserInquiries(userId),
+      recentAuditEvents: this.listAuditEntriesForUser(userId, 50),
+    };
   }
 
   public listAccountCount(): number {
@@ -951,8 +1171,8 @@ export class UserWorkspaceDb {
     if (row) {
       return {
         primaryTicker: row.primary_ticker,
-        watchlistTickers: JSON.parse(row.watchlist_json) as string[],
-        comparisonTickers: JSON.parse(row.comparison_json) as string[],
+        watchlistTickers: safeJsonParse<string[]>(row.watchlist_json, [...DEFAULT_WATCHLIST_TICKERS]),
+        comparisonTickers: safeJsonParse<string[]>(row.comparison_json, []),
         updatedAt: row.updated_at,
       };
     }
@@ -1150,8 +1370,16 @@ export class UserWorkspaceDb {
       seriesType: String(row.series_type) as ChartLayoutRecord['seriesType'],
       scaleMode: String(row.scale_mode) as ChartLayoutRecord['scaleMode'],
       timeframe: String(row.timeframe) as ChartLayoutRecord['timeframe'],
-      indicators: JSON.parse(String(row.indicators_json)) as ChartLayoutRecord['indicators'],
-      drawings: JSON.parse(String(row.drawings_json)) as ChartLayoutRecord['drawings'],
+      indicators: safeJsonParse<ChartLayoutRecord['indicators']>(String(row.indicators_json), {
+        ema20: false,
+        ema50: false,
+        ema200: false,
+        bollinger: false,
+        volume: false,
+        rsi: false,
+        macd: false,
+      }),
+      drawings: safeJsonParse<ChartLayoutRecord['drawings']>(String(row.drawings_json), []),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };
@@ -1270,7 +1498,11 @@ export class UserWorkspaceDb {
       presetKey: String(row.preset_key),
       name: String(row.name),
       description: String(row.description),
-      ast: JSON.parse(String(row.ast_json)) as ScreenerPresetRecord['ast'],
+      ast: safeJsonParse<ScreenerPresetRecord['ast']>(String(row.ast_json), {
+        id: 'root',
+        combinator: 'AND',
+        rules: [],
+      }),
       includeStale: Number(row.include_stale) === 1,
       sortBy: String(row.sort_by) as ScreenerPresetRecord['sortBy'],
       sortDir: String(row.sort_dir) as ScreenerPresetRecord['sortDir'],
@@ -1442,7 +1674,7 @@ export class UserWorkspaceDb {
           txItem.createdAt ?? new Date().toISOString()
         );
 
-      this.trimPortfolioTransactions(userId);
+      this.assertWithinTransactionCap(userId);
       return this.getUserPortfolioTransactions(userId);
     });
     return tx.immediate();
@@ -1477,19 +1709,20 @@ export class UserWorkspaceDb {
           t.createdAt ?? new Date().toISOString()
         );
       }
-      this.trimPortfolioTransactions(userId);
+      this.assertWithinTransactionCap(userId);
       return this.getUserPortfolioTransactions(userId);
     });
     return tx.immediate();
   }
 
-  private trimPortfolioTransactions(userId: string): void {
-    const all = this.getUserPortfolioTransactions(userId);
-    if (all.length <= PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER) return;
-    const toDrop = all.slice(PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER);
-    const delStmt = this.db.prepare('DELETE FROM portfolio_transactions WHERE user_id = ? AND id = ?');
-    for (const item of toDrop) {
-      delStmt.run(userId, item.id);
+  private assertWithinTransactionCap(userId: string): void {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM portfolio_transactions WHERE user_id = ?')
+      .get(userId) as { cnt: number };
+    if (Number(row?.cnt ?? 0) > PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER) {
+      throw new Error(
+        `Portfolio ledger limit reached (${PORTFOLIO_LEDGER_LIMITS.MAX_TRANSACTIONS_PER_USER} transactions max per account).`
+      );
     }
   }
 
@@ -1530,14 +1763,29 @@ export class UserWorkspaceDb {
           inquiry.status,
           inquiry.createdAt
         );
-      this.db
-        .prepare(
+      if (inquiry.userId) {
+        this.db
+          .prepare(
+            `
+            DELETE FROM inquiries
+            WHERE user_id = ? AND id NOT IN (
+              SELECT id FROM inquiries WHERE user_id = ? ORDER BY created_at DESC LIMIT 200
+            )
           `
-          DELETE FROM inquiries
-          WHERE id NOT IN (SELECT id FROM inquiries ORDER BY created_at DESC LIMIT 500)
-        `
-        )
-        .run();
+          )
+          .run(inquiry.userId, inquiry.userId);
+      } else {
+        this.db
+          .prepare(
+            `
+            DELETE FROM inquiries
+            WHERE user_id IS NULL AND id NOT IN (
+              SELECT id FROM inquiries WHERE user_id IS NULL ORDER BY created_at DESC LIMIT 500
+            )
+          `
+          )
+          .run();
+      }
       return inquiry;
     });
     return tx.immediate();
@@ -1588,8 +1836,42 @@ export class UserWorkspaceDb {
           entry.detail,
           entry.severity
         );
+      this.db
+        .prepare(
+          `
+          DELETE FROM security_audit_log
+          WHERE id NOT IN (
+            SELECT id FROM security_audit_log ORDER BY timestamp_utc DESC LIMIT 5000
+          )
+        `
+        )
+        .run();
     });
     tx.immediate();
+  }
+
+  public listAuditEntriesForAdmin(limit = 40): SecurityAuditEntry[] {
+    const safeLimit = Math.max(1, Math.min(100, limit));
+    const rows = this.db
+      .prepare('SELECT * FROM security_audit_log ORDER BY timestamp_utc DESC LIMIT ?')
+      .all(safeLimit) as Array<{
+      id: string;
+      user_id: string | null;
+      timestamp_utc: string;
+      event: SecurityAuditEntry['event'];
+      masked_ip: string;
+      detail: string;
+      severity: SecurityAuditEntry['severity'];
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      timestamp: r.timestamp_utc,
+      event: r.event,
+      maskedIp: r.masked_ip,
+      detail: r.detail,
+      severity: r.severity,
+    }));
   }
 
   public listAuditEntriesForUser(userId: string, limit = 20): SecurityAuditEntry[] {

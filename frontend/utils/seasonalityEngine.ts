@@ -98,7 +98,9 @@ export function computeSeasonalityMatrix(
   const buckets = new Map<string, MonthBucket>();
   const orderedKeys: string[] = [];
 
-  for (const bar of bars) {
+  const sortedBars = [...bars].sort((a, b) => a.time.localeCompare(b.time));
+
+  for (const bar of sortedBars) {
     const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(bar.time);
     if (!m) continue;
     const year = Number(m[1]);
@@ -110,12 +112,17 @@ export function computeSeasonalityMatrix(
     if (!existing) {
       const prevKey = orderedKeys.length > 0 ? orderedKeys[orderedKeys.length - 1] : null;
       const prevBucket = prevKey ? buckets.get(prevKey) : null;
+      const isConsecutiveMonth =
+        prevBucket !== null &&
+        prevBucket !== undefined &&
+        prevBucket.year * 12 + prevBucket.month + 1 === year * 12 + month;
       buckets.set(key, {
         year,
         month,
         firstClose: bar.close,
         lastClose: bar.close,
-        prevMonthEndClose: prevBucket ? prevBucket.lastClose : null,
+        // Only chain prior month-end close when consecutive calendar month is present (never chain across missing-month gaps)
+        prevMonthEndClose: isConsecutiveMonth ? prevBucket.lastClose : null,
         count: 1,
       });
       orderedKeys.push(key);
@@ -155,11 +162,13 @@ export function computeSeasonalityMatrix(
       }
 
       const base = bucket.prevMonthEndClose ?? bucket.firstClose;
-      const retPct = base > 0 ? round2(((bucket.lastClose - base) / base) * 100) : null;
-      if (retPct !== null && (bucket.prevMonthEndClose !== null || bucket.count >= 2)) {
+      const rawRet = base > 0 ? (bucket.lastClose - base) / base : null;
+      if (rawRet !== null && Number.isFinite(rawRet) && (bucket.prevMonthEndClose !== null || bucket.count >= 2)) {
+        const retPct = round2(rawRet * 100);
         returnsByMonth[month].push(retPct);
         allMonthReturns.push(retPct);
-        compoundFactor *= 1 + retPct / 100;
+        // Compound exact unrounded monthly return ratio instead of truncated 2dp %
+        compoundFactor *= 1 + rawRet;
         validMonths += 1;
         row.push({
           year,
