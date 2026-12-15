@@ -21,6 +21,7 @@ import {
   FinanciaProChart,
   type CompareChartSeriesInput,
 } from './charts/FinanciaProChart.tsx';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface TerminalMainChartCardProps {
   activeStock: StockQuote;
@@ -171,8 +172,8 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
     const isGoldAsset = symUpper === 'GOLDBEES' || symUpper === 'GLD' || symUpper === 'XAUUSD';
 
     if (resolvedAmfiCode) {
-      fetch(`/api/v1/funds/${encodeURIComponent(resolvedAmfiCode)}/analytics`)
-        .then((res) => (res.ok ? res.json() : null))
+      apiFetch(`/api/v1/funds/${encodeURIComponent(resolvedAmfiCode)}/analytics`)
+        .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
         .then((payload) => {
           if (cancelled || !payload) return;
           const adapted = adaptNavHistoryPayload({ history: payload.navHistory });
@@ -184,8 +185,8 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
           // Keep deterministic baseline silently
         });
     } else if (isGoldAsset) {
-      fetch('/api/gold/klines?interval=1d&limit=365')
-        .then((res) => (res.ok ? res.json() : null))
+      apiFetch('/api/gold/klines?interval=1d&limit=365')
+        .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
         .then((payload) => {
           if (cancelled || !payload) return;
           const adapted = adaptKlinesPayload(payload);
@@ -232,8 +233,8 @@ export const TerminalMainChartCard: React.FC<TerminalMainChartCardProps> = ({
         peerMatch?.amfiCode || (/^\d{5,7}$/.test(symUpper) ? symUpper : undefined);
       if (!amfiCode) continue;
 
-      fetch(`/api/v1/funds/${encodeURIComponent(amfiCode)}/analytics`)
-        .then((res) => (res.ok ? res.json() : null))
+      apiFetch(`/api/v1/funds/${encodeURIComponent(amfiCode)}/analytics`)
+        .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
         .then((payload) => {
           if (cancelled || !payload) return;
           const adapted = adaptNavHistoryPayload({ history: payload.navHistory });

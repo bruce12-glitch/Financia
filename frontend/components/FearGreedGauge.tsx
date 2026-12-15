@@ -10,6 +10,7 @@ import {
   MAJOR_INDICES,
   TOP_STORIES,
 } from '../data/tradingViewData';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 import { WireNewsItem } from '../types/markets';
 import {
   computeCompositeMarketSentiment,
@@ -102,8 +103,8 @@ export const FearGreedGauge: React.FC<FearGreedGaugeProps> = ({
     setErrorMessage(null);
     try {
       const url = forceRefresh ? '/api/sentiment?refresh=1' : '/api/sentiment';
-      const res = await fetch(url);
-      if (!res.ok) {
+      const res = await apiFetch(url);
+      if (!res.ok || !isJsonResponse(res)) {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = (await res.json()) as SentimentPayload;

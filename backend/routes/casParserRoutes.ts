@@ -8,10 +8,10 @@ import { securityAuditLog } from '../services/auditLogService.ts';
 import { getAuthenticatedUser } from '../services/authService.ts';
 import type { PersistenceStore } from '../services/persistenceService.ts';
 import {
-  CasParseResult,
+  type CasParseResult,
   CasPdfFormatError,
   CasPdfPasswordError,
-  CasSchemeResolver,
+  type CasSchemeResolver,
   inferAssetClassFromScheme,
   MAX_CAS_PDF_BYTES,
   parseCasPdfBuffer,
@@ -135,6 +135,18 @@ export function createCasParserRouter(
     '/parse-pdf',
     parserRateLimiter,
     (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const authUser = getAuthenticatedUser(req, store);
+      if (!authUser) {
+        res.status(401).json({
+          code: 'AUTH_REQUIRED',
+          error: 'Authentication required to parse CAS PDF statements.',
+        });
+        return;
+      }
+      res.locals.authUser = authUser;
+      next();
+    },
+    (req: express.Request, res: express.Response, next: express.NextFunction) => {
       upload.single('file')(req, res, (err: unknown) => {
         if (!err) {
           next();
@@ -166,7 +178,9 @@ export function createCasParserRouter(
     },
     async (req: express.Request, res: express.Response) => {
       const clientIp = extractClientIp(req);
-      const authUser = getAuthenticatedUser(req, store);
+      const authUser =
+        (res.locals.authUser as ReturnType<typeof getAuthenticatedUser>) ??
+        getAuthenticatedUser(req, store);
       const tenantScope = authUser ? `user:${authUser.id}` : `ip:${clientIp}`;
       const rawIdempotencyKey = req.headers['idempotency-key'];
       let idempotencyKey: string | null = null;

@@ -1,4 +1,8 @@
-import {
+/**
+ * Baseline reference datasets for offline/fallback display when live market, AMFI,
+ * or policy APIs are unavailable. Live backend feeds override these baseline entries.
+ */
+import type {
   CalendarEventItem,
   FeaturedIpoItem,
   ForexPerformanceItem,
@@ -385,8 +389,8 @@ export const FOREX_PERFORMANCE_PAIRS: ForexPerformanceItem[] = [
 export const TOP_STORIES: WireNewsItem[] = [
   {
     id: 'story-1',
-    timeAgo: '14m ago',
-    source: 'AMFI Desk',
+    timeAgo: 'Baseline',
+    source: 'AMFI Desk (Baseline)',
     headline: 'Direct Equity Mutual Fund SIP Inflows Sustain Record Institutional Momentum',
     summary: 'Monthly SIP allocations into Flexi-Cap, Mid-Cap, and Nifty Index schemes remained resilient across retail folios.',
     category: 'mutual_funds',
@@ -394,8 +398,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-2',
-    timeAgo: '38m ago',
-    source: 'Fixed Income Wire',
+    timeAgo: 'Baseline',
+    source: 'Fixed Income Wire (Baseline)',
     headline: 'Sovereign 10Y G-Sec and U.S. Treasury Curves Flatten Ahead of Central Bank Guidance',
     summary: 'Long-duration gilt and aggregate bond ETFs saw steady institutional allocation demand.',
     category: 'gold_debt',
@@ -403,8 +407,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-3',
-    timeAgo: '1h ago',
-    source: 'Bullion Monitor',
+    timeAgo: 'Baseline',
+    source: 'Bullion Monitor (Baseline)',
     headline: 'Central Bank Gold Reserves Lift Physical Bullion ETFs Across Global Exchanges',
     summary: 'Spot gold held near record highs as sovereign reserve diversification persisted.',
     category: 'gold_debt',
@@ -412,8 +416,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-4',
-    timeAgo: '2h ago',
-    source: 'SEBI Filings Desk',
+    timeAgo: 'Baseline',
+    source: 'SEBI Filings Desk (Baseline)',
     headline: 'Direct Plan Expense Ratios Edge Lower Across Large-Cap and Index Mutual Funds',
     summary: 'Competition among domestic asset managers compressed direct TER spreads for long-term SIP investors.',
     category: 'mutual_funds',
@@ -421,8 +425,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-5',
-    timeAgo: '2h ago',
-    source: 'Mid-Cap Research',
+    timeAgo: 'Baseline',
+    source: 'Mid-Cap Research (Baseline)',
     headline: 'Mid-Cap and Small-Cap Liquidity Stress Tests Show Healthy Redemption Buffers',
     summary: 'Monthly AMFI liquidity disclosures confirmed stable portfolio liquidation timelines across top schemes.',
     category: 'mutual_funds',
@@ -430,8 +434,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-6',
-    timeAgo: '3h ago',
-    source: 'Rates Strategy',
+    timeAgo: 'Baseline',
+    source: 'Rates Strategy (Baseline)',
     headline: 'Short-Duration AAA Corporate Bond Yields Narrow Against Sovereign Benchmark Curve',
     summary: 'Institutional treasuries rotated into high-grade accrual debt funds amid stable RBI liquidity operations.',
     category: 'gold_debt',
@@ -439,8 +443,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-7',
-    timeAgo: '4h ago',
-    source: 'ETF Flow Tracker',
+    timeAgo: 'Baseline',
+    source: 'ETF Flow Tracker (Baseline)',
     headline: 'Global Equity Index ETFs Record Strong Weekly Net Creations Led by Tech and Broad Market',
     summary: 'Low-cost passive vehicles continued to capture institutional rebalancing flows across major venues.',
     category: 'mutual_funds',
@@ -448,8 +452,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-8',
-    timeAgo: '5h ago',
-    source: 'Precious Metals Desk',
+    timeAgo: 'Baseline',
+    source: 'Precious Metals Desk (Baseline)',
     headline: 'Domestic Gold ETF Folios Expand as Investors Hedge Currency and Inflation Risk',
     summary: 'Physical bullion ETFs registered consistent net inflows alongside sovereign gold bond secondary demand.',
     category: 'gold_debt',
@@ -457,8 +461,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-9',
-    timeAgo: '6h ago',
-    source: 'Hybrid & Multi-Asset Wire',
+    timeAgo: 'Baseline',
+    source: 'Hybrid & Multi-Asset Wire (Baseline)',
     headline: 'Balanced Advantage and Multi-Asset Funds Trim High-Beta Equity Exposure After Rally',
     summary: 'Dynamic asset allocation models rebalanced incrementally toward arbitrage and sovereign debt sleeves.',
     category: 'mutual_funds',
@@ -466,8 +470,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-10',
-    timeAgo: '7h ago',
-    source: 'Sovereign Debt Desk',
+    timeAgo: 'Baseline',
+    source: 'Sovereign Debt Desk (Baseline)',
     headline: 'Foreign Portfolio Inclusion Drives Steady Bids in 10-Year Indian G-Sec Auctions',
     summary: 'Primary auction cut-offs tightened by 3 bps as passive emerging-market bond funds stepped up purchases.',
     category: 'gold_debt',
@@ -475,8 +479,8 @@ export const TOP_STORIES: WireNewsItem[] = [
   },
   {
     id: 'story-11',
-    timeAgo: '8h ago',
-    source: 'AMC Allocation Review',
+    timeAgo: 'Baseline',
+    source: 'AMC Allocation Review (Baseline)',
     headline: 'Flexi-Cap Managers Hold Selective Cash Buffers Ahead of Quarterly Earnings Season',
     summary: 'Portfolio disclosures showed measured valuations discipline and steady large-cap financial weightings.',
     category: 'mutual_funds',
@@ -489,17 +493,18 @@ export const GOLD_DEBT_NEWS: WireNewsItem[] = TOP_STORIES.filter((n) => n.catego
 export const FOREX_NEWS: WireNewsItem[] = [
   {
     id: 'fx-1',
-    timeAgo: '52m ago',
-    source: 'FX Desk',
+    timeAgo: 'Baseline',
+    source: 'FX Desk (Baseline)',
     headline: 'USD/INR Holds Narrow Range Supported by FPI Debt Inclusion Flows',
     summary: 'Global bond index inflows cushioned currency volatility across Asian FX crosses.',
     category: 'forex',
     tickers: ['USDINR', 'DXY'],
   },
 ];
-export const FUTURES_NEWS: WireNewsItem[] = TOP_STORIES;
-export const CRYPTO_NEWS: WireNewsItem[] = GOLD_DEBT_NEWS;
-export const INDIAN_STOCKS_NEWS: WireNewsItem[] = MUTUAL_FUND_NEWS;
+// Deprecated alias exports retained empty to prevent duplicating TOP_STORIES in merged feeds.
+export const FUTURES_NEWS: WireNewsItem[] = [];
+export const CRYPTO_NEWS: WireNewsItem[] = [];
+export const INDIAN_STOCKS_NEWS: WireNewsItem[] = [];
 
 export const NFO_AND_SGB_TRANCHES: FeaturedIpoItem[] = [
   {
@@ -579,11 +584,15 @@ export const POLICY_AND_AUCTION_CALENDAR: CalendarEventItem[] = [
   },
 ];
 
-export const ALL_SEARCHABLE_SYMBOLS: MarketSymbolRow[] = [
-  ...MAJOR_INDICES,
-  ...MUTUAL_FUND_LEADERS,
-  ...GLOBAL_ETFS_LIST,
-  ...GOLD_BULLION_ASSETS,
-  ...DEBT_FUND_LEADERS,
-  ...MACRO_SPARK_ROWS,
-];
+export const ALL_SEARCHABLE_SYMBOLS: MarketSymbolRow[] = Array.from(
+  new Map(
+    [
+      ...MAJOR_INDICES,
+      ...MUTUAL_FUND_LEADERS,
+      ...GLOBAL_ETFS_LIST,
+      ...GOLD_BULLION_ASSETS,
+      ...DEBT_FUND_LEADERS,
+      ...MACRO_SPARK_ROWS,
+    ].map((row) => [row.symbol, row])
+  ).values()
+);

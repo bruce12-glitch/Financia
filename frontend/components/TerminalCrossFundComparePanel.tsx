@@ -31,7 +31,9 @@ import { buildCrossFundComparison } from '../utils/rebalanceEngine';
 import { getFundIntelligence } from '../utils/fundIntelligenceEngine';
 import { buildUniformTop10HoldingsForFund } from '../utils/terminalSearchEngine';
 import {
+  apiFetch,
   fetchV1PortfolioOverlap,
+  isJsonResponse,
   searchV1Funds,
   V1OverlapResult,
   V1SearchFundItem,
@@ -309,15 +311,18 @@ export const TerminalCrossFundComparePanel: React.FC<
         top_overlapping_securities: resolvedOverlap.top_overlapping_securities.slice(0, 5),
       };
       const session = loadStoredAuthSession();
-      const res = await fetch('/api/ai/compare-brief', {
+      const res = await apiFetch('/api/ai/compare-brief', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
         },
-        credentials: 'same-origin',
         body: JSON.stringify(payload),
       });
+      if (!isJsonResponse(res)) {
+        setAiBriefError('AI comparison brief service is unavailable.');
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
         setAiBriefError(data?.error || 'Could not generate comparison brief.');

@@ -26,6 +26,7 @@ import {
 import { GlobalInflationMap } from './GlobalInflationMap';
 import { EarningsCalendarTab } from './EarningsCalendarTab';
 import { LiveResearchBriefsGrid } from './LiveResearchBriefsGrid';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface MarketsSectionsProps {
   onSelectSymbol: (row: MarketSymbolRow) => void;
@@ -196,8 +197,8 @@ export const MarketsSections: React.FC<MarketsSectionsProps> = ({
     setMfError(null);
     setMfSearchedOnce(true);
     try {
-      const res = await fetch(`/api/mf/search?q=${encodeURIComponent(trimmed)}`);
-      if (!res.ok) {
+      const res = await apiFetch(`/api/mf/search?q=${encodeURIComponent(trimmed)}`);
+      if (!res.ok || !isJsonResponse(res)) {
         setMfError('Unable to reach live AMFI scheme registry right now.');
         setMfResults([]);
         return;

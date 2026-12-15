@@ -6,6 +6,7 @@ import {
   ComparisonPriorityMode,
   MultiFundComparisonResult,
 } from '../utils/fundIntelligenceEngine';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface FundComparisonMatrixProps {
   allFunds: ScreenerFundRecord[];
@@ -60,7 +61,7 @@ export const FundComparisonMatrix: React.FC<FundComparisonMatrixProps> = ({
     }
     let cancelled = false;
     setSyncing(true);
-    fetch('/api/screener/compare', {
+    apiFetch('/api/screener/compare', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -68,7 +69,7 @@ export const FundComparisonMatrix: React.FC<FundComparisonMatrixProps> = ({
       },
       body: JSON.stringify({ ids: compareIds }),
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
       .then((data: { computedAt?: string; comparison?: MultiFundComparisonResult } | null) => {
         if (cancelled) return;
         if (data?.comparison && data.comparison.items.length >= 2) {

@@ -1,4 +1,4 @@
-import { PricePoint, StockQuote } from '../types/financia.ts';
+import { type PricePoint, type StockQuote } from '../types/financia.ts';
 
 function buildDeterministicSeries(
   basePrice: number,

@@ -50,7 +50,7 @@ test('Backend API: health, 4-pillar analysis, heatmap, sentiment & policy calend
         amfiSchemeSearch: boolean;
         binanceSpotGoldRestAndWs: boolean;
       };
-      configuredKeys: { marketstack: boolean; twelveData: boolean; apiNinjas: boolean; fmp: boolean };
+      configuredKeys: { marketstack: boolean; twelveData: boolean; apiNinjas: boolean; fmp: boolean; alpaca: boolean };
     };
     assert.equal(health.status, 'ok');
     assert.deepEqual(health.assetPillars, ['Mutual Funds', 'Gold & Bullion', 'Debt Funds', 'ETFs']);
@@ -62,6 +62,7 @@ test('Backend API: health, 4-pillar analysis, heatmap, sentiment & policy calend
     assert.equal(typeof health.configuredKeys.twelveData, 'boolean');
     assert.equal(typeof health.configuredKeys.apiNinjas, 'boolean');
     assert.equal(typeof health.configuredKeys.fmp, 'boolean');
+    assert.equal(typeof health.configuredKeys.alpaca, 'boolean');
 
     const etfListRes = await fetch(`${baseUrl}/api/etf/list?offset=0`);
     assert.equal(etfListRes.status, 200);
@@ -393,6 +394,56 @@ test('Backend Auth, Alerts CRUD, Watchlist Persistence & Inquiry validation work
     const meJson = (await meAfterLogout.json()) as { authenticated: boolean };
     assert.equal(meJson.authenticated, false);
   } finally {
+    await cleanup();
+  }
+});
+
+test('Auth routes dynamically refresh admin role from FINANCIA_ADMIN_EMAILS on /login and /me', async () => {
+  const prevAdmins = process.env.FINANCIA_ADMIN_EMAILS;
+  delete process.env.FINANCIA_ADMIN_EMAILS;
+  const { baseUrl, cleanup } = await startTestServer();
+  try {
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Dynamic Admin',
+        email: 'dynadmin@financia.test',
+        password: 'StrongPassword123!',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const regData = (await regRes.json()) as { token: string; user: { role: string } };
+    assert.equal(regData.user.role, 'investor');
+
+    process.env.FINANCIA_ADMIN_EMAILS = 'dynadmin@financia.test';
+
+    const mePromoted = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${regData.token}` },
+    });
+    assert.equal(mePromoted.status, 200);
+    const mePromotedJson = (await mePromoted.json()) as { authenticated: boolean; user: { role: string } };
+    assert.equal(mePromotedJson.authenticated, true);
+    assert.equal(mePromotedJson.user.role, 'admin');
+
+    const loginPromoted = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'dynadmin@financia.test', password: 'StrongPassword123!' }),
+    });
+    assert.equal(loginPromoted.status, 200);
+    const loginPromotedJson = (await loginPromoted.json()) as { token: string; user: { role: string } };
+    assert.equal(loginPromotedJson.user.role, 'admin');
+
+    delete process.env.FINANCIA_ADMIN_EMAILS;
+    const meDemoted = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${loginPromotedJson.token}` },
+    });
+    const meDemotedJson = (await meDemoted.json()) as { user: { role: string } };
+    assert.equal(meDemotedJson.user.role, 'investor');
+  } finally {
+    if (prevAdmins === undefined) delete process.env.FINANCIA_ADMIN_EMAILS;
+    else process.env.FINANCIA_ADMIN_EMAILS = prevAdmins;
     await cleanup();
   }
 });

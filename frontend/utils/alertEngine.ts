@@ -1,4 +1,4 @@
-import type { AlertPriority } from './alertSoundEngine';
+import type { AlertPriority } from './alertSoundEngine.ts';
 
 export type AlertCondition = 'above' | 'below';
 export type { AlertPriority };

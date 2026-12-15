@@ -1,5 +1,5 @@
 import * as d3 from 'd3';
-import { MarketSymbolRow } from '../types/markets';
+import { type MarketSymbolRow } from '../types/markets.ts';
 
 export type HeatmapMarket = 'global' | 'india';
 export type HeatmapColorMode = 'volatility' | 'performance';

@@ -31,6 +31,7 @@ import {
   upsertHoldingNoteInList,
 } from '../utils/holdingNotesEngine';
 import { HoldingNoteComposer, HoldingNoteEditorTarget } from './HoldingNoteComposer';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface HoldingsStructureVisualizerProps {
   onJumpToAnalysis?: (ticker: string) => void;
@@ -80,9 +81,9 @@ export const HoldingsStructureVisualizer: React.FC<HoldingsStructureVisualizerPr
   useEffect(() => {
     const controller = new AbortController();
     setLoadingFilters(true);
-    fetch('/api/db/holdings/filters', { signal: controller.signal })
+    apiFetch('/api/db/holdings/filters', { signal: controller.signal })
       .then(async (res) => {
-        if (!res.ok) throw new Error('Unable to load portfolio holdings filters');
+        if (!res.ok || !isJsonResponse(res)) throw new Error('Unable to load portfolio holdings filters');
         return (await res.json()) as DbHoldingsFiltersPayload;
       })
       .then((payload) => {
@@ -123,9 +124,9 @@ export const HoldingsStructureVisualizer: React.FC<HoldingsStructureVisualizerPr
       sp.set('monthEnd', selectedMonth);
     }
 
-    fetch(`/api/db/holdings?${sp.toString()}`, { signal: controller.signal })
+    apiFetch(`/api/db/holdings?${sp.toString()}`, { signal: controller.signal })
       .then(async (res) => {
-        if (!res.ok) throw new Error('Unable to fetch portfolio holdings');
+        if (!res.ok || !isJsonResponse(res)) throw new Error('Unable to fetch portfolio holdings');
         return (await res.json()) as DbHoldingsResponse;
       })
       .then((payload) => {
@@ -154,13 +155,12 @@ export const HoldingsStructureVisualizer: React.FC<HoldingsStructureVisualizerPr
       headers.Authorization = `Bearer ${session.token}`;
     }
 
-    fetch(`/api/holding-notes?fundCode=${encodeURIComponent(selectedFundCode)}`, {
+    apiFetch(`/api/holding-notes?fundCode=${encodeURIComponent(selectedFundCode)}`, {
       signal: controller.signal,
-      credentials: 'same-origin',
       headers,
     })
       .then(async (res) => {
-        if (!res.ok) return null;
+        if (!res.ok || !isJsonResponse(res)) return null;
         return (await res.json()) as { notes?: HoldingNoteRecord[] };
       })
       .then((payload) => {
@@ -209,9 +209,8 @@ export const HoldingsStructureVisualizer: React.FC<HoldingsStructureVisualizerPr
           headers.Authorization = `Bearer ${session.token}`;
         }
 
-        const res = await fetch('/api/holding-notes', {
+        const res = await apiFetch('/api/holding-notes', {
           method: 'PUT',
-          credentials: 'same-origin',
           headers,
           body: JSON.stringify({
             fundCode: editingTarget.fundCode,
@@ -224,6 +223,10 @@ export const HoldingsStructureVisualizer: React.FC<HoldingsStructureVisualizerPr
           }),
         });
 
+        if (!isJsonResponse(res)) {
+          setNoteServerError('Holding notes backend is unavailable.');
+          return;
+        }
         const payload = (await res.json()) as {
           note?: HoldingNoteRecord;
           error?: string;
@@ -259,9 +262,8 @@ export const HoldingsStructureVisualizer: React.FC<HoldingsStructureVisualizerPr
       if (session?.token) {
         headers.Authorization = `Bearer ${session.token}`;
       }
-      const res = await fetch(`/api/holding-notes/${encodeURIComponent(noteId)}`, {
+      const res = await apiFetch(`/api/holding-notes/${encodeURIComponent(noteId)}`, {
         method: 'DELETE',
-        credentials: 'same-origin',
         headers,
       });
       if (!res.ok) {

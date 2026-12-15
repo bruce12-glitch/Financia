@@ -93,4 +93,4 @@ export async function testFirestoreConnection(): Promise<void> {
   }
 }
 
-void testFirestoreConnection();
+// Connection check is triggered lazily on demand rather than at module import.

@@ -33,7 +33,7 @@ import { PortfolioLedgerPanel } from './PortfolioLedgerPanel';
 import { PortfolioXrayPanel } from './PortfolioXrayPanel';
 import { MonteCarloGoalPlanner } from './MonteCarloGoalPlanner';
 import { PortfolioAuditPrintView } from './PortfolioAuditPrintView';
-import type { V1PortfolioXrayResponse } from '../services/financiaApiClient';
+import { apiFetch, isJsonResponse, type V1PortfolioXrayResponse } from '../services/financiaApiClient';
 import type { MonteCarloConfig, MonteCarloResult } from '../utils/monteCarloEngine';
 
 interface InvestorToolsWorkbenchProps {
@@ -160,8 +160,8 @@ export const InvestorToolsWorkbench: React.FC<InvestorToolsWorkbenchProps> = ({
 
     Promise.allSettled(
       amfiTargets.map(async (opt) => {
-        const res = await fetch(`/api/mfnav/fund/${encodeURIComponent(opt.amfiCode!)}`);
-        if (!res.ok) return { symbol: opt.symbol, cagrPct: null };
+        const res = await apiFetch(`/api/mfnav/fund/${encodeURIComponent(opt.amfiCode!)}`);
+        if (!res.ok || !isJsonResponse(res)) return { symbol: opt.symbol, cagrPct: null };
         const rawJson = (await res.json()) as {
           payload?: { daily_metrics?: { cagr_3y?: number | null } };
           daily_metrics?: { cagr_3y?: number | null };

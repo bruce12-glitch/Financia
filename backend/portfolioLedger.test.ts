@@ -262,11 +262,22 @@ test('portfolio ledger enforces Idempotency-Key replay & 422 conflict, and CAS P
     const pdfBytes = await sampleRes.arrayBuffer();
     assert.ok(pdfBytes.byteLength > 200);
 
+    const unauthForm = new FormData();
+    unauthForm.append('file', new Blob([pdfBytes], { type: 'application/pdf' }), 'sample-nsdl-cas.pdf');
+    const unauthParseRes = await fetch(`${baseUrl}/api/portfolio/cas/parse-pdf`, {
+      method: 'POST',
+      body: unauthForm,
+    });
+    assert.equal(unauthParseRes.status, 401);
+
     const form = new FormData();
     form.append('file', new Blob([pdfBytes], { type: 'application/pdf' }), 'sample-nsdl-cas.pdf');
     const parseRes = await fetch(`${baseUrl}/api/portfolio/cas/parse-pdf`, {
       method: 'POST',
-      headers: { 'Idempotency-Key': 'idem_cas_parse_0001' },
+      headers: {
+        Authorization: `Bearer ${user.token}`,
+        'Idempotency-Key': 'idem_cas_parse_0001',
+      },
       body: form,
     });
     assert.equal(parseRes.status, 200);

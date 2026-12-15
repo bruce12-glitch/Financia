@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { SCREENER_FUNDS } from '../../utils/screenerEngine';
 import { useWorkspaceStore } from '../../store/useWorkspaceStore';
-import { searchV1Funds, V1SearchFundItem } from '../../services/financiaApiClient';
+import { apiFetch, isJsonResponse, searchV1Funds, V1SearchFundItem } from '../../services/financiaApiClient';
 
 export interface UnifiedScreenerRow {
   symbol: string;
@@ -113,8 +113,8 @@ export const VirtualizedScreenerPanel: React.FC<VirtualizedScreenerPanelProps> =
 
   const syncAmfiMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch('/api/db/sync/amfi', { method: 'POST' });
-      if (!res.ok) throw new Error('AMFI sync failed');
+      const res = await apiFetch('/api/db/sync/amfi', { method: 'POST' });
+      if (!res.ok || !isJsonResponse(res)) throw new Error('AMFI sync failed');
       return (await res.json()) as {
         audit?: { parsedCount: number; status: string; source: string };
       };

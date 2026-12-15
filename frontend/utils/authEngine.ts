@@ -163,6 +163,9 @@ export function persistAuthSession(session: AuthSession): void {
   } catch {
     // Ignore quota errors
   }
+  if (typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+    window.dispatchEvent(new Event('financia-auth-change'));
+  }
 }
 
 export function clearAuthSession(): void {
@@ -171,5 +174,8 @@ export function clearAuthSession(): void {
     window.localStorage.removeItem(AUTH_STORAGE_KEY);
   } catch {
     // Ignore storage clear failures
+  }
+  if (typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+    window.dispatchEvent(new Event('financia-auth-change'));
   }
 }

@@ -5,8 +5,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
-  AuthProvider,
-  AuthUser,
+  type AuthProvider,
+  type AuthUser,
   deriveDisplayNameAndInitials,
   normalizeEmail,
   validateAuthCredentials,
@@ -23,7 +23,7 @@ import {
   verifyAuthToken,
   verifyPassword,
 } from '../services/authService.ts';
-import { financiaStore, PersistenceStore } from '../services/persistenceService.ts';
+import { financiaStore, type PersistenceStore, type StoredAccountRecord } from '../services/persistenceService.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
 import { extractClientIp } from '../middleware/securityMiddleware.ts';
 
@@ -156,6 +156,21 @@ function getAllowedAdminEmails(): Set<string> {
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean)
   );
+}
+
+function syncAccountRole(
+  email: string,
+  record: StoredAccountRecord,
+  store: PersistenceStore
+): AuthUser {
+  const normalizedEmail = normalizeEmail(email);
+  const expectedRole: AuthUser['role'] = getAllowedAdminEmails().has(normalizedEmail)
+    ? 'admin'
+    : 'investor';
+  if (record.user.role === expectedRole) return record.user;
+  const updatedUser: AuthUser = { ...record.user, role: expectedRole };
+  store.setAccount(normalizedEmail, { ...record, user: updatedUser });
+  return updatedUser;
 }
 
 function buildCookieAttributes(req: express.Request, maxAgeSec: number, value: string): string {
@@ -343,16 +358,18 @@ export function createAuthRouter(store: PersistenceStore = financiaStore): Route
       });
     }
 
-    const tokenVersion = record.tokenVersion ?? 1;
-    const token = signAuthToken(record.user, { tokenVersion });
+    const freshRecord = store.getAccount(email) ?? record;
+    const syncedUser = syncAccountRole(email, freshRecord, store);
+    const tokenVersion = freshRecord.tokenVersion ?? 1;
+    const token = signAuthToken(syncedUser, { tokenVersion });
     setSessionCookie(req, res, token);
     securityAuditLog.record({
       event: 'auth.login.success',
-      userId: record.user.id,
+      userId: syncedUser.id,
       rawIp: extractClientIp(req),
       detail: 'Signed in via password verification (scrypt)',
     });
-    res.json({ user: record.user, token });
+    res.json({ user: syncedUser, token });
   });
 
   // Fail-closed federated OAuth endpoint: requires a cryptographically verified Firebase ID token.
@@ -400,7 +417,7 @@ export function createAuthRouter(store: PersistenceStore = financiaStore): Route
     let tokenVersion = 1;
 
     if (existing) {
-      user = existing.user;
+      user = syncAccountRole(verifiedIdentity.email, existing, store);
       tokenVersion = existing.tokenVersion ?? 1;
     } else {
       const { displayName, initials } = deriveDisplayNameAndInitials(
@@ -445,7 +462,14 @@ export function createAuthRouter(store: PersistenceStore = financiaStore): Route
       res.json({ authenticated: false, user: null });
       return;
     }
-    res.json({ authenticated: true, user });
+    const existing = store.getAccount(user.email) ?? store.getAccountById(user.id);
+    const refreshedUser: AuthUser = existing
+      ? syncAccountRole(existing.user.email, existing, store)
+      : {
+          ...user,
+          role: getAllowedAdminEmails().has(normalizeEmail(user.email)) ? 'admin' : 'investor',
+        };
+    res.json({ authenticated: true, user: refreshedUser });
   });
 
   router.post('/change-password', (req, res) => {

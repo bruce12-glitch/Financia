@@ -4,7 +4,7 @@ import {
   normalizeAmcKey,
   normalizeSecurityKey,
   type SameAmcOverlapEvaluation,
-} from './sebiTaxonomyEngine';
+} from './sebiTaxonomyEngine.ts';
 
 const FinDecimal = Decimal.clone({
   precision: 28,

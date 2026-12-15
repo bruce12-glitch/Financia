@@ -155,3 +155,56 @@ test('computeNavMetricsFromSeries computes drawdown and returns without fabricat
   assert.equal(metrics.maxDrawdownPct, -10);
   assert.equal(metrics.cagr1yPct, null);
 });
+
+test('resolveNavDatabaseConfig supports autoDiscoverMaster while preserving development dev-seeded default', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'financia-nav-master-disc-'));
+  try {
+    const dataDir = path.join(tempDir, 'backend', 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const masterPath = path.join(dataDir, 'amfi_nav_master.db');
+    const rawDb = new Database(masterPath);
+    rawDb.exec(
+      'CREATE TABLE nav_master(scheme_code BIGINT, date VARCHAR, nav DOUBLE, scheme_name VARCHAR, isin VARCHAR, "source" VARCHAR);' +
+      "INSERT INTO nav_master VALUES (122639, '2026-01-01', 90.5, 'PPFAS Direct', 'INF879O01027', 'MF');"
+    );
+    rawDb.close();
+
+    // Without autoDiscoverMaster in development, keeps dev-seeded
+    const devDefault = resolveNavDatabaseConfig({ env: { NODE_ENV: 'development' }, cwd: tempDir });
+    assert.equal(devDefault.mode, 'dev-seeded');
+
+    // With autoDiscoverMaster: true in development, discovers backend/data/amfi_nav_master.db
+    const discoveredDev = resolveNavDatabaseConfig({
+      env: { NODE_ENV: 'development' },
+      cwd: tempDir,
+      autoDiscoverMaster: true,
+    });
+    assert.equal(discoveredDev.mode, 'external');
+    assert.equal(discoveredDev.dbPath, masterPath);
+
+    // Production discovers master automatically even without autoDiscoverMaster
+    const prodDiscovered = resolveNavDatabaseConfig({ env: { NODE_ENV: 'production' }, cwd: tempDir });
+    assert.equal(prodDiscovered.mode, 'external');
+    assert.equal(prodDiscovered.dbPath, masterPath);
+
+    // Explicit DATABASE_PATH always wins over autoDiscoverMaster
+    const explicit = resolveNavDatabaseConfig({
+      env: { NODE_ENV: 'production', DATABASE_PATH: 'custom.db' },
+      cwd: tempDir,
+      autoDiscoverMaster: true,
+    });
+    assert.equal(explicit.dbPath, path.resolve(tempDir, 'custom.db'));
+
+    // Cached getStatus returns consistent reference
+    const svc = new NavDatabaseService({
+      env: { NODE_ENV: 'development' },
+      cwd: tempDir,
+      autoDiscoverMaster: true,
+      logger: SILENT_LOGGER,
+    });
+    assert.equal(svc.getStatus(), svc.getStatus());
+    svc.close();
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

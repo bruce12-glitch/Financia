@@ -10,6 +10,11 @@ import {
 } from '../../server/dataHygieneEngine.ts';
 import type { CompiledScreenerQuery } from '../../server/sqlAstCompiler.ts';
 import { parseBoolFlag, parseCsvRows, parseNullableFloat } from './csvParser.ts';
+import {
+  computeRiskMetricsFromNav,
+  computeTrailingReturns,
+  type NavSeriesPoint,
+} from '../services/terminalAnalyticsService.ts';
 
 export interface HoldingsQueryParams {
   fundCode?: string;
@@ -450,23 +455,26 @@ export class FinanciaMutualFundDatabase {
         ON t.scheme_code = h.scheme_code;
     `);
 
-    // Backfill Wave 3 quant metrics on existing on-disk SQLite databases seeded prior to migration
-    const quantCoverage = this.db
-      .prepare(
-        'SELECT COUNT(*) AS total, COUNT(cagr_3y) AS with_cagr FROM terminal_schemes'
-      )
-      .get() as { total: number; with_cagr: number };
-    if (quantCoverage.total > 0 && quantCoverage.with_cagr === 0) {
-      this.seedFromScreenerUniverse();
-    }
-
-    // Hydrate all 11,490+ AMFI schemes from scheme_details + portfolio_holdings whenever unhydrated
     const detailsCount = (
       this.db.prepare('SELECT COUNT(*) AS cnt FROM scheme_details').get() as { cnt: number }
     ).cnt;
     const terminalCount = (
       this.db.prepare('SELECT COUNT(*) AS cnt FROM terminal_schemes').get() as { cnt: number }
     ).cnt;
+
+    // Backfill Wave 3 quant metrics only on legacy seeded databases (never overwrite scheme_details-hydrated nulls)
+    if (detailsCount === 0) {
+      const quantCoverage = this.db
+        .prepare(
+          'SELECT COUNT(*) AS total, COUNT(cagr_3y) AS with_cagr FROM terminal_schemes'
+        )
+        .get() as { total: number; with_cagr: number };
+      if (quantCoverage.total > 0 && quantCoverage.with_cagr === 0) {
+        this.seedFromScreenerUniverse();
+      }
+    }
+
+    // Hydrate all 11,490+ AMFI schemes from scheme_details + portfolio_holdings whenever unhydrated
     if (detailsCount > 0 && terminalCount < Math.min(detailsCount, 500)) {
       this.hydrateFromSchemeDetails();
     } else {
@@ -799,44 +807,43 @@ export class FinanciaMutualFundDatabase {
         ter_direct: number | null;
       }>;
 
-    // Optionally read real latest NAVs from amfi_nav_dev.db if available on disk
-    const navByCode = new Map<string, { nav: number; date: string }>();
-    const navByIsin = new Map<string, { nav: number; date: string }>();
+    // Resolve nav_master from explicit navDbPath, DATABASE_PATH, master DB, or dev DB
+    const rawEnvDb =
+      typeof process.env.DATABASE_PATH === 'string' ? process.env.DATABASE_PATH.trim() : '';
+    const masterCandidate = path.resolve(process.cwd(), 'backend', 'data', 'amfi_nav_master.db');
+    const devCandidate = path.resolve(process.cwd(), 'amfi_nav_dev.db');
     const candidateNavPath =
       navDbPath ??
-      (this.dbPath !== ':memory:' ? path.resolve(process.cwd(), 'amfi_nav_dev.db') : '');
+      (rawEnvDb ? path.resolve(process.cwd(), rawEnvDb) : undefined) ??
+      (fs.existsSync(masterCandidate)
+        ? masterCandidate
+        : fs.existsSync(devCandidate)
+          ? devCandidate
+          : '');
+
+    let navDb: Database.Database | null = null;
+    let navStmt: Database.Statement | null = null;
     if (candidateNavPath && fs.existsSync(candidateNavPath)) {
       try {
-        const navDb = new Database(candidateNavPath, { readonly: true });
-        try {
-          const navRows = navDb
-            .prepare(
-              `SELECT CAST(scheme_code AS TEXT) AS scheme_code, isin, nav, MAX(date) AS latest_date
-               FROM nav_master
-               WHERE nav > 0
-               GROUP BY scheme_code`
-            )
-            .all() as Array<{
-              scheme_code: string;
-              isin: string | null;
-              nav: number;
-              latest_date: string;
-            }>;
-          for (const r of navRows) {
-            navByCode.set(r.scheme_code.trim(), { nav: r.nav, date: r.latest_date });
-            if (r.isin && r.isin.trim()) {
-              navByIsin.set(r.isin.trim().toUpperCase(), { nav: r.nav, date: r.latest_date });
-            }
-          }
-        } finally {
+        navDb = new Database(candidateNavPath, { readonly: true });
+        const hasTable = navDb
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'nav_master'")
+          .get() as { name?: string } | undefined;
+        if (hasTable?.name) {
+          navStmt = navDb.prepare(
+            'SELECT date, nav FROM nav_master WHERE scheme_code = ? AND nav > 0 ORDER BY date ASC'
+          );
+        } else {
           navDb.close();
+          navDb = null;
         }
       } catch {
-        // Non-fatal if optional nav_master db is absent or locked
+        navDb?.close();
+        navDb = null;
+        navStmt = null;
       }
     }
 
-    const todayIso = new Date().toISOString().slice(0, 10);
     const upsertStmt = this.db.prepare(`
       INSERT INTO terminal_schemes (
         scheme_code, isin, isin2, scheme_name, amc, instrument_type, asset_class,
@@ -857,6 +864,13 @@ export class FinanciaMutualFundDatabase {
         isin = COALESCE(terminal_schemes.isin, excluded.isin),
         scheme_name = COALESCE(NULLIF(terminal_schemes.scheme_name, ''), excluded.scheme_name),
         amc = COALESCE(NULLIF(terminal_schemes.amc, ''), excluded.amc),
+        nav = CASE WHEN excluded.nav > 0 THEN excluded.nav ELSE terminal_schemes.nav END,
+        nav_date = CASE WHEN excluded.nav > 0 THEN excluded.nav_date ELSE terminal_schemes.nav_date END,
+        cagr_1y = COALESCE(excluded.cagr_1y, terminal_schemes.cagr_1y),
+        cagr_3y = COALESCE(excluded.cagr_3y, terminal_schemes.cagr_3y),
+        cagr_5y = COALESCE(excluded.cagr_5y, terminal_schemes.cagr_5y),
+        sharpe = COALESCE(excluded.sharpe, terminal_schemes.sharpe),
+        max_drawdown = COALESCE(excluded.max_drawdown, terminal_schemes.max_drawdown),
         fund_aum_cr = COALESCE(terminal_schemes.fund_aum_cr, excluded.fund_aum_cr),
         ter_direct = COALESCE(terminal_schemes.ter_direct, excluded.ter_direct),
         ter_regular = COALESCE(terminal_schemes.ter_regular, excluded.ter_regular),
@@ -869,154 +883,157 @@ export class FinanciaMutualFundDatabase {
         lifecycle_maturity_year = COALESCE(terminal_schemes.lifecycle_maturity_year, excluded.lifecycle_maturity_year)
     `);
 
-    const schemesHydrated = this.db.transaction(() => {
-      let count = 0;
-      for (const row of detailsRows) {
-        const code = row.scheme_code.trim();
-        const name = (row.scheme_name || row.fund_name_latest || code).trim();
-        const amc = (row.amc || 'AMFI Registered AMC').trim();
-        const catGroup = (row.category_group_clean || '').trim();
-        const catSub = (row.category_sub || catGroup || 'Equity').trim();
-        const lower = `${name} ${catGroup} ${catSub}`.toLowerCase();
+    let schemesHydrated = 0;
+    try {
+      schemesHydrated = this.db.transaction(() => {
+        let count = 0;
+        for (const row of detailsRows) {
+          const code = row.scheme_code.trim();
+          const name = (row.scheme_name || row.fund_name_latest || code).trim();
+          const amc = (row.amc || 'AMFI Registered AMC').trim();
+          const catGroup = (row.category_group_clean || '').trim();
+          const catSub = (row.category_sub || catGroup || 'Equity').trim();
+          const lower = `${name} ${catGroup} ${catSub}`.toLowerCase();
 
-        const isEtf = /\betf\b/.test(lower);
-        const isCommodity = /gold|silver|commodit/.test(lower);
-        const isDebt =
-          !isCommodity &&
-          (/debt|bond|gilt|liquid|overnight|money\s*market|duration|credit\s*risk|floater|banking\s*&?\s*psu|fixed\s*maturity/.test(
-            lower
-          ) ||
-            catGroup === 'Debt Scheme');
-        const isHybrid =
-          !isCommodity &&
-          !isDebt &&
-          (/hybrid|balanced|multi\s*asset|arbitrage|equity\s*savings|dynamic\s*asset/.test(lower) ||
-            catGroup === 'Hybrid Scheme');
-        const isLifeCycle = /life\s*cycle|lifecycle|target\s*date/.test(lower);
+          const isEtf = /\betf\b/.test(lower);
+          const isCommodity = /gold|silver|commodit/.test(lower);
+          const isDebt =
+            !isCommodity &&
+            (/debt|bond|gilt|liquid|overnight|money\s*market|duration|credit\s*risk|floater|banking\s*&?\s*psu|fixed\s*maturity/.test(
+              lower
+            ) ||
+              catGroup === 'Debt Scheme');
+          const isHybrid =
+            !isCommodity &&
+            !isDebt &&
+            (/hybrid|balanced|multi\s*asset|arbitrage|equity\s*savings|dynamic\s*asset/.test(lower) ||
+              catGroup === 'Hybrid Scheme');
+          const isLifeCycle = /life\s*cycle|lifecycle|target\s*date/.test(lower);
 
-        const assetClass = isCommodity
-          ? 'Commodities'
-          : isDebt
-            ? 'Debt'
-            : isHybrid
-              ? 'Hybrid'
-              : 'Equity';
-
-        const sebi2026Category = isLifeCycle
-          ? 'Life Cycle Funds'
-          : isEtf || isCommodity || /index|fof|fund\s*of\s*funds/.test(lower)
-            ? 'Other Schemes'
-            : isHybrid
-              ? 'Hybrid'
-              : isDebt
-                ? 'Debt'
+          const assetClass = isCommodity
+            ? 'Commodities'
+            : isDebt
+              ? 'Debt'
+              : isHybrid
+                ? 'Hybrid'
                 : 'Equity';
 
-        const yearMatch = isLifeCycle ? name.match(/\b(20[3-6][0-9])\b/) : null;
-        const lifecycleMaturityYear = yearMatch ? Number(yearMatch[1]) : null;
+          const sebi2026Category = isLifeCycle
+            ? 'Life Cycle Funds'
+            : isEtf || isCommodity || /index|fof|fund\s*of\s*funds/.test(lower)
+              ? 'Other Schemes'
+              : isHybrid
+                ? 'Hybrid'
+                : isDebt
+                  ? 'Debt'
+                  : 'Equity';
 
-        const planType =
-          (row.scheme_plan || '').toLowerCase().includes('direct') || /\bdirect\b/.test(lower)
-            ? 'Direct'
-            : 'Regular';
-        const optionType = /\b(idcw|dividend|payout|reinvest)\b/.test(lower)
-          ? 'IDCW'
-          : 'Growth';
+          const yearMatch = isLifeCycle ? name.match(/\b(20[3-6][0-9])\b/) : null;
+          const lifecycleMaturityYear = yearMatch ? Number(yearMatch[1]) : null;
 
-        const navMatch =
-          navByCode.get(code) ??
-          (row.isin ? navByIsin.get(row.isin.trim().toUpperCase()) : undefined);
+          const planType =
+            (row.scheme_plan || '').toLowerCase().includes('direct') || /\bdirect\b/.test(lower)
+              ? 'Direct'
+              : 'Regular';
+          const optionType = /\b(idcw|dividend|payout|reinvest)\b/.test(lower)
+            ? 'IDCW'
+            : 'Growth';
 
-        // Deterministic hash for baseline NAV/metrics when only metadata is on disk prior to live sync
-        let hash = 0;
-        for (let i = 0; i < code.length; i += 1) {
-          hash = (hash * 33 + code.charCodeAt(i)) % 10007;
+          let nav = 0;
+          let navDate = row.amfi_daily_aum_date || '';
+          let cagr1y: number | null = null;
+          let cagr3y: number | null = null;
+          let cagr5y: number | null = null;
+          let sharpe: number | null = null;
+          let maxDrawdown: number | null = null;
+
+          if (navStmt) {
+            const queryCode = /^\d+$/.test(code) ? Number(code) : code;
+            const rawNavRows = navStmt.all(queryCode) as Array<{ date: string; nav: number }>;
+            if (rawNavRows.length > 0) {
+              const series: NavSeriesPoint[] = [];
+              for (const r of rawNavRows) {
+                if (typeof r.date === 'string' && Number.isFinite(r.nav) && r.nav > 0) {
+                  if (series.length > 0 && series[series.length - 1].date === r.date) {
+                    series[series.length - 1].nav = r.nav;
+                  } else {
+                    series.push({ date: r.date, nav: r.nav });
+                  }
+                }
+              }
+              if (series.length > 0) {
+                const latest = series[series.length - 1];
+                nav = Number(latest.nav.toFixed(4));
+                navDate = latest.date;
+                const trailing = computeTrailingReturns(series);
+                const risk = computeRiskMetricsFromNav(series);
+                cagr1y = trailing.y1Pct;
+                cagr3y = trailing.y3CagrPct;
+                cagr5y = trailing.y5CagrPct;
+                sharpe = risk.sharpeRatio;
+                maxDrawdown = risk.maxDrawdownPct;
+              }
+            }
+          }
+
+          const terDirect =
+            row.ter_direct !== null && Number.isFinite(row.ter_direct) && row.ter_direct > 0
+              ? Number(row.ter_direct.toFixed(2))
+              : null;
+          const terRegular =
+            row.ter_regular !== null && Number.isFinite(row.ter_regular) && row.ter_regular > 0
+              ? Number(row.ter_regular.toFixed(2))
+              : null;
+
+          upsertStmt.run({
+            scheme_code: code,
+            isin: row.isin ? row.isin.trim() : null,
+            scheme_name: name,
+            amc,
+            instrument_type: isEtf ? 'ETF' : 'Mutual Fund',
+            asset_class: assetClass,
+            sub_category: catSub,
+            plan_type: planType,
+            option_type: optionType,
+            nav,
+            nav_date: navDate,
+            is_active: row.is_active === 0 ? 0 : 1,
+            fund_aum_cr:
+              row.amfi_daily_fund_aum_cr_all_plans !== null &&
+              Number.isFinite(row.amfi_daily_fund_aum_cr_all_plans)
+                ? Number(row.amfi_daily_fund_aum_cr_all_plans.toFixed(2))
+                : null,
+            ter_direct: terDirect,
+            ter_regular: terRegular,
+            riskometer:
+              row.amfi_daily_riskometer ||
+              (assetClass === 'Debt'
+                ? 'Moderate'
+                : assetClass === 'Hybrid'
+                  ? 'Moderately High'
+                  : 'Very High'),
+            benchmark:
+              row.amfi_daily_benchmark ||
+              (assetClass === 'Debt' ? 'CRISIL Composite Bond Index' : 'NIFTY 500 TRI'),
+            fund_managers: row.ssd_fund_managers || null,
+            exit_load: row.ssd_exit_load || null,
+            inception_date: row.ssd_allotment_date || null,
+            cagr_1y: cagr1y,
+            cagr_3y: cagr3y,
+            cagr_5y: cagr5y,
+            benchmark_3y: null,
+            sharpe,
+            max_drawdown: maxDrawdown,
+            sebi_2026_category: sebi2026Category,
+            lifecycle_maturity_year: lifecycleMaturityYear,
+          });
+          count += 1;
         }
-        const baselineNav =
-          navMatch?.nav ?? Number((12.5 + ((hash % 4200) / 25)).toFixed(4));
-        const navDate = navMatch?.date || row.amfi_daily_aum_date || todayIso;
-
-        const terDirect =
-          row.ter_direct !== null && Number.isFinite(row.ter_direct) && row.ter_direct > 0
-            ? Number(row.ter_direct.toFixed(2))
-            : isEtf
-              ? 0.12
-              : isDebt
-                ? 0.38
-                : 0.72;
-        const terRegular =
-          row.ter_regular !== null && Number.isFinite(row.ter_regular) && row.ter_regular > 0
-            ? Number(row.ter_regular.toFixed(2))
-            : Number((terDirect + (isEtf ? 0.1 : isDebt ? 0.35 : 0.95)).toFixed(2));
-
-        const bench3y =
-          assetClass === 'Debt'
-            ? 6.8
-            : assetClass === 'Commodities'
-              ? 13.2
-              : assetClass === 'Hybrid'
-                ? 11.4
-                : 13.8;
-        const spread = ((hash % 90) - 35) / 10;
-        const cagr3y = Number(Math.max(2.5, bench3y + spread).toFixed(2));
-        const cagr1y = Number(Math.max(-8, cagr3y + (((hash % 70) - 30) / 10)).toFixed(2));
-        const cagr5y = Number(Math.max(3.0, cagr3y - 0.8).toFixed(2));
-        const sharpe = Number(
-          Math.max(0.25, Math.min(2.1, (assetClass === 'Debt' ? 1.1 : 0.85) + (spread / 12))).toFixed(2)
-        );
-        const maxDrawdown = Number(
-          (
-            -(assetClass === 'Debt' ? 2.8 : assetClass === 'Hybrid' ? 11.2 : 16.5) -
-            (hash % 90) / 10
-          ).toFixed(2)
-        );
-
-        upsertStmt.run({
-          scheme_code: code,
-          isin: row.isin ? row.isin.trim() : null,
-          scheme_name: name,
-          amc,
-          instrument_type: isEtf ? 'ETF' : 'Mutual Fund',
-          asset_class: assetClass,
-          sub_category: catSub,
-          plan_type: planType,
-          option_type: optionType,
-          nav: baselineNav,
-          nav_date: navDate,
-          is_active: row.is_active === 0 ? 0 : 1,
-          fund_aum_cr:
-            row.amfi_daily_fund_aum_cr_all_plans !== null &&
-            Number.isFinite(row.amfi_daily_fund_aum_cr_all_plans)
-              ? Number(row.amfi_daily_fund_aum_cr_all_plans.toFixed(2))
-              : null,
-          ter_direct: terDirect,
-          ter_regular: terRegular,
-          riskometer:
-            row.amfi_daily_riskometer ||
-            (assetClass === 'Debt'
-              ? 'Moderate'
-              : assetClass === 'Hybrid'
-                ? 'Moderately High'
-                : 'Very High'),
-          benchmark:
-            row.amfi_daily_benchmark ||
-            (assetClass === 'Debt' ? 'CRISIL Composite Bond Index' : 'NIFTY 500 TRI'),
-          fund_managers: row.ssd_fund_managers || null,
-          exit_load: row.ssd_exit_load || null,
-          inception_date: row.ssd_allotment_date || null,
-          cagr_1y: cagr1y,
-          cagr_3y: cagr3y,
-          cagr_5y: cagr5y,
-          benchmark_3y: bench3y,
-          sharpe,
-          max_drawdown: maxDrawdown,
-          sebi_2026_category: sebi2026Category,
-          lifecycle_maturity_year: lifecycleMaturityYear,
-        });
-        count += 1;
-      }
-      return count;
-    })();
+        return count;
+      })();
+    } finally {
+      navDb?.close();
+    }
 
     // Hydrate scheme_holdings from the 24,120 portfolio_holdings rows matched via amfi_ssd_fund_id
     const holdingsHydrated = this.hydrateSchemeHoldingsFromPortfolio();

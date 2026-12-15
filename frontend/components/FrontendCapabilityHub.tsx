@@ -2,9 +2,11 @@ import React from 'react';
 import {
   Activity,
   ArrowUpRight,
+  Briefcase,
   Calculator,
   Compass,
   Filter,
+  FlaskConical,
   Globe2,
   LineChart,
   PieChart,
@@ -18,12 +20,16 @@ interface FrontendCapabilityHubProps {
   activeRegion: 'IN' | 'GLOBAL';
   onLaunchTerminal: (initialTab?: TerminalTabId) => void;
   onJumpToSection: (sectionId: string) => void;
+  onOpenPortfolio?: () => void;
+  onOpenBacktest?: () => void;
 }
 
 export const FrontendCapabilityHub: React.FC<FrontendCapabilityHubProps> = ({
   activeRegion,
   onLaunchTerminal,
   onJumpToSection,
+  onOpenPortfolio,
+  onOpenBacktest,
 }) => {
   const mfCount = SCREENER_FUNDS.filter((f) => f.instrumentType === 'Mutual Fund').length;
   const etfCount = SCREENER_FUNDS.filter((f) => f.instrumentType === 'ETF').length;
@@ -63,6 +69,24 @@ export const FrontendCapabilityHub: React.FC<FrontendCapabilityHubProps> = ({
               <LineChart className="w-4 h-4" />
               <span>Open Dedicated Fund Terminal</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="hub-open-portfolio-btn"
+              onClick={() => (onOpenPortfolio ? onOpenPortfolio() : onJumpToSection('sip-tools-workbench'))}
+              className="h-10 px-4 rounded-[9px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Briefcase className="w-4 h-4 text-[#34d399]" />
+              <span>Portfolio &amp; CAS</span>
+            </button>
+            <button
+              type="button"
+              data-testid="hub-open-backtest-btn"
+              onClick={() => (onOpenBacktest ? onOpenBacktest() : onLaunchTerminal('allocator'))}
+              className="h-10 px-4 rounded-[9px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FlaskConical className="w-4 h-4 text-[#a78bfa]" />
+              <span>Backtester Lab</span>
             </button>
             <button
               type="button"

@@ -4,6 +4,7 @@ import {
   computeYieldCurveAnalytics,
   TreasuryTenorPoint,
 } from '../../landing/liveLandingEngine';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface TreasuryResponse {
   source?: string;
@@ -40,8 +41,8 @@ export const LiveMacroYieldCard: React.FC = () => {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/api/macro/treasury-rates', { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
+    apiFetch('/api/macro/treasury-rates', { signal: controller.signal })
+      .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
       .then((data: TreasuryResponse | null) => {
         if (Array.isArray(data?.usTreasury?.tenors)) {
           setTenors(data.usTreasury.tenors);

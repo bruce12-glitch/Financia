@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AuthUser } from '../utils/authEngine';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface AuditEntry {
   id: string;
@@ -61,11 +62,10 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/security/audit', {
+        const res = await apiFetch('/api/security/audit', {
           headers: { Authorization: `Bearer ${activeToken}` },
-          credentials: 'same-origin',
         });
-        if (!res.ok) throw new Error('Unable to load account security activity.');
+        if (!res.ok || !isJsonResponse(res)) throw new Error('Unable to load account security activity.');
         const payload = (await res.json()) as SecurityAuditPayload;
         if (!isCancelled?.()) {
           setData(payload);
@@ -116,13 +116,12 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({
     setChangingPassword(true);
     setActionFeedback(null);
     try {
-      const res = await fetch('/api/auth/change-password', {
+      const res = await apiFetch('/api/auth/change-password', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        credentials: 'same-origin',
         body: JSON.stringify({ currentPassword, newPassword }),
       });
       const body = (await res.json().catch(() => ({}))) as {
@@ -157,10 +156,9 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({
     setRevokingSessions(true);
     setActionFeedback(null);
     try {
-      const res = await fetch('/api/auth/logout-all', {
+      const res = await apiFetch('/api/auth/logout-all', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
-        credentials: 'same-origin',
       });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
@@ -184,11 +182,10 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({
     setExportingData(true);
     setActionFeedback(null);
     try {
-      const res = await fetch('/api/security/export', {
+      const res = await apiFetch('/api/security/export', {
         headers: { Authorization: `Bearer ${token}` },
-        credentials: 'same-origin',
       });
-      if (!res.ok) {
+      if (!res.ok || !isJsonResponse(res)) {
         setActionFeedback({ kind: 'err', text: 'Could not export portable workspace bundle.' });
         return;
       }

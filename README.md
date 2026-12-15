@@ -64,11 +64,12 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/SECURITY_SPEC.md`]
 # Install dependencies
 npm install
 
-# Configure environment variables (see .env.example)
+# Configure environment variables (see .env.example; set DATABASE_PATH for local amfi_nav_master.db)
 cp .env.example .env
 
-# Start full-stack Express + Vite server on http://localhost:3000
+# Start full-stack Express + Vite server on http://localhost:3000 (or `npm start` for Node 24 production ESM)
 npm run dev
+npm start
 
 # Run strict TypeScript check, Firestore rules lint, unit tests, and production build
 npm run lint

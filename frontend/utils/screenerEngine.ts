@@ -1,4 +1,4 @@
-import { EXTENDED_SCREENER_FUNDS } from './extendedScreenerFunds';
+import { EXTENDED_SCREENER_FUNDS } from './extendedScreenerFunds.ts';
 
 export type ScreenerInstrumentType = 'ETF' | 'Mutual Fund';
 

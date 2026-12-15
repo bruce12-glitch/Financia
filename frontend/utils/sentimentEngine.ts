@@ -1,4 +1,4 @@
-import { MarketSymbolRow, WireNewsItem } from '../types/markets';
+import { type MarketSymbolRow, type WireNewsItem } from '../types/markets.ts';
 
 export type SentimentScope = 'global' | 'crypto' | 'india';
 export type SentimentTimeframe = '7d' | '30d' | '90d';

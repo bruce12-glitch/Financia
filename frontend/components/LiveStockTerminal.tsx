@@ -63,7 +63,9 @@ import {
   TerminalSuggestionItem,
 } from '../utils/terminalSearchEngine';
 import {
+  apiFetch,
   fetchTerminalCatalogStats,
+  isJsonResponse,
   fetchV1FundAnalytics,
   fetchV1FundDossier,
   refreshV1FundNav,
@@ -188,8 +190,8 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
   // Preload SQLite nav_master schemes + 14k AMFI SQLite database stats on mount
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/nav-master/schemes?limit=100')
-      .then((res) => (res.ok ? res.json() : null))
+    apiFetch('/api/nav-master/schemes?limit=100')
+      .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
       .then((data: { schemes?: NavDbSchemeSummary[] } | null) => {
         if (!cancelled && data && Array.isArray(data.schemes)) {
           setNavDbSchemes(data.schemes);
@@ -262,11 +264,11 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
 
     try {
       const [fundRes, navRes] = await Promise.all([
-        fetch(`/api/nav-master/fund/${encodeURIComponent(sym)}`).then((r) =>
-          r.ok ? r.json() : null
+        apiFetch(`/api/nav-master/fund/${encodeURIComponent(sym)}`).then((r) =>
+          r.ok && isJsonResponse(r) ? r.json() : null
         ),
-        fetch(`/api/nav-master/nav/${encodeURIComponent(sym)}?page=1&page_size=60`).then((r) =>
-          r.ok ? r.json() : null
+        apiFetch(`/api/nav-master/nav/${encodeURIComponent(sym)}?page=1&page_size=60`).then((r) =>
+          r.ok && isJsonResponse(r) ? r.json() : null
         ),
       ]);
       if (fundRes?.payload) {
@@ -356,11 +358,11 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
       setPortfolioTxs([]);
       return;
     }
-    fetch('/api/portfolio-ledger', {
+    apiFetch('/api/portfolio-ledger', {
       headers: { Authorization: `Bearer ${activeToken}` },
       credentials: 'include',
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
       .then((payload: { transactions?: PortfolioTransaction[] } | null) => {
         if (cancelled || !payload || !Array.isArray(payload.transactions)) return;
         setPortfolioTxs(payload.transactions);
@@ -514,11 +516,11 @@ export const LiveStockTerminal: React.FC<LiveStockTerminalProps> = ({
 
       try {
         const [fundRes, navRes] = await Promise.all([
-          fetch(`/api/nav-master/fund/${encodeURIComponent(sym)}`).then((r) =>
-            r.ok ? r.json() : null
+          apiFetch(`/api/nav-master/fund/${encodeURIComponent(sym)}`).then((r) =>
+            r.ok && isJsonResponse(r) ? r.json() : null
           ),
-          fetch(`/api/nav-master/nav/${encodeURIComponent(sym)}?page=1&page_size=60`).then((r) =>
-            r.ok ? r.json() : null
+          apiFetch(`/api/nav-master/nav/${encodeURIComponent(sym)}?page=1&page_size=60`).then((r) =>
+            r.ok && isJsonResponse(r) ? r.json() : null
           ),
         ]);
         if (cancelled || !fundRes?.payload) return;

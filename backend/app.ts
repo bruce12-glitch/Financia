@@ -14,12 +14,13 @@ import { createScreenerRouter } from './routes/screenerRoutes.ts';
 import { createCasParserRouter } from './routes/casParserRoutes.ts';
 import {
   apiErrorHandler,
+  applyCorsHeaders,
   applySecurityHeaders,
   createRateLimiter,
   verifyMutationOrigin,
 } from './middleware/securityMiddleware.ts';
 import { securityAuditLog } from './services/auditLogService.ts';
-import { financiaStore, PersistenceStore } from './services/persistenceService.ts';
+import { financiaStore, type PersistenceStore } from './services/persistenceService.ts';
 import { initNavDatabase, NavDatabaseService } from './services/navDatabaseService.ts';
 import {
   createDatabaseRouter,
@@ -122,7 +123,7 @@ export async function createBackendApp(
     options.navDb ??
     (() => {
       if (!sharedNavDb) {
-        sharedNavDb = initNavDatabase({ cwd: ROOT_DIR });
+        sharedNavDb = initNavDatabase({ cwd: ROOT_DIR, autoDiscoverMaster: true });
       }
       return sharedNavDb;
     })();
@@ -133,6 +134,20 @@ export async function createBackendApp(
         finnhubService: new FinnhubService(),
       }
     : getOrInitMfEngine(Boolean(options.skipVite));
+
+  navDb.setSchemeCatalogLookup({
+    resolveSchemeCodeByIsinOrName: (key) => {
+      const match = engine.mfDb.getExactTerminalFund(key) ?? engine.mfDb.findSchemeByIsinOrName(key, null);
+      const num = match ? Number(match.scheme_code) : NaN;
+      return Number.isInteger(num) && num > 0 ? num : null;
+    },
+    searchSchemeCodes: (query, limit) => {
+      const matches = engine.mfDb.searchTerminalFunds({ q: query, limit });
+      return matches
+        .map((m) => Number(m.scheme_code))
+        .filter((n) => Number.isInteger(n) && n > 0);
+    },
+  });
 
   const app = express();
 
@@ -176,6 +191,7 @@ export async function createBackendApp(
     },
   });
 
+  app.use('/api', applyCorsHeaders);
   app.use('/api', apiRateLimiter);
   app.use('/api', verifyMutationOrigin);
   app.use('/api/auth/login', authRateLimiter);

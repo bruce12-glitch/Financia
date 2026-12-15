@@ -1,7 +1,7 @@
 import { parseAlphaVantageDaily } from '../../frontend/utils/liveDataParsers.ts';
-import { SentimentPayload } from '../../frontend/utils/sentimentEngine.ts';
-import { EarningsCalendarEvent } from '../../frontend/utils/earningsEngine.ts';
-import { StockQuote } from '../../frontend/types/financia.ts';
+import { type SentimentPayload } from '../../frontend/utils/sentimentEngine.ts';
+import { type EarningsCalendarEvent } from '../../frontend/utils/earningsEngine.ts';
+import { type StockQuote } from '../../frontend/types/financia.ts';
 import { fetchApiNinjasEtfQuote, fetchFmpQuote } from './etfFmpService.ts';
 
 const SEC_USER_AGENT =
@@ -149,11 +149,11 @@ export async function fetchAlphaVantageStock(
 
 import { INITIAL_STOCKS } from '../../frontend/data/marketData.ts';
 import {
-  AmfiNavResponsePayload,
-  MarketstackEodPayload,
-  MfnavFundDetailPayload,
-  MfnavNavHistoryPayload,
-  TwelveDataSeriesPayload,
+  type AmfiNavResponsePayload,
+  type MarketstackEodPayload,
+  type MfnavFundDetailPayload,
+  type MfnavNavHistoryPayload,
+  type TwelveDataSeriesPayload,
   mergeFinnhubQuote,
   parseAmfiMfNav,
   parseBinanceKlines,
@@ -258,6 +258,11 @@ const marketstackCache = new Map<
 >();
 
 const twelveDataCache = new Map<
+  string,
+  { fetchedAt: number; quote: StockQuote }
+>();
+
+const alpacaCache = new Map<
   string,
   { fetchedAt: number; quote: StockQuote }
 >();
@@ -398,7 +403,7 @@ export async function searchMfnavFunds(params: {
   }));
 
   return {
-    source: 'financia-curated-amfi',
+    source: 'financia-baseline-reference',
     results: matched.slice(0, pageSize),
     total: matched.length,
     page,
@@ -431,7 +436,7 @@ export async function fetchMfnavCategories(): Promise<{
     // Fallback cleanly
   }
   return {
-    source: 'financia-curated-amfi',
+    source: 'financia-baseline-reference',
     categories: [
       { slug: 'equity-scheme', name: 'Equity Scheme' },
       { slug: 'debt-scheme', name: 'Debt Scheme' },
@@ -464,7 +469,7 @@ export async function fetchMfnavFundRaw(
   const syn = synthesizeCustomTickerReport(pathSegment.split('/')[0], INITIAL_STOCKS);
   return {
     status: 200,
-    source: 'financia-fallback',
+    source: 'unconfigured-baseline',
     payload: {
       scheme_code: Number(syn.amfiSchemeCode) || 100641,
       scheme_name: syn.name,
@@ -502,7 +507,7 @@ export async function fetchMfnavNavSeriesRaw(
 
   const syn = synthesizeCustomTickerReport(codeOrIsin, INITIAL_STOCKS);
   return {
-    source: 'financia-fallback',
+    source: 'unconfigured-baseline',
     payload: {
       scheme_code: Number(codeOrIsin) || 100641,
       data: syn.report.financial_charts.stock_price_4m.map((pt, idx) => ({
@@ -528,7 +533,7 @@ export async function fetchMfnavDateLatest(): Promise<{ source: string; payload:
     // Fallback cleanly
   }
   return {
-    source: 'financia-fallback',
+    source: 'unconfigured-baseline',
     payload: { latest_nav_date: new Date().toISOString().slice(0, 10) },
   };
 }
@@ -570,7 +575,7 @@ export async function searchAmfiSchemes(query: string): Promise<{
 }> {
   const clean = query.trim();
   if (!clean) {
-    return { source: 'financia-curated-amfi', schemes: CURATED_AMFI_SCHEMES };
+    return { source: 'financia-baseline-reference', schemes: CURATED_AMFI_SCHEMES };
   }
 
   // Prefer mfnav.in search when query resembles an ISIN or for fast metadata/ISIN hits
@@ -622,7 +627,7 @@ export async function searchAmfiSchemes(query: string): Promise<{
       s.schemeName.toLowerCase().includes(needle) ||
       String(s.schemeCode).includes(needle)
   );
-  return { source: 'financia-curated-amfi', schemes: matched };
+  return { source: 'financia-baseline-reference', schemes: matched };
 }
 
 export async function listAmfiSchemes(limit = 50, offset = 0): Promise<{
@@ -654,7 +659,7 @@ export async function listAmfiSchemes(limit = 50, offset = 0): Promise<{
     // Fall back to curated AMFI directory cleanly
   }
   return {
-    source: 'financia-curated-amfi',
+    source: 'financia-baseline-reference',
     limit: safeLimit,
     offset: safeOffset,
     schemes: CURATED_AMFI_SCHEMES.slice(safeOffset, safeOffset + safeLimit),
@@ -685,7 +690,7 @@ export async function fetchAmfiSchemeLatest(schemeCode: string): Promise<{
   const known = CURATED_AMFI_SCHEMES.find((s) => String(s.schemeCode) === code);
   const syn = synthesizeCustomTickerReport(code, INITIAL_STOCKS);
   return {
-    source: 'financia-fallback',
+    source: 'unconfigured-baseline',
     payload: {
       meta: {
         fund_house: 'AMFI Registered Mutual Fund',
@@ -730,7 +735,7 @@ export async function fetchAmfiSchemeHistory(schemeCode: string): Promise<{
   const syn = synthesizeCustomTickerReport(code, INITIAL_STOCKS);
   const pts = [...syn.report.financial_charts.stock_price_4m].reverse();
   return {
-    source: 'financia-fallback',
+    source: 'unconfigured-baseline',
     payload: {
       meta: {
         fund_house: 'AMFI Registered Mutual Fund',
@@ -822,6 +827,76 @@ export async function fetchTwelveDataQuote(
   }
 }
 
+export async function fetchAlpacaQuote(
+  ticker: string,
+  baseStock: StockQuote
+): Promise<StockQuote | null> {
+  const apiKey = (process.env.ALPACA_API_KEY || '').trim();
+  const apiSecret = (process.env.ALPACA_API_SECRET || '').trim();
+  if (!apiKey || !apiSecret) return null;
+
+  const upper = ticker.trim().toUpperCase();
+  if (!upper || isIndianIsin(upper) || /^\d{5,7}$/.test(upper) || upper.endsWith('BEES')) {
+    return null;
+  }
+
+  const now = Date.now();
+  const cached = alpacaCache.get(upper);
+  if (cached && now - cached.fetchedAt < 5 * 60 * 1000) {
+    return cached.quote;
+  }
+
+  const rawBase = (process.env.ALPACA_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  const dataBase =
+    !rawBase || /paper-api\.alpaca\.markets|api\.alpaca\.markets/i.test(rawBase)
+      ? 'https://data.alpaca.markets'
+      : rawBase;
+
+  try {
+    const res = await fetchWithTimeout(
+      `${dataBase}/v2/stocks/${encodeURIComponent(upper)}/snapshot`,
+      {
+        headers: {
+          'APCA-API-KEY-ID': apiKey,
+          'APCA-API-SECRET-KEY': apiSecret,
+          Accept: 'application/json',
+        },
+      },
+      4500
+    );
+    if (!res.ok) return null;
+    const snap = (await res.json()) as {
+      latestTrade?: { p?: number };
+      dailyBar?: { c?: number };
+      prevDailyBar?: { c?: number };
+    };
+    const latestPrice = Number(snap.latestTrade?.p ?? snap.dailyBar?.c);
+    if (!Number.isFinite(latestPrice) || latestPrice <= 0) return null;
+
+    const prevClose = Number(snap.prevDailyBar?.c);
+    const change =
+      Number.isFinite(prevClose) && prevClose > 0
+        ? Number((latestPrice - prevClose).toFixed(2))
+        : baseStock.change;
+    const changePercent =
+      Number.isFinite(prevClose) && prevClose > 0
+        ? Number((((latestPrice - prevClose) / prevClose) * 100).toFixed(2))
+        : baseStock.changePercent;
+
+    const updated: StockQuote = {
+      ...baseStock,
+      price: Number(latestPrice.toFixed(2)),
+      change,
+      changePercent,
+      dataSource: 'Alpaca Markets Live',
+    };
+    alpacaCache.set(upper, { fetchedAt: now, quote: updated });
+    return updated;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchBinanceSpotGold(
   baseFund: StockQuote
 ): Promise<StockQuote | null> {
@@ -889,16 +964,20 @@ const enrichedQuoteCache = new Map<
 
 export async function enrichStockQuote(
   rawTicker: string
-): Promise<{ stock: StockQuote; source: string }> {
+): Promise<{ stock: StockQuote; source: string; isFallback: boolean }> {
   const ticker = rawTicker.trim().toUpperCase();
   const now = Date.now();
   const cached = enrichedQuoteCache.get(ticker);
   if (cached && now - cached.fetchedAt < 60 * 1000) {
-    return { stock: cached.stock, source: cached.source };
+    return {
+      stock: cached.stock,
+      source: cached.source,
+      isFallback: cached.source === 'unconfigured-baseline',
+    };
   }
 
   let stock = synthesizeCustomTickerReport(ticker, INITIAL_STOCKS);
-  let sourceLabel = 'financia-4pillar-engine';
+  let sourceLabel = 'unconfigured-baseline';
 
   // 0. Live Local SQLite nav_master Database Lookup (25+ SEBI SIF / AMFI schemes by scheme_code or ISIN)
   const navDb = getNavDatabase();
@@ -929,7 +1008,7 @@ export async function enrichStockQuote(
       stock = quoteFromDb;
       sourceLabel = 'sqlite-nav-master';
       enrichedQuoteCache.set(ticker, { fetchedAt: now, stock, source: sourceLabel });
-      return { stock, source: sourceLabel };
+      return { stock, source: sourceLabel, isFallback: false };
     }
   }
 
@@ -953,7 +1032,7 @@ export async function enrichStockQuote(
 
   // 2. Live Zero-Key Binance Spot Gold Feed (for LBMA spot proxies PAXGUSDT / XAUUSD)
   if (
-    sourceLabel === 'financia-4pillar-engine' &&
+    sourceLabel === 'unconfigured-baseline' &&
     (ticker === 'PAXGUSDT' || ticker === 'PAXGUSD' || ticker === 'XAUUSD')
   ) {
     const spotGold = await fetchBinanceSpotGold(stock);
@@ -964,7 +1043,7 @@ export async function enrichStockQuote(
   }
 
   // 3. Server-Side Twelve Data Time Series Feed (Gold, Global ETFs, NSE ETFs & FX)
-  if (sourceLabel === 'financia-4pillar-engine' && process.env.TWELVE_DATA_API_KEY) {
+  if (sourceLabel === 'unconfigured-baseline' && process.env.TWELVE_DATA_API_KEY) {
     const tdQuote = await fetchTwelveDataQuote(ticker, stock);
     if (tdQuote) {
       stock = tdQuote;
@@ -973,7 +1052,7 @@ export async function enrichStockQuote(
   }
 
   // 4. Server-Side Marketstack Live EOD Feed for Gold ETFs, Debt ETFs & Index ETFs
-  if (sourceLabel === 'financia-4pillar-engine' && process.env.MARKETSTACK_API_KEY) {
+  if (sourceLabel === 'unconfigured-baseline' && process.env.MARKETSTACK_API_KEY) {
     const msQuote = await fetchMarketstackEtf(ticker, stock);
     if (msQuote) {
       stock = msQuote;
@@ -982,7 +1061,7 @@ export async function enrichStockQuote(
   }
 
   // 5. Server-Side FMP Stable Quote & EOD Feed (ETFs, Bullion GCUSD, FX)
-  if (sourceLabel === 'financia-4pillar-engine' && process.env.FMP_API_KEY) {
+  if (sourceLabel === 'unconfigured-baseline' && process.env.FMP_API_KEY) {
     const fmpQuote = await fetchFmpQuote(ticker, stock);
     if (fmpQuote) {
       stock = fmpQuote;
@@ -991,7 +1070,7 @@ export async function enrichStockQuote(
   }
 
   // 6. Server-Side API Ninjas ETF Metadata, AUM, TER & Holdings Feed
-  if (sourceLabel === 'financia-4pillar-engine' && process.env.API_NINJAS_KEY) {
+  if (sourceLabel === 'unconfigured-baseline' && process.env.API_NINJAS_KEY) {
     const ninjasQuote = await fetchApiNinjasEtfQuote(ticker, stock);
     if (ninjasQuote) {
       stock = ninjasQuote;
@@ -999,8 +1078,21 @@ export async function enrichStockQuote(
     }
   }
 
-  // 4. Optional Finnhub live quote for listed ETFs (GLD, SPY, QQQ, AGG, TLT, VTI, VOO, INDA)
-  if (sourceLabel === 'financia-4pillar-engine' && process.env.FINNHUB_API_KEY) {
+  // 7. Server-Side Alpaca Markets Live Quote (US Equities & ETFs)
+  if (
+    sourceLabel === 'unconfigured-baseline' &&
+    process.env.ALPACA_API_KEY &&
+    process.env.ALPACA_API_SECRET
+  ) {
+    const alpacaQuote = await fetchAlpacaQuote(ticker, stock);
+    if (alpacaQuote) {
+      stock = alpacaQuote;
+      sourceLabel = 'alpaca-markets-live';
+    }
+  }
+
+  // 8. Optional Finnhub live quote for listed ETFs (GLD, SPY, QQQ, AGG, TLT, VTI, VOO, INDA)
+  if (sourceLabel === 'unconfigured-baseline' && process.env.FINNHUB_API_KEY) {
     try {
       const fhRes = await fetchWithTimeout(
         `https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(
@@ -1025,8 +1117,8 @@ export async function enrichStockQuote(
     }
   }
 
-  // 5. Optional Alpha Vantage daily bars for US ETFs when configured
-  if (sourceLabel === 'financia-4pillar-engine' && process.env.ALPHA_VANTAGE_API_KEY) {
+  // 9. Optional Alpha Vantage daily bars for US ETFs when configured
+  if (sourceLabel === 'unconfigured-baseline' && process.env.ALPHA_VANTAGE_API_KEY) {
     const avStock = await fetchAlphaVantageStock(ticker, stock);
     if (avStock) {
       stock = avStock;
@@ -1034,9 +1126,9 @@ export async function enrichStockQuote(
     }
   }
 
-  // 6. Optional custom upstream market data feed
+  // 10. Optional custom upstream market data feed
   if (
-    sourceLabel === 'financia-4pillar-engine' &&
+    sourceLabel === 'unconfigured-baseline' &&
     process.env.MARKET_DATA_API_KEY &&
     process.env.MARKET_DATA_BASE_URL
   ) {
@@ -1062,7 +1154,7 @@ export async function enrichStockQuote(
   }
 
   enrichedQuoteCache.set(ticker, { fetchedAt: now, stock, source: sourceLabel });
-  return { stock, source: sourceLabel };
+  return { stock, source: sourceLabel, isFallback: sourceLabel === 'unconfigured-baseline' };
 }
 
 export const enrichFundQuote = enrichStockQuote;

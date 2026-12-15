@@ -1,4 +1,4 @@
-import { NextFunction, Request, Response, Router } from 'express';
+import { type NextFunction, type Request, type Response, Router } from 'express';
 import { INITIAL_STOCKS } from '../../frontend/data/marketData.ts';
 import { SUPERCHART_INSTRUMENTS } from '../../frontend/data/tradingViewData.ts';
 import { parseBinanceKlines, parseSecCompanyFacts } from '../../frontend/utils/liveDataParsers.ts';
@@ -16,11 +16,12 @@ import {
 import { SCREENER_FUNDS } from '../../frontend/utils/screenerEngine.ts';
 import {
   buildTerminalSuggestions,
-  TerminalSuggestionFilter,
+  type TerminalSuggestionFilter,
 } from '../../frontend/utils/terminalSearchEngine.ts';
 import { isGeminiConfigured } from '../services/geminiService.ts';
 import {
   enrichStockQuote,
+  fetchAlpacaQuote,
   fetchAlphaVantageStock,
   fetchAmfiSchemeHistory,
   fetchAmfiSchemeLatest,
@@ -99,6 +100,7 @@ export function createStocksRouter(
       alphaVantage: Boolean(process.env.ALPHA_VANTAGE_API_KEY),
       apiNinjas: Boolean(process.env.API_NINJAS_KEY),
       fmp: Boolean(process.env.FMP_API_KEY),
+      alpaca: Boolean(process.env.ALPACA_API_KEY && process.env.ALPACA_API_SECRET),
       customMarketApi: Boolean(process.env.MARKET_DATA_API_KEY && process.env.MARKET_DATA_BASE_URL),
       forexApi: Boolean(process.env.FOREX_API_KEY),
       newsApi: Boolean(process.env.NEWS_API_KEY),
@@ -157,7 +159,7 @@ export function createStocksRouter(
         if (fhRes.ok) {
           const data = (await fhRes.json()) as { c?: number };
           if (typeof data.c === 'number' && data.c > 0) {
-            res.json({ provider: 'finnhub', symbol, ...data });
+            res.json({ provider: 'finnhub', isFallback: false, symbol, ...data });
             return;
           }
         }
@@ -167,10 +169,24 @@ export function createStocksRouter(
     }
 
     const fallback = synthesizeCustomTickerReport(symbol, INITIAL_STOCKS);
+    const alpacaQuote = await fetchAlpacaQuote(symbol, fallback);
+    if (alpacaQuote) {
+      res.json({
+        provider: 'alpaca',
+        isFallback: false,
+        symbol,
+        c: alpacaQuote.price,
+        d: alpacaQuote.change,
+        dp: alpacaQuote.changePercent,
+      });
+      return;
+    }
+
     const avQuote = await fetchAlphaVantageStock(symbol, fallback);
     if (avQuote) {
       res.json({
         provider: 'alpha-vantage',
+        isFallback: false,
         symbol,
         c: avQuote.price,
         d: avQuote.change,
@@ -180,7 +196,9 @@ export function createStocksRouter(
     }
 
     res.json({
-      provider: 'financia-research-engine',
+      provider: 'unconfigured-baseline',
+      source: 'unconfigured-baseline',
+      isFallback: true,
       symbol,
       c: fallback.price,
       d: fallback.change,
@@ -232,7 +250,8 @@ export function createStocksRouter(
       SUPERCHART_INSTRUMENTS.find((item) => item.symbol === 'PAXGUSDT' || item.symbol === 'GOLDBEES') ||
       SUPERCHART_INSTRUMENTS[0];
     res.json({
-      source: 'financia-fallback',
+      source: 'unconfigured-baseline',
+      isFallback: true,
       symbol,
       interval,
       candles: goldFallback.candles,
@@ -279,7 +298,9 @@ export function createStocksRouter(
       return;
     }
 
-    let { stock, source } = await enrichStockQuote(check.normalized);
+    const enrichedResult = await enrichStockQuote(check.normalized);
+    let { stock, source } = enrichedResult;
+    let isFallback = enrichedResult.isFallback;
     const db = resolveNavDb();
     let navDbDetail = null;
     let navDbHistory = null;
@@ -319,11 +340,13 @@ export function createStocksRouter(
           dataSource: 'Financia SQLite AMFI Catalog',
         };
         source = 'sqlite-terminal-catalog';
+        isFallback = false;
       }
     }
 
     res.json({
       source,
+      isFallback,
       stock,
       navDbDetail,
       navDbHistory,
@@ -544,7 +567,7 @@ export function createStocksRouter(
     const requestedRsi = parseBoundedInt(req.query.rsiPeriod, 14, 2, 28);
     const smaPeriod = parseBoundedInt(req.query.smaPeriod, 5, 2, 20);
 
-    const { stock, source } = await enrichStockQuote(check.normalized);
+    const { stock, source, isFallback } = await enrichStockQuote(check.normalized);
     const series = getSeriesForTimeframe(stock.report.financial_charts.stock_price_4m, timeframe);
     const closes = series.map((pt) => pt.price);
 
@@ -559,6 +582,7 @@ export function createStocksRouter(
 
     res.json({
       source,
+      isFallback,
       ticker: stock.ticker,
       name: stock.name,
       assetClass: stock.assetClass || stock.sector,
@@ -622,6 +646,7 @@ export function createStocksRouter(
 
     res.json({
       source: primaryResult.source,
+      isFallback: primaryResult.isFallback,
       timeframe,
       requestedRsiPeriod: requestedRsi,
       comparison,

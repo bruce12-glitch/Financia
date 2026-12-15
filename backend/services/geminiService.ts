@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { StockQuote } from '../../frontend/types/financia.ts';
+import { type StockQuote } from '../../frontend/types/financia.ts';
 
 export const GEMINI_MODEL = 'gemini-4-hydrogen';
 

@@ -16,6 +16,8 @@ import {
   generateSampleNsdlCasPdf,
 } from './casSamplePdfGenerator.ts';
 import { createCasParserRouter } from '../routes/casParserRoutes.ts';
+import { signAuthToken } from './authService.ts';
+import { createPersistenceStore } from './persistenceService.ts';
 import { computeFifoPortfolioValuation } from '../../frontend/features/portfolio/portfolioLedgerEngine.ts';
 
 test('parseCasDateToIso handles Indian DD-MMM-YYYY, DD/MM/YYYY, and ISO formats accurately', () => {
@@ -166,9 +168,19 @@ test('parseCasStatementPages flags closing unit balance drift when statement bal
   assert.equal(result.reconciliation.folios[0].unitDrift, '-5.0000');
 });
 
-test('HTTP POST /api/portfolio/cas/parse-pdf handles multipart upload, idempotency replay, and mismatch 422', async () => {
+test('HTTP POST /api/portfolio/cas/parse-pdf enforces 401 auth gate, multipart upload, idempotency replay, and mismatch 422', async () => {
+  const store = createPersistenceStore(':memory:');
+  const token = signAuthToken({
+    id: 'usr_cas_test_1',
+    name: 'CAS Tester',
+    email: 'cas_tester@financia.test',
+    provider: 'email',
+    initials: 'CT',
+    createdAt: new Date().toISOString(),
+    role: 'investor',
+  });
   const app = express();
-  app.use('/api/portfolio/cas', createCasParserRouter());
+  app.use('/api/portfolio/cas', createCasParserRouter(undefined, store));
 
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -184,14 +196,28 @@ test('HTTP POST /api/portfolio/cas/parse-pdf handles multipart upload, idempoten
     const sampleBytes = new Uint8Array(await sampleRes.arrayBuffer());
     assert.equal(Buffer.from(sampleBytes.slice(0, 5)).toString('ascii'), '%PDF-');
 
-    // 2. Upload real PDF via multipart/form-data with Idempotency-Key
+    // 1b. Unauthenticated upload rejected with 401 AUTH_REQUIRED before multer parsing
+    const formUnauth = new FormData();
+    formUnauth.append('file', new Blob([sampleBytes], { type: 'application/pdf' }), 'nsdl-cas.pdf');
+    const resUnauth = await fetch(`${baseUrl}/api/portfolio/cas/parse-pdf`, {
+      method: 'POST',
+      body: formUnauth,
+    });
+    assert.equal(resUnauth.status, 401);
+    const unauthBody = (await resUnauth.json()) as { code?: string };
+    assert.equal(unauthBody.code, 'AUTH_REQUIRED');
+
+    // 2. Upload real PDF via multipart/form-data with auth & Idempotency-Key
     const idempKey = 'cas-test-idem-key-0001';
     const form1 = new FormData();
     form1.append('file', new Blob([sampleBytes], { type: 'application/pdf' }), 'nsdl-cas.pdf');
 
     const res1 = await fetch(`${baseUrl}/api/portfolio/cas/parse-pdf`, {
       method: 'POST',
-      headers: { 'Idempotency-Key': idempKey },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idempKey,
+      },
       body: form1,
     });
     assert.equal(res1.status, 200);
@@ -209,7 +235,10 @@ test('HTTP POST /api/portfolio/cas/parse-pdf handles multipart upload, idempoten
     formReplay.append('file', new Blob([sampleBytes], { type: 'application/pdf' }), 'nsdl-cas.pdf');
     const resReplay = await fetch(`${baseUrl}/api/portfolio/cas/parse-pdf`, {
       method: 'POST',
-      headers: { 'Idempotency-Key': idempKey },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idempKey,
+      },
       body: formReplay,
     });
     assert.equal(resReplay.status, 200);
@@ -221,11 +250,15 @@ test('HTTP POST /api/portfolio/cas/parse-pdf handles multipart upload, idempoten
     formMismatch.append('file', new Blob([cdslBytes], { type: 'application/pdf' }), 'cdsl-cas.pdf');
     const resMismatch = await fetch(`${baseUrl}/api/portfolio/cas/parse-pdf`, {
       method: 'POST',
-      headers: { 'Idempotency-Key': idempKey },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idempKey,
+      },
       body: formMismatch,
     });
     assert.equal(resMismatch.status, 422);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.close();
   }
 });

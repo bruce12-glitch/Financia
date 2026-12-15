@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,6 +11,14 @@ import {
   Upload,
 } from 'lucide-react';
 import { LedgerTransaction } from './portfolioLedgerEngine';
+import { loadStoredAuthSession } from '../../utils/authEngine';
+import {
+  API_BASE_URL,
+  apiFetch,
+  isJsonResponse,
+  probeSameOriginApi,
+  resolveApiUrl,
+} from '../../services/financiaApiClient';
 
 export interface CasApiStatementMetadata {
   provider: 'NSDL_CAS' | 'CDSL_CAS' | 'CAMS_KFINTECH_CAS' | 'GENERIC_CAS';
@@ -103,6 +111,16 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [parsedResult, setParsedResult] = useState<CasApiParseResponse | null>(null);
   const [commitBanner, setCommitBanner] = useState<{ added: number; duplicates: number } | null>(null);
+  const [samplePdfHref, setSamplePdfHref] = useState<string>(() =>
+    resolveApiUrl('/api/portfolio/cas/sample-pdf?provider=nsdl')
+  );
+
+  useEffect(() => {
+    if (!API_BASE_URL) return;
+    void probeSameOriginApi().then(() => {
+      setSamplePdfHref(resolveApiUrl('/api/portfolio/cas/sample-pdf?provider=nsdl'));
+    });
+  }, []);
 
   const isTransactionAlreadyInLedger = (tx: LedgerTransaction): boolean => {
     if (existingKeys.has(tx.idempotencyKey)) return true;
@@ -131,14 +149,28 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
         formData.append('password', pwd.trim());
       }
 
-      const response = await fetch('/api/portfolio/cas/parse-pdf', {
+      const token = loadStoredAuthSession()?.token;
+      const response = await apiFetch('/api/portfolio/cas/parse-pdf', {
         method: 'POST',
         headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           'Idempotency-Key': generateIdempotencyKey(),
           'X-Requested-With': 'XMLHttpRequest',
         },
         body: formData,
       });
+
+      if (response.status === 401) {
+        setParsedResult(null);
+        setErrorMessage('Please sign in to your Financia account to upload and parse CAS PDF statements.');
+        return;
+      }
+
+      if (!isJsonResponse(response)) {
+        setParsedResult(null);
+        setErrorMessage('CAS PDF parser backend is unavailable or returned an unexpected response.');
+        return;
+      }
 
       const payload = (await response.json()) as CasApiParseResponse & {
         code?: string;
@@ -180,7 +212,7 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
     setErrorMessage(null);
     setCommitBanner(null);
     try {
-      const res = await fetch(`/api/portfolio/cas/sample-pdf?provider=${provider}`);
+      const res = await apiFetch(`/api/portfolio/cas/sample-pdf?provider=${provider}`);
       if (!res.ok) {
         setErrorMessage('Unable to fetch sample CAS PDF from backend.');
         setParsing(false);
@@ -246,7 +278,7 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
             Parse Sample CDSL CAS PDF
           </button>
           <a
-            href="/api/portfolio/cas/sample-pdf?provider=nsdl"
+            href={samplePdfHref}
             download="financia-sample-nsdl-cas.pdf"
             className="inline-flex items-center gap-1 text-xs font-medium text-[#2563eb] dark:text-[#60a5fa] hover:underline px-1.5 py-1"
           >

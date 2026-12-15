@@ -11,6 +11,7 @@ import {
   MfnavFundPayload,
   TreasuryTenorPoint,
 } from '../../landing/liveLandingEngine';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface LiveQuantModelsSectionProps {
   onJumpToAnalysis?: (ticker: string) => void;
@@ -66,17 +67,17 @@ export const LiveQuantModelsSection: React.FC<LiveQuantModelsSectionProps> = ({
       setLoading(true);
       try {
         const [goldRes, treasuryRes, sifRes, ...fundResponses] = await Promise.all([
-          fetch('/api/gold/klines?symbol=PAXGUSDT&interval=1d&limit=30', {
+          apiFetch('/api/gold/klines?symbol=PAXGUSDT&interval=1d&limit=30', {
             signal: controller.signal,
           }),
-          fetch('/api/macro/treasury-rates', { signal: controller.signal }),
-          fetch('/api/nav-master/schemes?limit=30', { signal: controller.signal }),
+          apiFetch('/api/macro/treasury-rates', { signal: controller.signal }),
+          apiFetch('/api/nav-master/schemes?limit=30', { signal: controller.signal }),
           ...ALPHA_MODEL_SCHEMES.map((s) =>
-            fetch(`/api/mfnav/fund/${s.code}`, { signal: controller.signal })
+            apiFetch(`/api/mfnav/fund/${s.code}`, { signal: controller.signal })
           ),
         ]);
 
-        if (goldRes.ok) {
+        if (goldRes.ok && isJsonResponse(goldRes)) {
           const gJson = (await goldRes.json()) as {
             candles?: Array<{
               time: string;
@@ -97,7 +98,7 @@ export const LiveQuantModelsSection: React.FC<LiveQuantModelsSectionProps> = ({
           }
         }
 
-        if (treasuryRes.ok) {
+        if (treasuryRes.ok && isJsonResponse(treasuryRes)) {
           const tJson = (await treasuryRes.json()) as {
             usTreasury?: { asOfDate?: string; tenors?: TreasuryTenorPoint[] };
           };
@@ -109,7 +110,7 @@ export const LiveQuantModelsSection: React.FC<LiveQuantModelsSectionProps> = ({
           }
         }
 
-        if (sifRes.ok) {
+        if (sifRes.ok && isJsonResponse(sifRes)) {
           const sJson = (await sifRes.json()) as {
             totalSchemes?: number;
             totalRows?: number;
@@ -125,10 +126,10 @@ export const LiveQuantModelsSection: React.FC<LiveQuantModelsSectionProps> = ({
             const detailResults = await Promise.all(
               topSubset.map(async (item) => {
                 try {
-                  const dRes = await fetch(`/api/nav-master/fund/${item.scheme_code}`, {
+                  const dRes = await apiFetch(`/api/nav-master/fund/${item.scheme_code}`, {
                     signal: controller.signal,
                   });
-                  if (!dRes.ok) return item;
+                  if (!dRes.ok || !isJsonResponse(dRes)) return item;
                   const dJson = (await dRes.json()) as {
                     payload?: { total_return_pct?: number | null };
                   };
@@ -149,7 +150,7 @@ export const LiveQuantModelsSection: React.FC<LiveQuantModelsSectionProps> = ({
         for (let i = 0; i < fundResponses.length; i++) {
           const res = fundResponses[i];
           const meta = ALPHA_MODEL_SCHEMES[i];
-          if (!res.ok) continue;
+          if (!res.ok || !isJsonResponse(res)) continue;
           const json = (await res.json()) as { payload?: MfnavFundPayload };
           const p = json.payload;
           const fundDec = p?.daily_metrics?.cagr_3y ?? null;

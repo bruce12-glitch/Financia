@@ -42,6 +42,7 @@ import {
 } from '../utils/taxHarvestingEngine.ts';
 import { PortfolioBenchmarkCard } from './PortfolioBenchmarkCard.tsx';
 import type { LedgerTransaction as CasLedgerTransaction } from '../features/portfolio/portfolioLedgerEngine.ts';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 const CasPdfUploadCard = lazy(() =>
   import('../features/portfolio/CasPdfUploadCard.tsx').then((m) => ({
@@ -182,7 +183,7 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
       return;
     }
     const controller = new AbortController();
-    fetch('/api/funds/batch-nav', {
+    apiFetch('/api/funds/batch-nav', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -191,7 +192,7 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
       }),
       signal: controller.signal,
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
       .then(
         (
           data: {
@@ -257,7 +258,7 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
     setLoading(true);
     setServerError(null);
     try {
-      const res = await fetch('/api/portfolio-ledger', {
+      const res = await apiFetch('/api/portfolio-ledger', {
         headers: { Authorization: `Bearer ${token}` },
         credentials: 'include',
       });
@@ -266,8 +267,8 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
         setTransactions([]);
         return;
       }
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok || !isJsonResponse(res)) {
+        const err = (isJsonResponse(res) ? await res.json().catch(() => ({})) : {}) as { error?: string };
         throw new Error(err.error || 'Failed to load portfolio ledger.');
       }
       const data = (await res.json()) as { transactions?: PortfolioTransaction[] };
@@ -418,7 +419,7 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
       if (txUnits.trim()) payload.units = Number(txUnits);
       if (txAmountInr.trim()) payload.amountInr = Number(txAmountInr);
 
-      const res = await fetch('/api/portfolio-ledger', {
+      const res = await apiFetch('/api/portfolio-ledger', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -468,7 +469,7 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
     setStatusBanner(null);
 
     try {
-      const res = await fetch('/api/portfolio-ledger/import', {
+      const res = await apiFetch('/api/portfolio-ledger/import', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -537,7 +538,7 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
         notes: tx.isin ? `CAS PDF (${tx.isin})` : 'Imported from CAS PDF',
       }));
 
-      const res = await fetch('/api/portfolio-ledger/import', {
+      const res = await apiFetch('/api/portfolio-ledger/import', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -583,7 +584,7 @@ export const PortfolioLedgerPanel: React.FC<PortfolioLedgerPanelProps> = ({
     setStatusBanner(null);
 
     try {
-      const res = await fetch(`/api/portfolio-ledger/${encodeURIComponent(txId)}`, {
+      const res = await apiFetch(`/api/portfolio-ledger/${encodeURIComponent(txId)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${session.token}` },
         credentials: 'include',

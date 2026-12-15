@@ -1,4 +1,4 @@
-import { NextFunction, Request, Response, Router } from 'express';
+import { type NextFunction, type Request, type Response, Router } from 'express';
 import {
   FOREX_NEWS,
   FOREX_PERFORMANCE_PAIRS,
@@ -11,7 +11,7 @@ import {
   TOP_STORIES,
 } from '../../frontend/data/tradingViewData.ts';
 import { computeCompositeMarketSentiment } from '../../frontend/utils/sentimentEngine.ts';
-import { WireNewsItem } from '../../frontend/types/markets.ts';
+import { type WireNewsItem } from '../../frontend/types/markets.ts';
 import {
   buildUpcomingEarningsCalendar,
   mergeFinnhubEarnings,
@@ -29,7 +29,7 @@ import {
   buildSectorGroups,
   calculateRealizedVolatility,
   HEATMAP_STOCKS,
-  HeatmapMarket,
+  type HeatmapMarket,
 } from '../../frontend/utils/heatmapEngine.ts';
 
 export function createMarketsRouter(): Router {
@@ -53,8 +53,10 @@ export function createMarketsRouter(): Router {
   };
 
   router.get('/markets/overview', (_req, res) => {
+    const hasForexKey = Boolean(process.env.FOREX_API_KEY);
     res.json({
-      source: process.env.FOREX_API_KEY ? 'live-api' : 'financia-4pillar-engine',
+      source: hasForexKey ? 'live-api' : 'financia-baseline-reference',
+      isFallback: !hasForexKey,
       indices: MAJOR_INDICES,
       forexPerformance: FOREX_PERFORMANCE_PAIRS,
       forexNews: FOREX_NEWS,
@@ -98,6 +100,8 @@ export function createMarketsRouter(): Router {
         : 0;
 
     res.json({
+      source: 'financia-baseline-reference',
+      isFallback: true,
       market,
       sector,
       tick,
@@ -161,7 +165,7 @@ export function createMarketsRouter(): Router {
     if (liveSpotGoldChangePercent !== null) {
       setSentimentCache({ fetchedAt: now, payload });
     }
-    res.json(payload);
+    res.json({ ...payload, isFallback: !payload.isLive });
   }));
 
   const handlePolicyCalendar = async (req: Request, res: Response) => {
@@ -170,6 +174,7 @@ export function createMarketsRouter(): Router {
     if (!forceRefresh && earningsCache && now - earningsCache.fetchedAt < 10 * 60 * 1000) {
       res.json({
         source: earningsCache.source,
+        isFallback: earningsCache.source === 'financia-baseline-reference',
         updatedAt: new Date(earningsCache.fetchedAt).toISOString(),
         events: earningsCache.events,
       });
@@ -177,7 +182,7 @@ export function createMarketsRouter(): Router {
     }
 
     let events = buildUpcomingEarningsCalendar(now);
-    let source = 'financia-4pillar-policy-schedule';
+    let source = 'financia-baseline-reference';
 
     const from = new Date(now).toISOString().slice(0, 10);
     const to = new Date(now + 35 * 86400 * 1000).toISOString().slice(0, 10);
@@ -236,7 +241,7 @@ export function createMarketsRouter(): Router {
       }
     }
 
-    if (source === 'financia-4pillar-policy-schedule' && process.env.FINNHUB_API_KEY) {
+    if (source === 'financia-baseline-reference' && process.env.FINNHUB_API_KEY) {
       try {
         const fhRes = await fetchWithTimeout(
           `https://finnhub.io/api/v1/calendar/earnings?from=${from}&to=${to}&token=${encodeURIComponent(
@@ -254,11 +259,12 @@ export function createMarketsRouter(): Router {
     }
 
     const noExternalKeysConfigured = !process.env.FMP_API_KEY && !process.env.FINNHUB_API_KEY;
-    if (source !== 'financia-4pillar-policy-schedule' || noExternalKeysConfigured) {
+    if (source !== 'financia-baseline-reference' || noExternalKeysConfigured) {
       setEarningsCache({ fetchedAt: now, source, events });
     }
     res.json({
       source,
+      isFallback: source === 'financia-baseline-reference',
       updatedAt: new Date(now).toISOString(),
       events,
     });

@@ -11,12 +11,11 @@ coverage/
 /data/
 !/frontend/data/
 backend/data/
+docs/design-references/
 *.db
-*.db-wal
-*.db-shm
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
+*.db-*
+*.sqlite*
+*.zip
 .tmp_verify/
 public/assets/aistudio/
 test-results/

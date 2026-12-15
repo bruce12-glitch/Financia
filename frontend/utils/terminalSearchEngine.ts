@@ -1,10 +1,10 @@
-import { ScreenerFundRecord, ScreenerInstrumentType } from './screenerEngine';
+import { type ScreenerFundRecord, type ScreenerInstrumentType } from './screenerEngine.ts';
 import type {
   V1SearchFundItem,
   V1UniformFundDossier,
   V1UniformHolding,
-} from '../services/financiaApiClient';
-import type { FundHoldingRow } from './fundIntelligenceEngine';
+} from '../services/financiaApiClient.ts';
+import type { FundHoldingRow } from './fundIntelligenceEngine.ts';
 
 export interface NavDbSchemeSummary {
   scheme_code: number;

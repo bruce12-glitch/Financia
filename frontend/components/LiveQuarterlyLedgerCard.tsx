@@ -13,7 +13,7 @@ import {
   MfnavFundPayload,
 } from '../../landing/liveLandingEngine';
 
-import type { V1FundAnalyticsResponse } from '../services/financiaApiClient';
+import { apiFetch, isJsonResponse, type V1FundAnalyticsResponse } from '../services/financiaApiClient';
 
 interface LiveQuarterlyLedgerCardProps {
   activeStock: StockQuote;
@@ -120,11 +120,11 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
           : `/api/mfnav/fund/${encodeURIComponent(code)}`;
 
         const [navRes, fundRes] = await Promise.all([
-          fetch(navUrl, { signal: controller.signal }),
-          fetch(fundUrl, { signal: controller.signal }),
+          apiFetch(navUrl, { signal: controller.signal }),
+          apiFetch(fundUrl, { signal: controller.signal }),
         ]);
 
-        if (navRes.ok) {
+        if (navRes.ok && isJsonResponse(navRes)) {
           const navJson = (await navRes.json()) as NavSeriesResponse;
           const rows =
             navJson.payload?.data || navJson.payload?.nav_history || navJson.data || [];
@@ -141,7 +141,7 @@ export const LiveQuarterlyLedgerCard: React.FC<LiveQuarterlyLedgerCardProps> = (
           setError('Live quarterly NAV history is temporarily unavailable.');
         }
 
-        if (fundRes.ok) {
+        if (fundRes.ok && isJsonResponse(fundRes)) {
           const fJson = (await fundRes.json()) as FundDetailResponse;
           setFundMeta(fJson.payload || null);
         } else {

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import {
   filterAndSortScreenerFunds,
   SCREENER_FUNDS,
-  ScreenerInstrumentType,
+  type ScreenerInstrumentType,
 } from '../../frontend/utils/screenerEngine.ts';
 import {
   buildMultiFundComparison,
@@ -12,7 +12,7 @@ import {
 import { getAuthenticatedUser } from '../services/authService.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
 import { extractClientIp } from '../middleware/securityMiddleware.ts';
-import { PersistenceStore } from '../services/persistenceService.ts';
+import { type PersistenceStore } from '../services/persistenceService.ts';
 
 const SYMBOL_REGEX = /^[A-Za-z0-9._-]{1,20}$/;
 

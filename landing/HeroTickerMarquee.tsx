@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BullionCandle, TreasuryTenorPoint } from './liveLandingEngine';
+import { apiFetch, isJsonResponse } from '../frontend/services/financiaApiClient';
 
 interface HeroTickerMarqueeProps {
   onSelectTicker?: (lookupSymbol: string) => void;
@@ -33,8 +34,8 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
     async function fetchNeutralMacroTape() {
       try {
         const statsFetch = (async (): Promise<LiveTickerItem[]> => {
-          const res = await fetch('/api/db/terminal/stats', { signal: controller.signal });
-          if (!res.ok) return [];
+          const res = await apiFetch('/api/db/terminal/stats', { signal: controller.signal });
+          if (!res.ok || !isJsonResponse(res)) return [];
           const stats = (await res.json()) as {
             totalSchemes?: number;
             activeSchemes?: number;
@@ -83,10 +84,10 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
         })();
 
         const goldFetch = (async (): Promise<LiveTickerItem | null> => {
-          const res = await fetch('/api/gold/klines?symbol=PAXGUSDT&interval=1d&limit=2', {
+          const res = await apiFetch('/api/gold/klines?symbol=PAXGUSDT&interval=1d&limit=2', {
             signal: controller.signal,
           });
-          if (!res.ok) return null;
+          if (!res.ok || !isJsonResponse(res)) return null;
           const data = (await res.json()) as { candles?: BullionCandle[] };
           const candles = Array.isArray(data.candles) ? data.candles : [];
           if (candles.length === 0) return null;
@@ -109,10 +110,10 @@ export const HeroTickerMarquee: React.FC<HeroTickerMarqueeProps> = ({
         })();
 
         const treasuryFetch = (async (): Promise<LiveTickerItem[]> => {
-          const res = await fetch('/api/macro/treasury-rates', {
+          const res = await apiFetch('/api/macro/treasury-rates', {
             signal: controller.signal,
           });
-          if (!res.ok) return [];
+          if (!res.ok || !isJsonResponse(res)) return [];
           const data = (await res.json()) as {
             usTreasury?: { tenors?: TreasuryTenorPoint[] };
           };

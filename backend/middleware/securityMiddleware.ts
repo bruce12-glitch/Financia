@@ -33,18 +33,36 @@ export function extractClientIp(req: express.Request): string {
   return req.ip || req.socket?.remoteAddress || '127.0.0.1';
 }
 
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' data: https://fonts.gstatic.com",
-  "img-src 'self' data: blob: https:",
-  "media-src 'self' data: blob:",
-  "connect-src 'self' https: wss:",
-  "worker-src 'self' blob:",
-  "object-src 'none'",
-  "base-uri 'self'",
-].join('; ');
+export function buildContentSecurityPolicy(env: NodeJS.ProcessEnv = process.env): string {
+  const connectSources = ["'self'", 'https:', 'wss:'];
+  const nodeEnv = String(env.NODE_ENV || 'development').trim().toLowerCase();
+  if (nodeEnv !== 'production') {
+    connectSources.push('http://localhost:*', 'http://127.0.0.1:*', 'ws://localhost:*', 'ws://127.0.0.1:*');
+  }
+  const dbApiUrl = typeof env.VITE_FINANCIA_DB_API_URL === 'string' ? env.VITE_FINANCIA_DB_API_URL.trim() : '';
+  if (dbApiUrl) {
+    try {
+      const parsed = new URL(dbApiUrl);
+      if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && !connectSources.includes(parsed.origin)) {
+        connectSources.push(parsed.origin);
+      }
+    } catch {
+      // Ignore invalid VITE_FINANCIA_DB_API_URL
+    }
+  }
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' data: blob:",
+    `connect-src ${connectSources.join(' ')}`,
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+  ].join('; ');
+}
 
 /**
  * Applies hardened FinTech HTTP security headers while preserving iframe preview compatibility.
@@ -66,7 +84,7 @@ export function applySecurityHeaders(
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
-  res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+  res.setHeader('Content-Security-Policy', buildContentSecurityPolicy());
 
   const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
   if (isHttps) {
@@ -152,6 +170,65 @@ export function createRateLimiter(options: RateLimitOptions): express.RequestHan
   };
 }
 
+const DEV_CORS_ORIGINS = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+] as const;
+
+function normalizeOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function getAllowedCorsOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  const allowed = new Set<string>();
+  const rawList = typeof env.ALLOWED_CORS_ORIGINS === 'string' ? env.ALLOWED_CORS_ORIGINS : '';
+  for (const item of rawList.split(',')) {
+    const normalized = normalizeOrigin(item);
+    if (normalized) allowed.add(normalized);
+  }
+  const nodeEnv = String(env.NODE_ENV || 'development').trim().toLowerCase();
+  if (nodeEnv !== 'production') {
+    for (const devOrigin of DEV_CORS_ORIGINS) {
+      allowed.add(devOrigin);
+    }
+  }
+  return allowed;
+}
+
+export function applyCorsHeaders(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): void {
+  const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  const normalized = rawOrigin ? normalizeOrigin(rawOrigin) : null;
+  if (normalized && getAllowedCorsOrigins().has(normalized)) {
+    res.setHeader('Access-Control-Allow-Origin', rawOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, Idempotency-Key, X-Requested-With'
+    );
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+  }
+
+  if (req.method.toUpperCase() === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
+  next();
+}
+
 /**
  * Verifies Origin / Referer vs Host match on cookie-authenticated state-changing API requests (CSRF defense).
  * Requests carrying an explicit Authorization Bearer token pass without cookie CSRF risk.
@@ -185,7 +262,8 @@ export function verifyMutationOrigin(
   }
 
   try {
-    const originHost = new URL(candidateOrigin).host.toLowerCase();
+    const parsedUrl = new URL(candidateOrigin);
+    const originHost = parsedUrl.host.toLowerCase();
     const rawHost =
       typeof req.get === 'function' ? req.get('host') : req.headers.host;
     const expectedHost = String(rawHost || '')
@@ -194,6 +272,12 @@ export function verifyMutationOrigin(
       .toLowerCase();
 
     if (expectedHost && originHost === expectedHost) {
+      next();
+      return;
+    }
+
+    const explicitOrigin = typeof req.headers.origin === 'string' ? normalizeOrigin(req.headers.origin) : null;
+    if (explicitOrigin && getAllowedCorsOrigins().has(explicitOrigin)) {
       next();
       return;
     }

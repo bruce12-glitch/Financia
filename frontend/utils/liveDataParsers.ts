@@ -1,6 +1,6 @@
-import { PricePoint, QuarterlyPerformance, StockQuote } from '../types/financia';
-import { SuperchartCandle } from '../types/markets';
-import { calculateRSI } from './stockEngine';
+import { type PricePoint, type QuarterlyPerformance, type StockQuote } from '../types/financia.ts';
+import { type SuperchartCandle } from '../types/markets.ts';
+import { calculateRSI } from './stockEngine.ts';
 
 /**
  * Converts Binance `/api/v3/klines` arrays into `SuperchartCandle[]`.

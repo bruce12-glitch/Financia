@@ -8,9 +8,16 @@ import {
   AuthMode,
   AuthProvider,
   AuthSession,
+  deriveDisplayNameAndInitials,
   evaluatePasswordStrength,
+  normalizeEmail,
   validateAuthCredentials,
 } from '../frontend/utils/authEngine';
+import {
+  API_BASE_URL,
+  apiFetch,
+  isJsonResponse,
+} from '../frontend/services/financiaApiClient';
 
 interface AuthPageModalProps {
   open: boolean;
@@ -80,12 +87,37 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
       }
       const credential = await signInWithPopup(auth, googleAuthProvider);
       const idToken = await credential.user.getIdToken();
-      const res = await fetch('/api/auth/oauth', {
+      const res = await apiFetch('/api/auth/oauth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
         body: JSON.stringify({ provider: 'google', idToken }),
       });
+      if (!isJsonResponse(res)) {
+        if (!API_BASE_URL) {
+          const emailAddr = normalizeEmail(credential.user.email || `${credential.user.uid}@google.firebase`);
+          const { displayName, initials } = deriveDisplayNameAndInitials(
+            credential.user.displayName || undefined,
+            emailAddr
+          );
+          onAuthenticated({
+            user: {
+              id: credential.user.uid,
+              name: displayName,
+              email: emailAddr,
+              provider: 'google',
+              initials,
+              createdAt: new Date().toISOString(),
+            },
+            token: idToken,
+          });
+          onClose();
+          return;
+        }
+        setServerError(
+          'Financia backend authentication endpoint returned a non-JSON response. Please check VITE_FINANCIA_DB_API_URL.'
+        );
+        return;
+      }
       const data = (await res.json()) as {
         user?: AuthSession['user'];
         token?: string;
@@ -133,7 +165,7 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
 
     try {
       const endpoint = mode === 'signup' ? '/api/auth/register' : '/api/auth/login';
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -142,6 +174,14 @@ export const AuthPageModal: React.FC<AuthPageModalProps> = ({
           name: mode === 'signup' ? name.trim() : undefined,
         }),
       });
+      if (!isJsonResponse(res)) {
+        setServerError(
+          API_BASE_URL
+            ? 'Financia authentication service returned an invalid response. Please verify VITE_FINANCIA_DB_API_URL or use Google sign-in.'
+            : 'Email/password sign-in requires a connected Financia backend (VITE_FINANCIA_DB_API_URL). On static deployments, please sign in with Google.'
+        );
+        return;
+      }
       const data = (await res.json()) as {
         user?: AuthSession['user'];
         token?: string;

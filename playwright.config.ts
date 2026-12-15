@@ -40,7 +40,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'DISABLE_HMR=true npx tsx server.ts',
+    command: 'npx tsx server.ts',
+    env: { DISABLE_HMR: 'true' },
     url: `${baseURL}/api/health`,
     reuseExistingServer: true,
     timeout: 60_000,

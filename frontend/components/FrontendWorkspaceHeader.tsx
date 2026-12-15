@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
+  Briefcase,
   ChevronDown,
+  FlaskConical,
   Globe,
   HelpCircle,
   LayoutGrid,
@@ -18,7 +20,7 @@ import { AuthUser } from '../utils/authEngine';
 
 interface FrontendWorkspaceHeaderProps {
   currentUser: AuthUser;
-  activeView?: 'frontend' | 'terminal';
+  activeView?: 'frontend' | 'terminal' | 'portfolio' | 'backtest';
   activeRegion: 'IN' | 'GLOBAL';
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
@@ -28,6 +30,8 @@ interface FrontendWorkspaceHeaderProps {
   onJumpToSection: (sectionId: string) => void;
   onOpenTerminal?: () => void;
   onOpenFrontend?: () => void;
+  onOpenPortfolio?: () => void;
+  onOpenBacktest?: () => void;
   onOpenSearch: () => void;
   onOpenAudioAlerts: () => void;
   onOpenShortcuts: () => void;
@@ -48,6 +52,8 @@ export const FrontendWorkspaceHeader: React.FC<FrontendWorkspaceHeaderProps> = (
   onJumpToSection,
   onOpenTerminal,
   onOpenFrontend,
+  onOpenPortfolio,
+  onOpenBacktest,
   onOpenSearch,
   onOpenAudioAlerts,
   onOpenShortcuts,
@@ -76,7 +82,7 @@ export const FrontendWorkspaceHeader: React.FC<FrontendWorkspaceHeaderProps> = (
         {/* Zone 2: Clean Single-Line Institutional Navigation Links */}
         <nav
           aria-label="Workspace Navigation"
-          className="hidden lg:flex items-center gap-5 text-[13.5px] font-medium text-[#cbd5e1]"
+          className="hidden lg:flex items-center gap-4 xl:gap-5 text-[13.5px] font-medium text-[#cbd5e1]"
         >
           <button
             type="button"
@@ -111,8 +117,30 @@ export const FrontendWorkspaceHeader: React.FC<FrontendWorkspaceHeaderProps> = (
           </button>
           <button
             type="button"
+            data-testid="nav-open-portfolio"
+            onClick={() => (onOpenPortfolio ? onOpenPortfolio() : onJumpToSection('sip-tools-workbench'))}
+            className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              activeView === 'portfolio' ? 'text-white font-semibold' : 'hover:text-white'
+            }`}
+          >
+            <Briefcase className="w-3.5 h-3.5 text-[#34d399]" />
+            <span>Portfolio &amp; CAS</span>
+          </button>
+          <button
+            type="button"
+            data-testid="nav-open-backtest"
+            onClick={() => (onOpenBacktest ? onOpenBacktest() : onJumpToSection('mf-etf-screener'))}
+            className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              activeView === 'backtest' ? 'text-white font-semibold' : 'hover:text-white'
+            }`}
+          >
+            <FlaskConical className="w-3.5 h-3.5 text-[#a78bfa]" />
+            <span>Backtester Lab</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onJumpToSection('global-exchanges-globe')}
-            className="hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="hidden xl:inline-block hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             Global Exchanges
           </button>

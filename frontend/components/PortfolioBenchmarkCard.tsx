@@ -28,6 +28,7 @@ import {
   FinanciaProChart,
   type CompareChartSeriesInput,
 } from './charts/FinanciaProChart.tsx';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface PortfolioBenchmarkCardProps {
   transactions: PortfolioTransaction[];
@@ -151,8 +152,8 @@ export const PortfolioBenchmarkCard: React.FC<PortfolioBenchmarkCardProps> = ({
     if (liveBenchSeries[selectedBench.symbol]) return;
 
     if (selectedBench.amfiCode) {
-      fetch(`/api/v1/nav/history/${encodeURIComponent(selectedBench.amfiCode)}`)
-        .then((res) => (res.ok ? res.json() : null))
+      apiFetch(`/api/v1/nav/history/${encodeURIComponent(selectedBench.amfiCode)}`)
+        .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
         .then((payload) => {
           if (cancelled || !payload) return;
           const adapted = adaptNavHistoryPayload(payload);
@@ -167,8 +168,8 @@ export const PortfolioBenchmarkCard: React.FC<PortfolioBenchmarkCardProps> = ({
           // Graceful deterministic fallback below
         });
     } else if (selectedBench.isGold) {
-      fetch('/api/gold/klines?interval=1d&limit=730')
-        .then((res) => (res.ok ? res.json() : null))
+      apiFetch('/api/gold/klines?interval=1d&limit=730')
+        .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
         .then((payload) => {
           if (cancelled || !payload) return;
           const adapted = adaptKlinesPayload(payload);

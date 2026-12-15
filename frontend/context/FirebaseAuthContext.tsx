@@ -18,8 +18,6 @@ import {
   clampString,
   db,
   googleAuthProvider,
-  handleFirestoreError,
-  OperationType,
 } from '../lib/firebase';
 import {
   BaseCurrency,
@@ -79,7 +77,6 @@ export function FirebaseAuthProvider({ children }: { children: React.ReactNode }
   // Attach user profile Firestore listener strictly when authenticated & ready
   useEffect(() => {
     if (!authReady || !user) return;
-    const profilePath = `users/${user.uid}`;
     const ref = doc(db, 'users', user.uid);
 
     let active = true;
@@ -123,7 +120,10 @@ export function FirebaseAuthProvider({ children }: { children: React.ReactNode }
         hydrateFromProfile(data);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, profilePath);
+        console.warn(
+          '[Financia Auth] Profile listener warning:',
+          error instanceof Error ? error.message : error
+        );
       }
     );
 
@@ -172,7 +172,6 @@ export function FirebaseAuthProvider({ children }: { children: React.ReactNode }
     ) => {
       if (!user || !user.emailVerified) return;
       const current = useWorkspaceStore.getState();
-      const profilePath = `users/${user.uid}`;
       const ref = doc(db, 'users', user.uid);
       const payload = {
         theme: overrides?.theme ?? current.theme,
@@ -194,7 +193,10 @@ export function FirebaseAuthProvider({ children }: { children: React.ReactNode }
             createdAt: serverTimestamp(),
           });
         } catch (setErr) {
-          handleFirestoreError(setErr ?? err, OperationType.WRITE, profilePath);
+          console.warn(
+            '[Financia Auth] Cloud preference sync skipped:',
+            setErr instanceof Error ? setErr.message : setErr ?? err
+          );
         }
       }
     },

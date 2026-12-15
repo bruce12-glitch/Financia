@@ -1,6 +1,6 @@
 import zlib from 'zlib';
 import { marketApiGateway } from '../services/apiGatewayCache.ts';
-import { FinanciaMutualFundDatabase, TerminalSchemeRecord } from './database.ts';
+import { FinanciaMutualFundDatabase, type TerminalSchemeRecord } from './database.ts';
 
 const MF_PORTFOLIO_HOLDINGS_URL = 'https://api.tigzig.com/downloads/mf_portfolio_holdings.csv';
 const MF_SCHEME_DETAILS_URL = 'https://api.tigzig.com/mf/v1/download/scheme_details_latest.csv.gz';

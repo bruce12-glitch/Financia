@@ -43,7 +43,9 @@ import { ScreenerRuleBuilder } from './ScreenerRuleBuilder';
 import { FullUniverseScreenerTable } from './FullUniverseScreenerTable';
 import { DataHealthBadge } from './DataHealthBadge';
 import {
+  apiFetch,
   fetchV1FundDossier,
+  isJsonResponse,
   searchV1Funds,
   type CatalogHygieneStatus,
   type ScreenerAstQueryResponse,
@@ -352,8 +354,8 @@ export const MutualFundEtfScreenerSection: React.FC<MutualFundEtfScreenerSection
   useEffect(() => {
     if (!activeFund.amfiCode) return;
     let cancelled = false;
-    fetch(`/api/mfnav/fund/${encodeURIComponent(activeFund.amfiCode)}`)
-      .then((res) => (res.ok ? res.json() : null))
+    apiFetch(`/api/mfnav/fund/${encodeURIComponent(activeFund.amfiCode)}`)
+      .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
       .then((payload) => {
         if (cancelled || !payload) return;
         const rawFund =

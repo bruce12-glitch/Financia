@@ -17,6 +17,7 @@ import {
   formatDirectPercent,
   TreasuryTenorPoint,
 } from './liveLandingEngine';
+import { apiFetch, isJsonResponse } from '../frontend/services/financiaApiClient';
 
 interface LiveMacroBullionSectionProps {
   onOpenWorkspace: (sectionId: string) => void;
@@ -55,13 +56,13 @@ export const LiveMacroBullionSection: React.FC<LiveMacroBullionSectionProps> = (
       setLoading(true);
       try {
         const [treasuryRes, goldRes] = await Promise.all([
-          fetch('/api/macro/treasury-rates', { signal: controller.signal }),
-          fetch('/api/gold/klines?symbol=PAXGUSDT&interval=1d&limit=30', {
+          apiFetch('/api/macro/treasury-rates', { signal: controller.signal }),
+          apiFetch('/api/gold/klines?symbol=PAXGUSDT&interval=1d&limit=30', {
             signal: controller.signal,
           }),
         ]);
 
-        if (treasuryRes.ok) {
+        if (treasuryRes.ok && isJsonResponse(treasuryRes)) {
           const tData = (await treasuryRes.json()) as TreasuryResponse;
           if (Array.isArray(tData.usTreasury?.tenors)) {
             setTreasuryTenors(tData.usTreasury.tenors);
@@ -70,7 +71,7 @@ export const LiveMacroBullionSection: React.FC<LiveMacroBullionSectionProps> = (
           if (tData.source) setTreasurySource(tData.source);
         }
 
-        if (goldRes.ok) {
+        if (goldRes.ok && isJsonResponse(goldRes)) {
           const gData = (await goldRes.json()) as GoldKlinesResponse;
           if (Array.isArray(gData.candles)) {
             setGoldCandles(gData.candles);

@@ -17,10 +17,12 @@ test('MOBILE_WORKSPACE_NAV_ITEMS exposes 5 core workspace destinations including
   assert.equal(terminal?.sectionId, 'live-terminal');
 });
 
-test('resolveActiveMobileNavTab prioritizes terminal view regardless of last frontend section', () => {
+test('resolveActiveMobileNavTab prioritizes terminal, portfolio, and backtest views regardless of last frontend section', () => {
   assert.equal(resolveActiveMobileNavTab('terminal', 'mf-etf-screener'), 'terminal');
   assert.equal(resolveActiveMobileNavTab('terminal', 'workspace-overview'), 'terminal');
   assert.equal(resolveActiveMobileNavTab('terminal', null), 'terminal');
+  assert.equal(resolveActiveMobileNavTab('portfolio', 'workspace-overview'), 'planner');
+  assert.equal(resolveActiveMobileNavTab('backtest', 'workspace-overview'), 'screener');
 });
 
 test('resolveActiveMobileNavTab maps frontend section IDs and sub-sections accurately', () => {

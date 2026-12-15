@@ -11,10 +11,17 @@ export interface NavDatabaseConfig {
   shouldSeedFromSql: boolean;
 }
 
+export interface NavSchemeCatalogLookup {
+  resolveSchemeCodeByIsinOrName?: (key: string) => number | null;
+  searchSchemeCodes?: (query: string, limit: number) => number[];
+}
+
 export interface NavDatabaseInitOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   sqlSeedPath?: string;
+  autoDiscoverMaster?: boolean;
+  schemeCatalogLookup?: NavSchemeCatalogLookup;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }
 
@@ -116,6 +123,7 @@ export function resolveNavDatabaseConfig(options: {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   sqlSeedPath?: string;
+  autoDiscoverMaster?: boolean;
 } = {}): NavDatabaseConfig {
   const env = options.env ?? process.env;
   const cwd = options.cwd ?? process.cwd();
@@ -131,6 +139,20 @@ export function resolveNavDatabaseConfig(options: {
   }
 
   const nodeEnv = String(env.NODE_ENV || 'development').trim().toLowerCase();
+  if (options.autoDiscoverMaster === true || nodeEnv === 'production') {
+    for (const rel of ['backend/data/amfi_nav_master.db', 'amfi_nav_master.db']) {
+      const masterPath = path.resolve(cwd, rel);
+      if (fs.existsSync(masterPath)) {
+        return {
+          mode: 'external',
+          dbPath: masterPath,
+          sqlSeedPath: null,
+          shouldSeedFromSql: false,
+        };
+      }
+    }
+  }
+
   const devDbPath = path.resolve(cwd, DEFAULT_DEV_DB_FILENAME);
 
   if (nodeEnv !== 'production') {
@@ -261,13 +283,19 @@ export function computeNavMetricsFromSeries(
   };
 }
 
+const LARGE_DB_ROW_THRESHOLD = 1_000_000;
+
 export class NavDatabaseService {
   private db: Database.Database | null = null;
   private readonly config: NavDatabaseConfig;
   private seededFromSql = false;
+  private cachedStatus: NavDatabaseStatus | null = null;
+  private largeDbFlag: boolean | null = null;
+  private schemeCatalogLookup: NavSchemeCatalogLookup | null = null;
 
   constructor(options: NavDatabaseInitOptions = {}) {
     const logger = options.logger ?? console;
+    this.schemeCatalogLookup = options.schemeCatalogLookup ?? null;
     this.config = resolveNavDatabaseConfig(options);
 
     if (this.config.mode === 'unconfigured' || !this.config.dbPath) {
@@ -343,6 +371,65 @@ export class NavDatabaseService {
     return row?.cnt ?? 0;
   }
 
+  public setSchemeCatalogLookup(lookup: NavSchemeCatalogLookup | null): void {
+    this.schemeCatalogLookup = lookup;
+  }
+
+  private isLargeDb(): boolean {
+    if (this.largeDbFlag !== null) return this.largeDbFlag;
+    if (!this.db || !this.hasNavMasterTable()) return false;
+    const row = this.db.prepare('SELECT MAX(rowid) AS maxRowId FROM nav_master').get() as
+      | { maxRowId: number | null }
+      | undefined;
+    this.largeDbFlag = (row?.maxRowId ?? 0) > LARGE_DB_ROW_THRESHOLD;
+    return this.largeDbFlag;
+  }
+
+  private hydrateSchemeSummariesByCodes(schemeCodes: number[]): NavMasterSchemeSummary[] {
+    if (!this.db || schemeCodes.length === 0) return [];
+    const latestStmt = this.db.prepare(
+      `SELECT scheme_code, scheme_name, isin, "source" AS source, date AS latest_date, nav AS latest_nav
+       FROM nav_master
+       WHERE scheme_code = ?
+       ORDER BY date DESC
+       LIMIT 1`
+    );
+    const aggStmt = this.db.prepare(
+      `SELECT MIN(date) AS earliest_date, COUNT(*) AS observation_count
+       FROM nav_master
+       WHERE scheme_code = ?`
+    );
+
+    const summaries: NavMasterSchemeSummary[] = [];
+    for (const code of schemeCodes) {
+      const latest = latestStmt.get(code) as
+        | {
+            scheme_code: number;
+            scheme_name: string;
+            isin: string | null;
+            source: string;
+            latest_date: string;
+            latest_nav: number;
+          }
+        | undefined;
+      if (!latest) continue;
+      const agg = aggStmt.get(code) as
+        | { earliest_date: string; observation_count: number }
+        | undefined;
+      summaries.push({
+        scheme_code: latest.scheme_code,
+        scheme_name: latest.scheme_name,
+        isin: latest.isin,
+        source: latest.source,
+        latest_date: latest.latest_date,
+        latest_nav: latest.latest_nav,
+        earliest_date: agg?.earliest_date ?? latest.latest_date,
+        observation_count: agg?.observation_count ?? 1,
+      });
+    }
+    return summaries;
+  }
+
   public isConnected(): boolean {
     return this.db !== null && this.hasNavMasterTable();
   }
@@ -360,6 +447,46 @@ export class NavDatabaseService {
         latestDate: null,
         sources: [],
       };
+    }
+
+    if (this.cachedStatus) {
+      return this.cachedStatus;
+    }
+
+    if (this.isLargeDb()) {
+      const rowInfo = this.db.prepare('SELECT MAX(rowid) AS maxRowId FROM nav_master').get() as
+        | { maxRowId: number | null }
+        | undefined;
+      const minDateRow = this.db
+        .prepare('SELECT date FROM nav_master ORDER BY date ASC LIMIT 1')
+        .get() as { date?: string } | undefined;
+      const maxDateRow = this.db
+        .prepare('SELECT date, "source" AS source FROM nav_master ORDER BY date DESC LIMIT 1')
+        .get() as { date?: string; source?: string } | undefined;
+      const firstSourceRow = this.db
+        .prepare('SELECT "source" AS source FROM nav_master WHERE rowid = 1')
+        .get() as { source?: string } | undefined;
+      const sources = Array.from(
+        new Set(
+          [firstSourceRow?.source, maxDateRow?.source].filter(
+            (s): s is string => typeof s === 'string' && s.length > 0
+          )
+        )
+      ).sort();
+
+      // shortcut: omit COUNT(DISTINCT scheme_code) & full-table SELECT DISTINCT source on >1M rows to keep health <500ms
+      this.cachedStatus = {
+        connected: true,
+        mode: this.config.mode,
+        dbPath: this.config.dbPath,
+        seededFromSql: this.seededFromSql,
+        totalRows: rowInfo?.maxRowId ?? 0,
+        distinctSchemes: 0,
+        earliestDate: minDateRow?.date ?? null,
+        latestDate: maxDateRow?.date ?? null,
+        sources,
+      };
+      return this.cachedStatus;
     }
 
     const stats = this.db
@@ -382,7 +509,7 @@ export class NavDatabaseService {
       .prepare('SELECT DISTINCT "source" AS source FROM nav_master WHERE "source" IS NOT NULL ORDER BY "source"')
       .all() as Array<{ source: string }>;
 
-    return {
+    this.cachedStatus = {
       connected: true,
       mode: this.config.mode,
       dbPath: this.config.dbPath,
@@ -393,6 +520,7 @@ export class NavDatabaseService {
       latestDate: stats?.latestDate ?? null,
       sources: sourceRows.map((r) => r.source),
     };
+    return this.cachedStatus;
   }
 
   public listSchemes(limit = 50, offset = 0): NavMasterSchemeSummary[] {
@@ -400,36 +528,16 @@ export class NavDatabaseService {
     const safeLimit = Number.isFinite(limit) ? Math.min(250, Math.max(1, Math.floor(limit))) : 50;
     const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
 
-    const rows = this.db
+    const codeRows = this.db
       .prepare(
-        `WITH agg AS (
-           SELECT
-             scheme_code,
-             MIN(date) AS earliest_date,
-             MAX(date) AS latest_date,
-             COUNT(*) AS observation_count
-           FROM nav_master
-           GROUP BY scheme_code
-         )
-         SELECT
-           n.scheme_code,
-           n.scheme_name,
-           n.isin,
-           n."source" AS source,
-           a.latest_date,
-           n.nav AS latest_nav,
-           a.earliest_date,
-           a.observation_count
-         FROM agg a
-         JOIN nav_master n
-           ON n.scheme_code = a.scheme_code AND n.date = a.latest_date
-         GROUP BY n.scheme_code
-         ORDER BY n.scheme_code ASC
+        `SELECT DISTINCT scheme_code
+         FROM nav_master
+         ORDER BY scheme_code ASC
          LIMIT ? OFFSET ?`
       )
-      .all(safeLimit, safeOffset) as NavMasterSchemeSummary[];
+      .all(safeLimit, safeOffset) as Array<{ scheme_code: number }>;
 
-    return rows;
+    return this.hydrateSchemeSummariesByCodes(codeRows.map((r) => r.scheme_code));
   }
 
   public searchSchemes(query: string, limit = 25): NavMasterSchemeSummary[] {
@@ -440,6 +548,18 @@ export class NavDatabaseService {
     }
 
     const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 25;
+
+    if (this.isLargeDb()) {
+      if (/^\d+$/.test(trimmed)) {
+        return this.hydrateSchemeSummariesByCodes([Number(trimmed)]);
+      }
+      const mappedCodes = this.schemeCatalogLookup?.searchSchemeCodes?.(trimmed, safeLimit) ?? [];
+      if (mappedCodes.length > 0) {
+        return this.hydrateSchemeSummariesByCodes(mappedCodes.slice(0, safeLimit));
+      }
+      return [];
+    }
+
     const escaped = trimmed.toLowerCase().replace(/[\\%_]/g, (ch) => `\\${ch}`);
     const likePattern = `%${escaped}%`;
     const numericCode = /^\d+$/.test(trimmed) ? Number(trimmed) : -1;
@@ -497,6 +617,18 @@ export class NavDatabaseService {
         .prepare('SELECT scheme_code FROM nav_master WHERE scheme_code = ? LIMIT 1')
         .get(code) as { scheme_code?: number } | undefined;
       return exists?.scheme_code ?? null;
+    }
+
+    const mappedCode = this.schemeCatalogLookup?.resolveSchemeCodeByIsinOrName?.(key) ?? null;
+    if (mappedCode !== null) {
+      const exists = this.db
+        .prepare('SELECT scheme_code FROM nav_master WHERE scheme_code = ? LIMIT 1')
+        .get(mappedCode) as { scheme_code?: number } | undefined;
+      if (exists?.scheme_code !== undefined) return exists.scheme_code;
+    }
+
+    if (this.isLargeDb()) {
+      return null;
     }
 
     const byIsin = this.db
@@ -616,6 +748,8 @@ export class NavDatabaseService {
       this.db.close();
       this.db = null;
     }
+    this.cachedStatus = null;
+    this.largeDbFlag = null;
   }
 }
 

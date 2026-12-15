@@ -1,6 +1,6 @@
-import { ScreenerFundRecord } from './screenerEngine';
-import { EXTENDED_FUND_INTELLIGENCE } from './extendedScreenerFunds';
-import type { PillarSector, StockQuote } from '../types/financia';
+import { type ScreenerFundRecord } from './screenerEngine.ts';
+import { EXTENDED_FUND_INTELLIGENCE } from './extendedScreenerFunds.ts';
+import type { PillarSector, StockQuote } from '../types/financia.ts';
 
 export interface FundManagerProfile {
   leadManager: string;

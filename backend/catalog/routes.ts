@@ -10,7 +10,7 @@ import { securityAuditLog } from '../services/auditLogService.ts';
 import type { PersistenceStore } from '../services/persistenceService.ts';
 import { FinanciaMutualFundDatabase } from './database.ts';
 import { FinnhubService } from './finnhubService.ts';
-import { AmfiSyncAudit, DatasetSyncService } from './syncService.ts';
+import { type AmfiSyncAudit, DatasetSyncService } from './syncService.ts';
 
 export const SQL_INSPECTOR_MAX_ROWS = 200;
 const SQL_INSPECTOR_MAX_LENGTH = 2000;

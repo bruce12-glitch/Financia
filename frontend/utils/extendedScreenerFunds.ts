@@ -1,5 +1,5 @@
-import type { ScreenerFundRecord } from './screenerEngine';
-import type { FundIntelligenceProfile } from './fundIntelligenceEngine';
+import type { ScreenerFundRecord } from './screenerEngine.ts';
+import type { FundIntelligenceProfile } from './fundIntelligenceEngine.ts';
 
 function buildRegions(
   primary: 'Asia' | 'North America',

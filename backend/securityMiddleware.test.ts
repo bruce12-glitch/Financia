@@ -4,7 +4,9 @@ import express from 'express';
 import http from 'http';
 import {
   anonymizeClientIp,
+  applyCorsHeaders,
   applySecurityHeaders,
+  buildContentSecurityPolicy,
   createRateLimiter,
   verifyMutationOrigin,
 } from './middleware/securityMiddleware.ts';
@@ -96,6 +98,68 @@ test('verifyMutationOrigin blocks cross-origin cookie-authenticated POST and all
   }
 });
 
+test('applyCorsHeaders & verifyMutationOrigin allow ALLOWED_CORS_ORIGINS and dev origins while blocking untrusted origins', async () => {
+  const prevAllowed = process.env.ALLOWED_CORS_ORIGINS;
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.ALLOWED_CORS_ORIGINS = 'https://financia.github.io, https://app.example.com';
+  process.env.NODE_ENV = 'development';
+
+  const app = express();
+  app.use('/api', applyCorsHeaders);
+  app.use(express.json());
+  app.use('/api', verifyMutationOrigin);
+  app.post('/api/mutate', (_req, res) => res.json({ ok: true }));
+
+  const { server, baseUrl } = await startTestApp(app);
+  try {
+    const preflightAllowed = await fetch(`${baseUrl}/api/mutate`, {
+      method: 'OPTIONS',
+      headers: { origin: 'https://financia.github.io' },
+    });
+    assert.equal(preflightAllowed.status, 204);
+    assert.equal(preflightAllowed.headers.get('access-control-allow-origin'), 'https://financia.github.io');
+    assert.equal(preflightAllowed.headers.get('access-control-allow-credentials'), 'true');
+    assert.equal(preflightAllowed.headers.get('vary'), 'Origin');
+
+    const preflightDev = await fetch(`${baseUrl}/api/mutate`, {
+      method: 'OPTIONS',
+      headers: { origin: 'http://localhost:5173' },
+    });
+    assert.equal(preflightDev.status, 204);
+    assert.equal(preflightDev.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+
+    const preflightEvil = await fetch(`${baseUrl}/api/mutate`, {
+      method: 'OPTIONS',
+      headers: { origin: 'https://evil.example.com' },
+    });
+    assert.equal(preflightEvil.status, 204);
+    assert.equal(preflightEvil.headers.get('access-control-allow-origin'), null);
+
+    const allowedCookiePost = await fetch(`${baseUrl}/api/mutate`, {
+      method: 'POST',
+      headers: {
+        cookie: 'financia_session=abc',
+        origin: 'https://financia.github.io',
+      },
+    });
+    assert.equal(allowedCookiePost.status, 200);
+
+    const missingOriginPost = await fetch(`${baseUrl}/api/mutate`, {
+      method: 'POST',
+      headers: {
+        cookie: 'financia_session=abc',
+      },
+    });
+    assert.equal(missingOriginPost.status, 403);
+  } finally {
+    if (prevAllowed === undefined) delete process.env.ALLOWED_CORS_ORIGINS;
+    else process.env.ALLOWED_CORS_ORIGINS = prevAllowed;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test('screenerRoutes validates inputs and returns server-computed multi-fund comparison matrix', async () => {
   const app = express();
   app.use(express.json());
@@ -125,4 +189,21 @@ test('screenerRoutes validates inputs and returns server-computed multi-fund com
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('buildContentSecurityPolicy keeps strict connect-src in production and allows local loopback in dev', () => {
+  const prodCsp = buildContentSecurityPolicy({ NODE_ENV: 'production' });
+  assert.ok(prodCsp.includes("connect-src 'self' https: wss:;"));
+  assert.ok(!prodCsp.includes('ws://127.0.0.1:*'));
+  assert.ok(!prodCsp.includes('http://127.0.0.1:*'));
+
+  const devCsp = buildContentSecurityPolicy({ NODE_ENV: 'development' });
+  assert.ok(devCsp.includes('ws://127.0.0.1:*'));
+  assert.ok(devCsp.includes('http://127.0.0.1:*'));
+
+  const customApiCsp = buildContentSecurityPolicy({
+    NODE_ENV: 'production',
+    VITE_FINANCIA_DB_API_URL: 'http://127.0.0.1:8000/api',
+  });
+  assert.ok(customApiCsp.includes("connect-src 'self' https: wss: http://127.0.0.1:8000;"));
 });

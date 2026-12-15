@@ -1,13 +1,13 @@
 import crypto from 'crypto';
 import type express from 'express';
 import {
-  AuthUser,
+  type AuthUser,
   deriveDisplayNameAndInitials,
 } from '../../frontend/utils/authEngine.ts';
 import {
   financiaStore,
-  PersistenceStore,
-  StoredAccountRecord,
+  type PersistenceStore,
+  type StoredAccountRecord,
 } from './persistenceService.ts';
 
 export type { StoredAccountRecord };

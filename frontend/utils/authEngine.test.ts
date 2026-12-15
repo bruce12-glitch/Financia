@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearAuthSession,
   deriveDisplayNameAndInitials,
   evaluatePasswordStrength,
   isValidEmail,
   normalizeEmail,
+  persistAuthSession,
   validateAuthCredentials,
-} from './authEngine';
+} from './authEngine.ts';
 
 test('normalizeEmail and isValidEmail validate cleanly', () => {
   assert.equal(normalizeEmail('  Trader@Financia.IO  '), 'trader@financia.io');
@@ -55,4 +57,53 @@ test('validateAuthCredentials enforces email format and minimum password length'
   });
   assert.equal(valid.valid, true);
   assert.deepEqual(valid.fieldErrors, {});
+});
+
+test('persistAuthSession and clearAuthSession dispatch financia-auth-change in browser environments', () => {
+  const originalWindow = globalThis.window;
+  const dispatched: string[] = [];
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+      dispatchEvent: (ev: Event) => {
+        dispatched.push(ev.type);
+        return true;
+      },
+    },
+  });
+
+  try {
+    persistAuthSession({
+      token: 'tok_123',
+      user: {
+        id: 'u1',
+        name: 'Demo User',
+        email: 'demo@financia.io',
+        provider: 'email',
+        initials: 'DU',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    });
+    clearAuthSession();
+    assert.deepEqual(dispatched, ['financia-auth-change', 'financia-auth-change']);
+  } finally {
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originalWindow,
+      });
+    }
+  }
 });

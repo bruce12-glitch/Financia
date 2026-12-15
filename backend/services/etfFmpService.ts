@@ -1,10 +1,10 @@
 import { INITIAL_STOCKS } from '../../frontend/data/marketData.ts';
-import { StockQuote } from '../../frontend/types/financia.ts';
+import { type StockQuote } from '../../frontend/types/financia.ts';
 import { synthesizeCustomTickerReport } from '../../frontend/utils/stockEngine.ts';
 import {
-  ApiNinjasEtfDetailPayload,
-  FmpHistoricalRow,
-  FmpQuoteRow,
+  type ApiNinjasEtfDetailPayload,
+  type FmpHistoricalRow,
+  type FmpQuoteRow,
   parseApiNinjasEtfDetail,
   parseFmpQuoteAndHistory,
   parseFmpTreasuryRates,
@@ -67,7 +67,7 @@ const fmpQuoteCache = new Map<string, { fetchedAt: number; quote: StockQuote }>(
 
 export async function fetchApiNinjasEtfDetail(
   tickerOrIsin: string
-): Promise<{ source: string; payload: ApiNinjasEtfDetailPayload }> {
+): Promise<{ source: string; isFallback?: boolean; payload: ApiNinjasEtfDetailPayload }> {
   const key = tickerOrIsin.trim().toUpperCase();
   const apiKey = process.env.API_NINJAS_KEY;
   if (apiKey) {
@@ -96,7 +96,8 @@ export async function fetchApiNinjasEtfDetail(
 
   const known = CURATED_ETF_CATALOG.find((e) => e.symbol === key);
   return {
-    source: 'financia-curated-etf',
+    source: known ? 'financia-baseline-reference' : 'unconfigured-baseline',
+    isFallback: true,
     payload: known
       ? {
           symbol: known.symbol,
@@ -124,6 +125,7 @@ export async function fetchApiNinjasEtfQuote(
 
 export async function fetchApiNinjasEtfList(offset = 0): Promise<{
   source: string;
+  isFallback?: boolean;
   offset: number;
   tickers: string[];
 }> {
@@ -143,7 +145,8 @@ export async function fetchApiNinjasEtfList(offset = 0): Promise<{
     }
   }
   return {
-    source: 'financia-curated-etf',
+    source: 'financia-baseline-reference',
+    isFallback: true,
     offset: safeOffset,
     tickers: CURATED_ETF_CATALOG.map((e) => e.symbol),
   };
@@ -158,7 +161,7 @@ export async function searchApiNinjasEtfs(params: {
   holdings?: string;
   country?: string;
   offset?: number;
-}): Promise<{ source: string; results: unknown[] }> {
+}): Promise<{ source: string; isFallback?: boolean; results: unknown[] }> {
   const apiKey = process.env.API_NINJAS_KEY;
   const qs = new URLSearchParams();
   if (params.name) qs.set('name', params.name);
@@ -202,16 +205,16 @@ export async function searchApiNinjasEtfs(params: {
     return true;
   });
 
-  return { source: 'financia-curated-etf', results: filtered };
+  return { source: 'financia-baseline-reference', isFallback: true, results: filtered };
 }
 
 export async function fetchFmpEndpoint(
   endpointPath: string,
   extraQuery: Record<string, string | number | undefined> = {}
-): Promise<{ source: string; data: unknown }> {
+): Promise<{ source: string; isFallback?: boolean; data: unknown }> {
   const apiKey = process.env.FMP_API_KEY;
   if (!apiKey) {
-    return { source: 'fmp-key-missing', data: null };
+    return { source: 'unconfigured-baseline', isFallback: true, data: null };
   }
 
   const qs = new URLSearchParams();
@@ -235,7 +238,7 @@ export async function fetchFmpEndpoint(
   } catch {
     // Fallback cleanly
   }
-  return { source: 'financia-fallback', data: null };
+  return { source: 'unconfigured-baseline', isFallback: true, data: null };
 }
 
 export async function fetchFmpQuote(
@@ -272,6 +275,7 @@ export async function fetchFmpQuote(
 
 export async function fetchTreasuryYieldCurve(): Promise<{
   source: string;
+  isFallback: boolean;
   usTreasury: { asOfDate: string; tenors: Array<{ label: string; yieldPct: number }> };
   indiaGsecBenchmark: Array<{ label: string; yieldPct: number }>;
 }> {
@@ -289,7 +293,8 @@ export async function fetchTreasuryYieldCurve(): Promise<{
   };
 
   return {
-    source: parsed ? 'fmp-stable-live' : 'financia-sovereign-curve',
+    source: parsed ? 'fmp-stable-live' : 'financia-baseline-reference',
+    isFallback: !parsed,
     usTreasury,
     indiaGsecBenchmark: [
       { label: '91D T-Bill', yieldPct: 6.42 },
@@ -305,6 +310,7 @@ export async function fetchCombinedEtfDossier(symbol: string): Promise<{
   symbol: string;
   ninjasSource: string;
   fmpSource: string;
+  isFallback: boolean;
   summary: StockQuote;
   ninjasDetail: ApiNinjasEtfDetailPayload;
   fmpInfo: unknown;
@@ -329,6 +335,7 @@ export async function fetchCombinedEtfDossier(symbol: string): Promise<{
     symbol: clean,
     ninjasSource: ninjas.source,
     fmpSource: infoRes.source,
+    isFallback: ninjas.source !== 'api-ninjas-etf-live' && infoRes.source !== 'fmp-stable-live',
     summary: enrichedSummary,
     ninjasDetail: ninjas.payload,
     fmpInfo: infoRes.data,

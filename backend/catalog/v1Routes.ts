@@ -26,7 +26,7 @@ import {
   computeTrailingReturns,
   fetchLiveNavHistory,
 } from '../services/terminalAnalyticsService.ts';
-import { FinanciaMutualFundDatabase, TerminalSchemeRecord } from './database.ts';
+import { FinanciaMutualFundDatabase, type TerminalSchemeRecord } from './database.ts';
 
 export interface UniformFundHolding {
   rank: number;

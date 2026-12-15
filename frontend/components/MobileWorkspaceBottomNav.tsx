@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   Briefcase,
+  FlaskConical,
   Globe2,
   LayoutGrid,
   LineChart,
@@ -12,16 +13,19 @@ import {
   MobileNavDestinationId,
   SCROLL_SPY_SECTION_IDS,
   SectionRectMetric,
+  WorkspaceViewId,
   resolveActiveMobileNavTab,
   resolveScrollSpySection,
 } from '../utils/mobileNavEngine';
 
 interface MobileWorkspaceBottomNavProps {
-  activeView: 'frontend' | 'terminal';
+  activeView: WorkspaceViewId;
   activeSectionHint?: string | null;
   onOpenFrontend: () => void;
   onJumpToSection: (sectionId: string) => void;
   onOpenTerminal: () => void;
+  onOpenPortfolio?: () => void;
+  onOpenBacktest?: () => void;
 }
 
 const DESTINATION_ICONS: Record<
@@ -41,6 +45,8 @@ export const MobileWorkspaceBottomNav: React.FC<MobileWorkspaceBottomNavProps> =
   onOpenFrontend,
   onJumpToSection,
   onOpenTerminal,
+  onOpenPortfolio,
+  onOpenBacktest,
 }) => {
   const [observedSectionId, setObservedSectionId] = useState<string>(
     activeSectionHint || 'workspace-overview'
@@ -170,6 +176,50 @@ export const MobileWorkspaceBottomNav: React.FC<MobileWorkspaceBottomNavProps> =
             );
           })}
         </div>
+        {onOpenPortfolio && (
+          <button
+            type="button"
+            data-testid="mobile-nav-portfolio"
+            aria-label="Open Portfolio & CAS Tracker"
+            aria-current={activeView === 'portfolio' ? 'page' : undefined}
+            onClick={() => {
+              manualLockUntilRef.current = Date.now() + 800;
+              onOpenPortfolio();
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] h-full px-1.5 border-l border-slate-200/80 dark:border-white/[0.08] transition-colors active:scale-[0.96] cursor-pointer shrink-0 ${
+              activeView === 'portfolio'
+                ? 'text-[#2563eb] dark:text-[#38bdf8]'
+                : 'text-slate-500 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Briefcase aria-hidden={true} className="w-[17px] h-[17px] shrink-0 stroke-[1.9]" />
+            <span className="text-[10px] leading-none tracking-tight whitespace-nowrap font-medium">
+              Portfolio
+            </span>
+          </button>
+        )}
+        {onOpenBacktest && (
+          <button
+            type="button"
+            data-testid="mobile-nav-backtest"
+            aria-label="Open Backtester Lab"
+            aria-current={activeView === 'backtest' ? 'page' : undefined}
+            onClick={() => {
+              manualLockUntilRef.current = Date.now() + 800;
+              onOpenBacktest();
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] h-full px-1.5 border-l border-slate-200/80 dark:border-white/[0.08] transition-colors active:scale-[0.96] cursor-pointer shrink-0 ${
+              activeView === 'backtest'
+                ? 'text-[#2563eb] dark:text-[#38bdf8]'
+                : 'text-slate-500 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <FlaskConical aria-hidden={true} className="w-[17px] h-[17px] shrink-0 stroke-[1.9]" />
+            <span className="text-[10px] leading-none tracking-tight whitespace-nowrap font-medium">
+              Backtest
+            </span>
+          </button>
+        )}
         <button
           type="button"
           data-testid="mobile-nav-exchanges"

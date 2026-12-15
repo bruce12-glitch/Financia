@@ -29,6 +29,7 @@ import { getFundIntelligence } from '../utils/fundIntelligenceEngine';
 import { AlertTargetAsset, SetAlertModal } from './SetAlertModal';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { AuthPageModal } from '../../landing/AuthPageModal';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface GlobalModalsProps {
   searchOpen?: boolean;
@@ -130,8 +131,8 @@ export const GlobalModals: React.FC<GlobalModalsProps> = ({
     let cancelled = false;
     setAmfiLoading(true);
     const timer = window.setTimeout(() => {
-      fetch(`/api/mf/search?q=${encodeURIComponent(trimmed)}`)
-        .then((res) => (res.ok ? res.json() : null))
+      apiFetch(`/api/mf/search?q=${encodeURIComponent(trimmed)}`)
+        .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
         .then((data: { results?: Array<{ schemeCode: number; schemeName: string }> } | null) => {
           if (cancelled) return;
           setAmfiResults((data?.results || []).slice(0, 6));

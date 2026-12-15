@@ -31,6 +31,7 @@ import {
   InstrumentAnalysisChart,
   SubOscillatorMode,
 } from './InstrumentAnalysisChart';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface InstrumentAnalysisSectionProps {
   selectedSymbol?: string | null;
@@ -113,8 +114,8 @@ export const InstrumentAnalysisSection: React.FC<InstrumentAnalysisSectionProps>
 
     // Attempt live AMFI / SIF lookup if numeric scheme code
     if (/^\d{1,8}$/.test(upper)) {
-      fetch(`/api/nav-master/fund/${encodeURIComponent(upper)}`)
-        .then((res) => (res.ok ? res.json() : null))
+      apiFetch(`/api/nav-master/fund/${encodeURIComponent(upper)}`)
+        .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
         .then((data) => {
           const p = data?.payload;
           if (!p) return;
@@ -146,8 +147,8 @@ export const InstrumentAnalysisSection: React.FC<InstrumentAnalysisSectionProps>
       return;
     }
     let cancelled = false;
-    fetch(`/api/nav-master/nav/${encodeURIComponent(activeInstrument.amfiCode)}?page_size=260`)
-      .then((res) => (res.ok ? res.json() : null))
+    apiFetch(`/api/nav-master/nav/${encodeURIComponent(activeInstrument.amfiCode)}?page_size=260`)
+      .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
         const rows =
@@ -192,8 +193,8 @@ export const InstrumentAnalysisSection: React.FC<InstrumentAnalysisSectionProps>
     }
     const timer = window.setTimeout(() => {
       setSearchingAmfi(true);
-      fetch(`/api/nav-master/search?q=${encodeURIComponent(q)}&limit=10`)
-        .then((res) => (res.ok ? res.json() : null))
+      apiFetch(`/api/nav-master/search?q=${encodeURIComponent(q)}&limit=10`)
+        .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
         .then((data) => {
           if (data && Array.isArray(data.results)) {
             setAmfiResults(data.results);

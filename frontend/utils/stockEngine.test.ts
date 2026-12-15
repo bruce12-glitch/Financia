@@ -121,6 +121,9 @@ test('synthesizeCustomTickerReport classifies Mutual Funds, Gold, Debt Funds & E
 
   const yearly = getSeriesForTimeframe(fund.report.financial_charts.stock_price_4m, '1Y');
   assert.equal(yearly.length, 18);
+
+  assert.equal(fund.dataSource, 'Offline Classification Placeholder');
+  assert.match(fund.report.verdict.summary, /Offline Classification Placeholder/i);
 });
 
 test('buildThirtyDayPerformanceSeries generates 30 anchored chronological points and valid summary', () => {

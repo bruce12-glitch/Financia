@@ -10,7 +10,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  apiFetch,
   fetchPortfolioXray,
+  isJsonResponse,
   type V1PortfolioXrayPosition,
   type V1PortfolioXrayResponse,
 } from '../services/financiaApiClient';
@@ -94,11 +96,10 @@ export const PortfolioXrayPanel: React.FC<PortfolioXrayPanelProps> = ({
       const session = loadStoredAuthSession();
       if (!session?.token) return;
       try {
-        const res = await fetch('/api/portfolio-ledger', {
+        const res = await apiFetch('/api/portfolio-ledger', {
           headers: { Authorization: `Bearer ${session.token}` },
-          credentials: 'same-origin',
         });
-        if (!res.ok || isCancelled?.()) return;
+        if (!res.ok || !isJsonResponse(res) || isCancelled?.()) return;
         const payload = (await res.json()) as { transactions?: PortfolioTransaction[] } | null;
         if (!payload?.transactions || payload.transactions.length === 0 || isCancelled?.()) return;
 

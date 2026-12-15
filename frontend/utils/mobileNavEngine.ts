@@ -78,12 +78,20 @@ const SECTION_TO_TAB_MAP: Record<string, MobileNavDestinationId> = {
  * Resolves which mobile bottom-bar tab should appear active given the current
  * top-level workspace view and the currently active or visible frontend section.
  */
+export type WorkspaceViewId = 'frontend' | 'terminal' | 'portfolio' | 'backtest';
+
 export function resolveActiveMobileNavTab(
-  activeView: 'frontend' | 'terminal',
+  activeView: WorkspaceViewId,
   activeSectionId?: string | null
 ): MobileNavDestinationId {
   if (activeView === 'terminal') {
     return 'terminal';
+  }
+  if (activeView === 'portfolio') {
+    return 'planner';
+  }
+  if (activeView === 'backtest') {
+    return 'screener';
   }
   if (!activeSectionId) {
     return 'workspace';

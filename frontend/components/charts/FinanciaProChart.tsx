@@ -43,6 +43,7 @@ import {
   type ChartScaleModeKey,
   type ChartSeriesType,
 } from '../../utils/chartLayoutEngine.ts';
+import { apiFetch, isJsonResponse } from '../../services/financiaApiClient';
 import {
   computeBarAndDaySpan,
   DeltaMeasurePlugin,
@@ -384,11 +385,10 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`/api/chart-layouts?symbol=${encodeURIComponent(symbol)}`, {
+        const res = await apiFetch(`/api/chart-layouts?symbol=${encodeURIComponent(symbol)}`, {
           headers: { Authorization: `Bearer ${session.token}` },
-          credentials: 'same-origin',
         });
-        if (!res.ok || cancelled) return;
+        if (!res.ok || !isJsonResponse(res) || cancelled) return;
         const payload = (await res.json()) as { layouts?: ChartLayoutRecord[] };
         const saved = payload.layouts?.[0];
         if (!saved || cancelled) return;
@@ -1502,13 +1502,12 @@ export const FinanciaProChart: React.FC<FinanciaProChartProps> = ({
     setSaveStatus('saving');
     setSaveMessage(null);
     try {
-      const res = await fetch('/api/chart-layouts', {
+      const res = await apiFetch('/api/chart-layouts', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.token}`,
         },
-        credentials: 'same-origin',
         body: JSON.stringify(validation.sanitized),
       });
       if (!res.ok) {

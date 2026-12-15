@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import crypto from 'crypto';
 import {
-  PriceAlert,
+  type PriceAlert,
   validatePriceAlertInput,
 } from '../../frontend/utils/alertEngine.ts';
 import { normalizeAlertPriority } from '../../frontend/utils/alertSoundEngine.ts';
@@ -17,8 +17,8 @@ import {
   evaluatePortfolioLedger,
   parsePortfolioCsv,
   PORTFOLIO_LEDGER_LIMITS,
-  PortfolioTransaction,
-  PortfolioTransactionInput,
+  type PortfolioTransaction,
+  type PortfolioTransactionInput,
   validatePortfolioTransactionInput,
 } from '../../frontend/utils/portfolioLedgerEngine.ts';
 import { getAuthenticatedUser } from '../services/authService.ts';
@@ -26,8 +26,8 @@ import { securityAuditLog } from '../services/auditLogService.ts';
 import { extractClientIp } from '../middleware/securityMiddleware.ts';
 import {
   financiaStore,
-  PersistenceStore,
-  ResearchInquiry,
+  type PersistenceStore,
+  type ResearchInquiry,
 } from '../services/persistenceService.ts';
 
 export function createWorkspaceRouter(store: PersistenceStore = financiaStore): Router {

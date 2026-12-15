@@ -44,6 +44,16 @@ const AccountSecurityModal = lazy(() =>
 const CommandSearchModal = lazy(() =>
   import('./components/CommandSearchModal').then((m) => ({ default: m.CommandSearchModal }))
 );
+const PortfolioTrackerPage = lazy(() =>
+  import('./features/portfolio/PortfolioTrackerPage').then((m) => ({
+    default: m.PortfolioTrackerPage,
+  }))
+);
+const BacktesterLabPage = lazy(() =>
+  import('./features/backtester/BacktesterLabPage').then((m) => ({
+    default: m.BacktesterLabPage,
+  }))
+);
 
 function SectionChunkFallback({ label }: { label: string }) {
   return (
@@ -92,6 +102,35 @@ import {
 } from './utils/fundIntelligenceEngine';
 import { StockQuote } from './types/financia';
 import { CommunityIdeaItem, MarketSymbolRow, WireNewsItem } from './types/markets';
+import { apiFetch, isJsonResponse } from './services/financiaApiClient';
+import { stripBasePath, withBasePath } from './utils/routeHelper';
+
+type AppActiveView = 'landing' | 'frontend' | 'terminal' | 'portfolio' | 'backtest';
+
+function resolveRouteTarget(pathname: string): {
+  isAppRoute: boolean;
+  view: Exclude<AppActiveView, 'landing'>;
+  sectionId: string | null;
+  routePath: string;
+} {
+  const appPath = stripBasePath(pathname);
+  if (appPath.startsWith('/terminal')) {
+    return { isAppRoute: true, view: 'terminal', sectionId: 'live-terminal', routePath: '/terminal' };
+  }
+  if (appPath.startsWith('/portfolio')) {
+    return { isAppRoute: true, view: 'portfolio', sectionId: 'portfolio', routePath: '/portfolio' };
+  }
+  if (appPath.startsWith('/backtest')) {
+    return { isAppRoute: true, view: 'backtest', sectionId: 'backtest', routePath: '/backtest' };
+  }
+  if (appPath.startsWith('/screener')) {
+    return { isAppRoute: true, view: 'frontend', sectionId: 'mf-etf-screener', routePath: '/screener' };
+  }
+  if (appPath.startsWith('/frontend') || appPath.startsWith('/workspace')) {
+    return { isAppRoute: true, view: 'frontend', sectionId: 'workspace-overview', routePath: '/frontend' };
+  }
+  return { isAppRoute: false, view: 'frontend', sectionId: null, routePath: '/' };
+}
 
 function buildInitialUniverseStocks(): StockQuote[] {
   const byTicker = new Map<string, StockQuote>();
@@ -134,12 +173,13 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
   const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadStoredAuthSession());
-  const [activeView, setActiveView] = useState<'landing' | 'frontend' | 'terminal'>(() => {
+  const [activeView, setActiveView] = useState<AppActiveView>(() => {
     const stored = loadStoredAuthSession();
     if (!stored) return 'landing';
     if (typeof window !== 'undefined') {
       if (window.location.search.includes('view=landing')) return 'landing';
-      if (window.location.pathname.startsWith('/terminal')) return 'terminal';
+      const target = resolveRouteTarget(window.location.pathname);
+      if (target.isAppRoute) return target.view;
     }
     return 'frontend';
   });
@@ -153,11 +193,7 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const p = params.get('auth');
       if (p === 'signup' || p === 'login') return true;
-      if (
-        (window.location.pathname.startsWith('/frontend') ||
-          window.location.pathname.startsWith('/terminal')) &&
-        !loadStoredAuthSession()
-      ) {
+      if (resolveRouteTarget(window.location.pathname).isAppRoute && !loadStoredAuthSession()) {
         return true;
       }
     }
@@ -167,11 +203,7 @@ export default function App() {
     if (typeof window !== 'undefined') {
       const p = new URLSearchParams(window.location.search).get('auth');
       if (p === 'login') return 'login';
-      if (
-        (window.location.pathname.startsWith('/frontend') ||
-          window.location.pathname.startsWith('/terminal')) &&
-        !loadStoredAuthSession()
-      ) {
+      if (resolveRouteTarget(window.location.pathname).isAppRoute && !loadStoredAuthSession()) {
         return 'login';
       }
     }
@@ -182,9 +214,7 @@ export default function App() {
   const deletedTempAlertIdsRef = useRef<Set<string>>(new Set());
   const pendingToggleTempIdsRef = useRef<Map<string, boolean>>(new Map());
   const pendingSectionRef = useRef<string | null>(
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/terminal')
-      ? 'live-terminal'
-      : null
+    typeof window !== 'undefined' ? resolveRouteTarget(window.location.pathname).sectionId : null
   );
 
   useEffect(() => {
@@ -222,11 +252,11 @@ export default function App() {
   const syncWorkspaceFromServer = useCallback(async (token: string) => {
     try {
       const [alertsRes, watchlistRes] = await Promise.all([
-        fetch('/api/alerts', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/watchlist', { headers: { Authorization: `Bearer ${token}` } }),
+        apiFetch('/api/alerts', { headers: { Authorization: `Bearer ${token}` } }),
+        apiFetch('/api/watchlist', { headers: { Authorization: `Bearer ${token}` } }),
       ]);
 
-      if (alertsRes.ok) {
+      if (alertsRes.ok && isJsonResponse(alertsRes)) {
         const payload = (await alertsRes.json()) as { alerts?: PriceAlert[] };
         if (Array.isArray(payload.alerts)) {
           setAlerts(payload.alerts);
@@ -234,7 +264,7 @@ export default function App() {
         }
       }
 
-      if (watchlistRes.ok) {
+      if (watchlistRes.ok && isJsonResponse(watchlistRes)) {
         const wlPayload = (await watchlistRes.json()) as {
           watchlist?: {
             primaryTicker?: string;
@@ -256,34 +286,43 @@ export default function App() {
     }
   }, []);
 
-  // Sync URL with authenticated workspace view (/frontend or /terminal) & handle browser Back/Forward
+  // Sync URL with authenticated workspace view & handle browser Back/Forward across root and subpath deployments
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (authSession && activeView === 'frontend' && !window.location.pathname.startsWith('/frontend')) {
-      window.history.replaceState(null, '', '/frontend');
-    } else if (authSession && activeView === 'terminal' && !window.location.pathname.startsWith('/terminal')) {
-      window.history.replaceState(null, '', '/terminal');
-    } else if (
-      !authSession &&
-      (window.location.pathname.startsWith('/frontend') ||
-        window.location.pathname.startsWith('/terminal'))
-    ) {
-      window.history.replaceState(null, '', '/');
+    const appPath = stripBasePath(window.location.pathname);
+    if (authSession && activeView === 'frontend') {
+      if (!appPath.startsWith('/frontend') && !appPath.startsWith('/screener')) {
+        window.history.replaceState(null, '', withBasePath('/frontend'));
+      }
+    } else if (authSession && activeView === 'terminal') {
+      if (!appPath.startsWith('/terminal')) {
+        window.history.replaceState(null, '', withBasePath('/terminal'));
+      }
+    } else if (authSession && activeView === 'portfolio') {
+      if (!appPath.startsWith('/portfolio')) {
+        window.history.replaceState(null, '', withBasePath('/portfolio'));
+      }
+    } else if (authSession && activeView === 'backtest') {
+      if (!appPath.startsWith('/backtest')) {
+        window.history.replaceState(null, '', withBasePath('/backtest'));
+      }
+    } else if (!authSession && resolveRouteTarget(window.location.pathname).isAppRoute) {
+      window.history.replaceState(null, '', withBasePath('/'));
     }
   }, [authSession, activeView]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
-      const wantsFrontend = window.location.pathname.startsWith('/frontend');
-      const wantsTerminal = window.location.pathname.startsWith('/terminal');
-      if (wantsTerminal && authSession) {
-        setActiveView('terminal');
-      } else if (wantsFrontend && authSession) {
-        setActiveView('frontend');
-      } else if ((wantsFrontend || wantsTerminal) && !authSession) {
-        pendingSectionRef.current = wantsTerminal ? 'live-terminal' : null;
-        window.history.replaceState(null, '', '/');
+      const target = resolveRouteTarget(window.location.pathname);
+      if (target.isAppRoute && authSession) {
+        setActiveView(target.view);
+        if (target.view === 'frontend' && target.sectionId) {
+          setActiveSectionHint(target.sectionId);
+        }
+      } else if (target.isAppRoute && !authSession) {
+        pendingSectionRef.current = target.sectionId;
+        window.history.replaceState(null, '', withBasePath('/'));
         setActiveView('landing');
         setAuthInitialMode('login');
         setSignupOpen(true);
@@ -295,30 +334,44 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [authSession]);
 
-  // Verify stored session against backend on mount & load persisted workspace state
+  // Verify stored session against backend on mount; only clear on 401 or explicit JSON { authenticated: false }
   useEffect(() => {
     const stored = loadStoredAuthSession();
     if (!stored?.token) return;
-    fetch('/api/auth/me', {
+    apiFetch('/api/auth/me', {
       headers: { Authorization: `Bearer ${stored.token}` },
     })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { user?: AuthSession['user'] | null } | null) => {
-        if (data?.user) {
-          const next = { user: data.user, token: stored.token };
+      .then(async (res) => {
+        if (res.status === 401) {
+          return { invalid: true as const, user: null };
+        }
+        if (!res.ok || !isJsonResponse(res)) {
+          return { invalid: false as const, user: null };
+        }
+        const data = (await res.json()) as {
+          authenticated?: boolean;
+          user?: AuthSession['user'] | null;
+        };
+        if (data.authenticated === false) {
+          return { invalid: true as const, user: null };
+        }
+        return { invalid: false as const, user: data.user ?? null };
+      })
+      .then(({ invalid, user }) => {
+        if (user) {
+          const next = { user, token: stored.token };
           setAuthSession(next);
           persistAuthSession(next);
           void syncWorkspaceFromServer(stored.token);
-        } else {
+        } else if (invalid) {
           clearAuthSession();
           setAuthSession(null);
           setActiveView('landing');
           if (
             typeof window !== 'undefined' &&
-            (window.location.pathname.startsWith('/frontend') ||
-              window.location.pathname.startsWith('/terminal'))
+            resolveRouteTarget(window.location.pathname).isAppRoute
           ) {
-            window.history.replaceState(null, '', '/');
+            window.history.replaceState(null, '', withBasePath('/'));
           }
         }
       })
@@ -336,7 +389,15 @@ export default function App() {
     persistAlertAudioPreferences(alertAudioPrefs);
   }, [alertAudioPrefs]);
 
-  const [activeSectionHint, setActiveSectionHint] = useState<string>('workspace-overview');
+  const [activeSectionHint, setActiveSectionHint] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const target = resolveRouteTarget(window.location.pathname);
+      if (target.view === 'frontend' && target.sectionId) {
+        return target.sectionId;
+      }
+    }
+    return 'workspace-overview';
+  });
 
   const scrollToSectionWithRetry = useCallback((sectionId: string, attemptsLeft = 12) => {
     const resolvedId = sectionId === 'live-nav-explorer' ? 'live-explorer' : sectionId;
@@ -362,8 +423,13 @@ export default function App() {
         targetSectionId === 'live-nav-explorer' ? 'live-explorer' : targetSectionId;
       setActiveView('frontend');
       setActiveSectionHint(resolvedId || 'workspace-overview');
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/frontend')) {
-        window.history.pushState(null, '', '/frontend');
+      if (typeof window !== 'undefined') {
+        const appPath = stripBasePath(window.location.pathname);
+        const desiredRoute =
+          resolvedId === 'mf-etf-screener' ? '/screener' : '/frontend';
+        if (!appPath.startsWith(desiredRoute)) {
+          window.history.pushState(null, '', withBasePath(desiredRoute));
+        }
       }
       const id = window.setTimeout(() => {
         scrollTimersRef.current.delete(id);
@@ -381,8 +447,41 @@ export default function App() {
   const enterTerminal = useCallback((initialTab: TerminalTabId = 'individual') => {
     setActiveView('terminal');
     setTerminalTabRequest((prev) => ({ tab: initialTab, nonce: prev.nonce + 1 }));
-    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/terminal')) {
-      window.history.pushState(null, '', '/terminal');
+    if (
+      typeof window !== 'undefined' &&
+      !stripBasePath(window.location.pathname).startsWith('/terminal')
+    ) {
+      window.history.pushState(null, '', withBasePath('/terminal'));
+    }
+    const id = window.setTimeout(() => {
+      scrollTimersRef.current.delete(id);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 40);
+    scrollTimersRef.current.add(id);
+  }, []);
+
+  const enterPortfolio = useCallback(() => {
+    setActiveView('portfolio');
+    if (
+      typeof window !== 'undefined' &&
+      !stripBasePath(window.location.pathname).startsWith('/portfolio')
+    ) {
+      window.history.pushState(null, '', withBasePath('/portfolio'));
+    }
+    const id = window.setTimeout(() => {
+      scrollTimersRef.current.delete(id);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 40);
+    scrollTimersRef.current.add(id);
+  }, []);
+
+  const enterBacktest = useCallback(() => {
+    setActiveView('backtest');
+    if (
+      typeof window !== 'undefined' &&
+      !stripBasePath(window.location.pathname).startsWith('/backtest')
+    ) {
+      window.history.pushState(null, '', withBasePath('/backtest'));
     }
     const id = window.setTimeout(() => {
       scrollTimersRef.current.delete(id);
@@ -393,12 +492,8 @@ export default function App() {
 
   const switchToLanding = useCallback(() => {
     setActiveView('landing');
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.pathname.startsWith('/frontend') ||
-        window.location.pathname.startsWith('/terminal'))
-    ) {
-      window.history.pushState(null, '', '/');
+    if (typeof window !== 'undefined' && resolveRouteTarget(window.location.pathname).isAppRoute) {
+      window.history.pushState(null, '', withBasePath('/'));
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
@@ -413,11 +508,15 @@ export default function App() {
       pendingSectionRef.current = null;
       if (target === 'live-terminal') {
         enterTerminal('individual');
+      } else if (target === 'portfolio') {
+        enterPortfolio();
+      } else if (target === 'backtest') {
+        enterBacktest();
       } else {
         enterFrontend(target);
       }
     },
-    [enterFrontend, enterTerminal, syncWorkspaceFromServer]
+    [enterBacktest, enterFrontend, enterPortfolio, enterTerminal, syncWorkspaceFromServer]
   );
 
   const handleSignOut = useCallback(async () => {
@@ -429,16 +528,12 @@ export default function App() {
     setTriggeredBanner(null);
     setSecurityModalOpen(false);
     setActiveView('landing');
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.pathname.startsWith('/frontend') ||
-        window.location.pathname.startsWith('/terminal'))
-    ) {
-      window.history.pushState(null, '', '/');
+    if (typeof window !== 'undefined' && resolveRouteTarget(window.location.pathname).isAppRoute) {
+      window.history.pushState(null, '', withBasePath('/'));
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
     try {
-      await fetch('/api/auth/logout', {
+      await apiFetch('/api/auth/logout', {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
@@ -539,29 +634,45 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [executeShortcutAction]);
 
-  // Subtle live tick telemetry pulse for the Stock Analysis Terminal (paused when hidden or on landing)
+  // Periodic live quote refresh via backend telemetry (paused when hidden or on landing; zero random jitter)
   useEffect(() => {
     if (!liveFeedActive || !authSession || activeView === 'landing') return;
-    const timer = window.setInterval(() => {
+    let cancelled = false;
+
+    const refreshActiveQuote = async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      setStocks((prev) =>
-        prev.map((s) => {
-          const jitter = (Math.random() - 0.49) * 0.0012;
-          const nextPrice = Number(Math.max(0.5, s.price * (1 + jitter)).toFixed(2));
-          const delta = Number((nextPrice - (s.price - s.change)).toFixed(2));
-          const basePrev = s.price - s.change || s.price;
-          const nextPct = Number(((delta / basePrev) * 100).toFixed(2));
-          return {
-            ...s,
-            price: nextPrice,
-            change: delta,
-            changePercent: nextPct,
-          };
-        })
-      );
-    }, 3500);
-    return () => window.clearInterval(timer);
-  }, [liveFeedActive, authSession, activeView]);
+      try {
+        const res = await apiFetch(
+          `/api/funds/analyze?ticker=${encodeURIComponent(selectedTicker)}`
+        );
+        if (cancelled || !res.ok || !isJsonResponse(res)) return;
+        const data = (await res.json()) as { stock?: StockQuote };
+        if (cancelled || !data?.stock) return;
+        const fresh = data.stock;
+        setStocks((prev) =>
+          prev.map((s) => (s.ticker.toUpperCase() === fresh.ticker.toUpperCase() ? fresh : s))
+        );
+      } catch {
+        // Retain last verified quote silently
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void refreshActiveQuote();
+    }, 30_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [liveFeedActive, authSession, activeView, selectedTicker]);
+
+  useEffect(() => {
+    if (authSession && activeView === 'frontend' && pendingSectionRef.current === 'mf-etf-screener') {
+      pendingSectionRef.current = null;
+      scrollToSectionWithRetry('mf-etf-screener');
+    }
+  }, [authSession, activeView, scrollToSectionWithRetry]);
 
   // Evaluate armed price alerts against live stock ticks & play priority-routed acoustic cues
   useEffect(() => {
@@ -579,13 +690,12 @@ export default function App() {
       const firedAlert = newlyTriggered as PriceAlert;
       setAlerts(updated);
       if (authSession?.token && !firedAlert.id.startsWith('alrt-')) {
-        void fetch(`/api/alerts/${encodeURIComponent(firedAlert.id)}`, {
+        void apiFetch(`/api/alerts/${encodeURIComponent(firedAlert.id)}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${authSession.token}`,
           },
-          credentials: 'same-origin',
           body: JSON.stringify({ triggered: true }),
         }).catch(() => {});
       }
@@ -608,8 +718,8 @@ export default function App() {
     );
     if (isRichCatalog) return;
     let cancelled = false;
-    fetch(`/api/funds/analyze?ticker=${encodeURIComponent(selectedTicker)}`)
-      .then((res) => (res.ok ? res.json() : null))
+    apiFetch(`/api/funds/analyze?ticker=${encodeURIComponent(selectedTicker)}`)
+      .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
       .then((data: { stock?: StockQuote } | null) => {
         if (cancelled || !data?.stock) return;
         const enriched = data.stock;
@@ -633,7 +743,7 @@ export default function App() {
     (primary: string, comparison: string[]) => {
       const token = authSession?.token;
       if (!token) return;
-      void fetch('/api/watchlist', {
+      void apiFetch('/api/watchlist', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -674,8 +784,8 @@ export default function App() {
       }
 
       try {
-        const res = await fetch(`/api/funds/analyze?ticker=${encodeURIComponent(normalized)}`);
-        if (res.ok) {
+        const res = await apiFetch(`/api/funds/analyze?ticker=${encodeURIComponent(normalized)}`);
+        if (res.ok && isJsonResponse(res)) {
           const data = (await res.json()) as { stock?: StockQuote };
           if (data.stock) {
             const analyzedStock = data.stock;
@@ -782,7 +892,7 @@ export default function App() {
       const token = authSession?.token;
       if (!token) return;
 
-      void fetch('/api/alerts', {
+      void apiFetch('/api/alerts', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -790,7 +900,7 @@ export default function App() {
         },
         body: JSON.stringify(draft),
       })
-        .then((res) => (res.ok ? res.json() : null))
+        .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
         .then((data: { alert?: PriceAlert } | null) => {
           const savedAlert = data?.alert;
           if (!savedAlert) return;
@@ -798,7 +908,7 @@ export default function App() {
           if (deletedTempAlertIdsRef.current.has(tempId)) {
             deletedTempAlertIdsRef.current.delete(tempId);
             setAlerts((prev) => prev.filter((item) => item.id !== tempId && item.id !== savedAlert.id));
-            void fetch(`/api/alerts/${encodeURIComponent(savedAlert.id)}`, {
+            void apiFetch(`/api/alerts/${encodeURIComponent(savedAlert.id)}`, {
               method: 'DELETE',
               headers: { Authorization: `Bearer ${token}` },
             }).catch(() => {});
@@ -817,7 +927,7 @@ export default function App() {
           );
 
           if (queuedToggle !== undefined) {
-            void fetch(`/api/alerts/${encodeURIComponent(savedAlert.id)}`, {
+            void apiFetch(`/api/alerts/${encodeURIComponent(savedAlert.id)}`, {
               method: 'PATCH',
               headers: {
                 'Content-Type': 'application/json',
@@ -842,7 +952,7 @@ export default function App() {
       setAlerts((prev) => prev.filter((item) => item.id !== id));
       const token = authSession?.token;
       if (!token || id.startsWith('alrt-')) return;
-      void fetch(`/api/alerts/${encodeURIComponent(id)}`, {
+      void apiFetch(`/api/alerts/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {
@@ -868,7 +978,7 @@ export default function App() {
       }
       const token = authSession?.token;
       if (!token) return;
-      void fetch(`/api/alerts/${encodeURIComponent(id)}`, {
+      void apiFetch(`/api/alerts/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -883,9 +993,15 @@ export default function App() {
   );
 
   const showAuthenticatedShell = Boolean(
-    authSession && (activeView === 'frontend' || activeView === 'terminal')
+    authSession &&
+      (activeView === 'frontend' ||
+        activeView === 'terminal' ||
+        activeView === 'portfolio' ||
+        activeView === 'backtest')
   );
   const showTerminalWorkspace = Boolean(authSession && activeView === 'terminal');
+  const showPortfolioWorkspace = Boolean(authSession && activeView === 'portfolio');
+  const showBacktestWorkspace = Boolean(authSession && activeView === 'backtest');
 
   return (
     <div
@@ -897,7 +1013,15 @@ export default function App() {
         <>
           <FrontendWorkspaceHeader
             currentUser={authSession.user}
-            activeView={showTerminalWorkspace ? 'terminal' : 'frontend'}
+            activeView={
+              showTerminalWorkspace
+                ? 'terminal'
+                : showPortfolioWorkspace
+                ? 'portfolio'
+                : showBacktestWorkspace
+                ? 'backtest'
+                : 'frontend'
+            }
             activeRegion={activeRegion}
             theme={theme}
             onToggleTheme={handleToggleTheme}
@@ -907,6 +1031,8 @@ export default function App() {
             onJumpToSection={handleJumpToSection}
             onOpenTerminal={() => enterTerminal('individual')}
             onOpenFrontend={() => enterFrontend('workspace-overview')}
+            onOpenPortfolio={enterPortfolio}
+            onOpenBacktest={enterBacktest}
             onOpenSearch={() => setSearchOpen(true)}
             onOpenAudioAlerts={() => {
               const active = stocks.find((s) => s.ticker === selectedTicker) || stocks[0];
@@ -953,6 +1079,21 @@ export default function App() {
                 />
               </Suspense>
             </main>
+          ) : showPortfolioWorkspace ? (
+            <main id="portfolio-section" data-testid="portfolio-workspace" className="flex-1">
+              <Suspense fallback={<SectionChunkFallback label="Portfolio & CAS Tracker" />}>
+                <PortfolioTrackerPage
+                  stocks={stocks}
+                  onInspectSymbol={(sym) => handleOpenInTerminal(sym)}
+                />
+              </Suspense>
+            </main>
+          ) : showBacktestWorkspace ? (
+            <main id="backtest-section" data-testid="backtest-workspace" className="flex-1">
+              <Suspense fallback={<SectionChunkFallback label="Backtester Lab" />}>
+                <BacktesterLabPage />
+              </Suspense>
+            </main>
           ) : (
             <main id="frontend-section" data-testid="frontend-workspace" className="flex-1">
               {/* 1. Application Capabilities Hub — Showcases everything Financia does + launches Dedicated Terminal */}
@@ -961,6 +1102,8 @@ export default function App() {
                   activeRegion={activeRegion}
                   onLaunchTerminal={(tab) => enterTerminal(tab || 'individual')}
                   onJumpToSection={handleJumpToSection}
+                  onOpenPortfolio={enterPortfolio}
+                  onOpenBacktest={enterBacktest}
                 />
               </Suspense>
 
@@ -1014,11 +1157,21 @@ export default function App() {
 
           {/* Thumb-zone Mobile Bottom Navigation Bar (hidden on lg+ desktop viewports) */}
           <MobileWorkspaceBottomNav
-            activeView={showTerminalWorkspace ? 'terminal' : 'frontend'}
+            activeView={
+              showTerminalWorkspace
+                ? 'terminal'
+                : showPortfolioWorkspace
+                ? 'portfolio'
+                : showBacktestWorkspace
+                ? 'backtest'
+                : 'frontend'
+            }
             activeSectionHint={activeSectionHint}
             onOpenFrontend={() => enterFrontend('workspace-overview')}
             onJumpToSection={handleJumpToSection}
             onOpenTerminal={() => enterTerminal('individual')}
+            onOpenPortfolio={enterPortfolio}
+            onOpenBacktest={enterBacktest}
           />
         </>
       ) : (

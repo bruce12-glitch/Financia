@@ -7,6 +7,7 @@ import {
   formatDecimalPercent,
   MfnavFundPayload,
 } from '../../landing/liveLandingEngine';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 export type ResearchBriefGroup = 'community' | 'mutual_funds' | 'gold_debt' | 'sif_macro';
 
@@ -161,8 +162,8 @@ function fetchLiveBrief(spec: BriefSpec): Promise<LiveBriefCardData> {
   const task = (async (): Promise<LiveBriefCardData> => {
     try {
       if (spec.sourceKind === 'gold_paxg') {
-        const res = await fetch('/api/gold/klines?symbol=PAXGUSDT&interval=1d&limit=30');
-        if (res.ok) {
+        const res = await apiFetch('/api/gold/klines?symbol=PAXGUSDT&interval=1d&limit=30');
+        if (res.ok && isJsonResponse(res)) {
           const json = (await res.json()) as {
             source?: string;
             candles?: Array<{ time?: string; close?: number }>;
@@ -200,14 +201,14 @@ function fetchLiveBrief(spec: BriefSpec): Promise<LiveBriefCardData> {
           ? `/api/nav-master/nav/${encodeURIComponent(spec.code)}?page=1&page_size=60`
           : `/api/mfnav/nav/${encodeURIComponent(spec.code)}?page=1&page_size=60`;
 
-        const [fundRes, navRes] = await Promise.all([fetch(fundUrl), fetch(navUrl)]);
+        const [fundRes, navRes] = await Promise.all([apiFetch(fundUrl), apiFetch(navUrl)]);
         let latestValue: number | null = null;
         let asOfDate = 'Latest NAV';
         let dayChangePct: number | null = null;
         let cagr3yText = '—';
         let aumOrMetaText = isSqlite ? 'SEBI SIF Direct' : 'AMFI Direct Plan';
 
-        if (fundRes.ok) {
+        if (fundRes.ok && isJsonResponse(fundRes)) {
           const fJson = (await fundRes.json()) as {
             payload?: MfnavFundPayload & {
               latest_date?: string;
@@ -244,7 +245,7 @@ function fetchLiveBrief(spec: BriefSpec): Promise<LiveBriefCardData> {
         }
 
         let series: number[] = [];
-        if (navRes.ok) {
+        if (navRes.ok && isJsonResponse(navRes)) {
           const nJson = (await navRes.json()) as {
             payload?: { data?: Array<{ date?: string; nav_date?: string; nav?: number | string }> };
             data?: Array<{ date?: string; nav_date?: string; nav?: number | string }>;

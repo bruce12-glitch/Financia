@@ -157,6 +157,66 @@ export interface GlobalBenchmarkDossier {
  * instant FTS5 over 11,500+ AMFI schemes), and falls back to an optional external
  * VITE_FINANCIA_DB_API_URL server only if same-origin is unavailable.
  */
+let sameOriginApiCached: boolean | null = null;
+let sameOriginApiPromise: Promise<boolean> | null = null;
+
+export function isJsonResponse(res: Response): boolean {
+  return (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+}
+
+export async function probeSameOriginApi(): Promise<boolean> {
+  if (sameOriginApiCached !== null) return sameOriginApiCached;
+  if (!sameOriginApiPromise) {
+    sameOriginApiPromise = (async () => {
+      try {
+        const res = await fetch('/api/health', {
+          method: 'GET',
+          credentials: 'same-origin',
+        });
+        const ok = res.ok && isJsonResponse(res);
+        sameOriginApiCached = ok;
+        return ok;
+      } catch {
+        sameOriginApiCached = false;
+        return false;
+      }
+    })();
+  }
+  return sameOriginApiPromise;
+}
+
+export function resolveApiUrl(apiPath: string): string {
+  if (/^https?:\/\//i.test(apiPath)) return apiPath;
+  const normalizedPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+  if (API_BASE_URL && sameOriginApiCached === false) {
+    return `${API_BASE_URL}${normalizedPath}`;
+  }
+  return normalizedPath;
+}
+
+export async function apiFetch(apiPath: string, init?: RequestInit): Promise<Response> {
+  if (/^https?:\/\//i.test(apiPath)) {
+    return fetch(apiPath, init);
+  }
+  const normalizedPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+  if (!API_BASE_URL) {
+    return fetch(normalizedPath, init);
+  }
+  const hasSameOrigin = await probeSameOriginApi();
+  if (hasSameOrigin) {
+    return fetch(normalizedPath, init);
+  }
+  return fetch(`${API_BASE_URL}${normalizedPath}`, {
+    ...init,
+    credentials: init?.credentials ?? 'include',
+  });
+}
+
+/**
+ * Queries the built-in same-origin Express + SQLite API (/api/v1/*) first (zero CORS,
+ * instant FTS5 over 11,500+ AMFI schemes), and falls back to an optional external
+ * VITE_FINANCIA_DB_API_URL server only if same-origin is unavailable or returns non-JSON.
+ */
 async function fetchWithLocalFallback<T>(
   v1Path: string,
   init?: RequestInit
@@ -165,7 +225,7 @@ async function fetchWithLocalFallback<T>(
 
   try {
     const res = await fetch(`/api${normalizedPath}`, init);
-    if (res.ok) {
+    if (res.ok && isJsonResponse(res)) {
       return (await res.json()) as T;
     }
   } catch {
@@ -173,19 +233,21 @@ async function fetchWithLocalFallback<T>(
   }
 
   if (API_BASE_URL) {
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => controller.abort(), 3500);
     try {
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 3500);
       const res = await fetch(`${API_BASE_URL}${normalizedPath}`, {
         ...init,
-        signal: controller.signal,
+        credentials: init?.credentials ?? 'include',
+        signal: init?.signal ?? controller.signal,
       });
-      window.clearTimeout(timer);
-      if (res.ok) {
+      if (res.ok && isJsonResponse(res)) {
         return (await res.json()) as T;
       }
     } catch {
       return null;
+    } finally {
+      globalThis.clearTimeout(timer);
     }
   }
 
@@ -194,8 +256,8 @@ async function fetchWithLocalFallback<T>(
 
 export async function fetchTerminalCatalogStats(): Promise<TerminalDbStats | null> {
   try {
-    const res = await fetch('/api/db/terminal/stats');
-    if (!res.ok) return null;
+    const res = await apiFetch('/api/db/terminal/stats');
+    if (!res.ok || !isJsonResponse(res)) return null;
     return (await res.json()) as TerminalDbStats;
   } catch {
     return null;
@@ -307,8 +369,8 @@ export async function fetchGlobalExchangeDossier(
   symbol: string
 ): Promise<GlobalBenchmarkDossier | null> {
   try {
-    const res = await fetch(`/api/global/dossier/${encodeURIComponent(symbol.trim())}`);
-    if (!res.ok) return null;
+    const res = await apiFetch(`/api/global/dossier/${encodeURIComponent(symbol.trim())}`);
+    if (!res.ok || !isJsonResponse(res)) return null;
     return (await res.json()) as GlobalBenchmarkDossier;
   } catch {
     return null;
@@ -357,11 +419,14 @@ export async function executeScreenerAstQuery(
   payload: ScreenerAstQueryPayload
 ): Promise<{ data: ScreenerAstQueryResponse | null; error?: string }> {
   try {
-    const res = await fetch('/api/db/terminal/screener/query', {
+    const res = await apiFetch('/api/db/terminal/screener/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    if (!isJsonResponse(res)) {
+      return { data: null, error: 'SQLite screener service returned a non-JSON response.' };
+    }
     const json = (await res.json()) as Partial<ScreenerAstQueryResponse> & { error?: string };
     if (!res.ok) {
       return { data: null, error: json.error || 'Unable to execute screener query.' };
@@ -384,8 +449,8 @@ export async function executeScreenerAstQuery(
 
 export async function fetchCatalogHygieneSummary(): Promise<CatalogHygieneSummary | null> {
   try {
-    const res = await fetch('/api/db/hygiene/summary');
-    if (!res.ok) return null;
+    const res = await apiFetch('/api/db/hygiene/summary');
+    if (!res.ok || !isJsonResponse(res)) return null;
     const raw = (await res.json()) as CatalogHygieneSummary & { summary?: CatalogHygieneSummary };
     if (typeof raw.totalChecked === 'number') return raw;
     if (raw.summary && typeof raw.summary.totalChecked === 'number') return raw.summary;
@@ -397,11 +462,11 @@ export async function fetchCatalogHygieneSummary(): Promise<CatalogHygieneSummar
 
 export async function fetchSavedScreenerPresets<T>(token: string): Promise<T[]> {
   try {
-    const res = await fetch('/api/screener-presets', {
+    const res = await apiFetch('/api/screener-presets', {
       headers: { Authorization: `Bearer ${token}` },
       credentials: 'include',
     });
-    if (!res.ok) return [];
+    if (!res.ok || !isJsonResponse(res)) return [];
     const data = (await res.json()) as { presets?: T[] };
     return Array.isArray(data.presets) ? data.presets : [];
   } catch {
@@ -421,7 +486,7 @@ export async function saveUserScreenerPreset<T>(
   }
 ): Promise<{ preset: T | null; presets: T[]; error?: string }> {
   try {
-    const res = await fetch('/api/screener-presets', {
+    const res = await apiFetch('/api/screener-presets', {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -430,6 +495,9 @@ export async function saveUserScreenerPreset<T>(
       credentials: 'include',
       body: JSON.stringify(payload),
     });
+    if (!isJsonResponse(res)) {
+      return { preset: null, presets: [], error: 'Server returned a non-JSON response.' };
+    }
     const data = (await res.json()) as { preset?: T; presets?: T[]; error?: string };
     if (!res.ok) {
       return { preset: null, presets: [], error: data.error || 'Failed to save screener preset.' };
@@ -448,11 +516,14 @@ export async function deleteUserScreenerPreset<T>(
   presetId: string
 ): Promise<{ ok: boolean; presets: T[]; error?: string }> {
   try {
-    const res = await fetch(`/api/screener-presets/${encodeURIComponent(presetId)}`, {
+    const res = await apiFetch(`/api/screener-presets/${encodeURIComponent(presetId)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
       credentials: 'include',
     });
+    if (!isJsonResponse(res)) {
+      return { ok: false, presets: [], error: 'Server returned a non-JSON response.' };
+    }
     const data = (await res.json()) as { ok?: boolean; presets?: T[]; error?: string };
     if (!res.ok) {
       return { ok: false, presets: [], error: data.error || 'Failed to delete screener preset.' };
@@ -476,16 +547,16 @@ export interface V1PortfolioXrayPosition {
 }
 
 export interface V1PortfolioXrayResponse {
-  xray: import('../utils/portfolioXrayEngine').PortfolioXrayResult;
+  xray: import('../utils/portfolioXrayEngine.ts').PortfolioXrayResult;
   stressAlerts: Array<{
     schemeCode: string;
     schemeName: string;
-    assessment: import('../utils/sebiTaxonomyEngine').LiquidityStressAssessment;
+    assessment: import('../utils/sebiTaxonomyEngine.ts').LiquidityStressAssessment;
   }>;
   sebi2026Audits: Array<{
     schemeCode: string;
     schemeName: string;
-    taxonomy: import('../utils/sebiTaxonomyEngine').Sebi2026TaxonomyResult;
+    taxonomy: import('../utils/sebiTaxonomyEngine.ts').Sebi2026TaxonomyResult;
   }>;
   missingSchemeCodes: string[];
   generatedAtUtc: string;
@@ -496,9 +567,9 @@ export interface V1FundStressTestResponse {
   schemeCode: string;
   schemeName: string;
   category: string;
-  sebi2026: import('../utils/sebiTaxonomyEngine').Sebi2026TaxonomyResult;
-  stress: import('../utils/sebiTaxonomyEngine').SchemeLiquidityStressRecord | null;
-  assessment: import('../utils/sebiTaxonomyEngine').LiquidityStressAssessment | null;
+  sebi2026: import('../utils/sebiTaxonomyEngine.ts').Sebi2026TaxonomyResult;
+  stress: import('../utils/sebiTaxonomyEngine.ts').SchemeLiquidityStressRecord | null;
+  assessment: import('../utils/sebiTaxonomyEngine.ts').LiquidityStressAssessment | null;
   reason: string | null;
 }
 
@@ -601,7 +672,7 @@ export interface V1FundAnalyticsResponse {
       maxDrawdown: number | null;
     }>;
   };
-  sebi2026: import('../utils/sebiTaxonomyEngine').Sebi2026TaxonomyResult;
+  sebi2026: import('../utils/sebiTaxonomyEngine.ts').Sebi2026TaxonomyResult;
   hygiene: {
     status: CatalogHygieneStatus;
     reason: string;
@@ -649,8 +720,8 @@ export async function fetchGoldSpotKlines(
       interval,
       limit: String(limit),
     });
-    const res = await fetch(`/api/gold/klines?${qs.toString()}`);
-    if (!res.ok) return null;
+    const res = await apiFetch(`/api/gold/klines?${qs.toString()}`);
+    if (!res.ok || !isJsonResponse(res)) return null;
     return (await res.json()) as GoldKlinesResponse;
   } catch {
     return null;
@@ -684,8 +755,8 @@ export interface AiApiResult<T> {
 
 export async function fetchAiStatus(): Promise<AiStatusResponse | null> {
   try {
-    const res = await fetch('/api/ai/status');
-    if (!res.ok) return null;
+    const res = await apiFetch('/api/ai/status');
+    if (!res.ok || !isJsonResponse(res)) return null;
     return (await res.json()) as AiStatusResponse;
   } catch {
     return null;
@@ -699,7 +770,7 @@ export async function postAiResearch(params: {
   question?: string;
 }): Promise<AiApiResult<AiResearchResponse>> {
   try {
-    const res = await fetch('/api/ai/research', {
+    const res = await apiFetch('/api/ai/research', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -742,7 +813,7 @@ export async function postAiPortfolio(params: {
   question: string;
 }): Promise<AiApiResult<AiPortfolioResponse>> {
   try {
-    const res = await fetch('/api/ai/portfolio', {
+    const res = await apiFetch('/api/ai/portfolio', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -819,10 +890,10 @@ export async function fetchGatewayTelemetry(
   token: string
 ): Promise<GatewayMetricsResponse | null> {
   try {
-    const res = await fetch('/api/db/gateway/metrics', {
+    const res = await apiFetch('/api/db/gateway/metrics', {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!res.ok) return null;
+    if (!res.ok || !isJsonResponse(res)) return null;
     return (await res.json()) as GatewayMetricsResponse;
   } catch {
     return null;
@@ -833,7 +904,7 @@ export async function fetchHygieneWhitelist(
   token: string
 ): Promise<{ ok: boolean; status: number; whitelisted: HygieneWhitelistEntry[]; error?: string }> {
   try {
-    const res = await fetch('/api/db/hygiene/whitelist', {
+    const res = await apiFetch('/api/db/hygiene/whitelist', {
       headers: { Authorization: `Bearer ${token}` },
     });
     const payload = (await res.json().catch(() => ({}))) as {
@@ -864,7 +935,7 @@ export async function putHygieneWhitelist(
   reason: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/db/hygiene/whitelist/${encodeURIComponent(schemeCode.trim())}`,
       {
         method: 'PUT',
@@ -887,7 +958,7 @@ export async function deleteHygieneWhitelist(
   schemeCode: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/db/hygiene/whitelist/${encodeURIComponent(schemeCode.trim())}`,
       {
         method: 'DELETE',

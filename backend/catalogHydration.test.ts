@@ -320,3 +320,64 @@ test('refreshSchemeNavLive updates SQLite on success and trips circuit breaker a
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('hydrateFromSchemeDetails stores nulls when nav_master is absent and computes real metrics when present', () => {
+  const { dir, dbPath } = createTempHydrationDb();
+  const prevDbPath = process.env.DATABASE_PATH;
+  try {
+    const missingNavPath = path.join(dir, 'nonexistent_nav_master.db');
+    process.env.DATABASE_PATH = missingNavPath;
+
+    const mfDb = new FinanciaMutualFundDatabase(dbPath);
+    const noNavScheme = mfDb.getExactTerminalFund('122639');
+    assert.ok(noNavScheme);
+    assert.equal(noNavScheme.nav, 0);
+    assert.equal(noNavScheme.cagr_1y, null);
+    assert.equal(noNavScheme.cagr_3y, null);
+    assert.equal(noNavScheme.cagr_5y, null);
+    assert.equal(noNavScheme.benchmark_3y, null);
+    assert.equal(noNavScheme.sharpe, null);
+    assert.equal(noNavScheme.max_drawdown, null);
+    mfDb.close();
+
+    // Reopening existing hydrated catalog must NOT overwrite null metrics with seedFromScreenerUniverse()
+    const mfDbReopen = new FinanciaMutualFundDatabase(dbPath);
+    const reopenedScheme = mfDbReopen.getExactTerminalFund('122639');
+    assert.ok(reopenedScheme);
+    assert.equal(reopenedScheme.cagr_3y, null);
+    assert.equal(reopenedScheme.sharpe, null);
+
+    // Create a temp nav_master with 400 days of chronological NAV history for 122639
+    const realNavDbPath = path.join(dir, 'test_nav_master.db');
+    const navRaw = new Database(realNavDbPath);
+    navRaw.exec(
+      'CREATE TABLE nav_master(scheme_code BIGINT, date VARCHAR, nav DOUBLE, scheme_name VARCHAR, isin VARCHAR, "source" VARCHAR);' +
+      'CREATE INDEX idx_nav_scheme ON nav_master(scheme_code);'
+    );
+    const ins = navRaw.prepare(
+      'INSERT INTO nav_master VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    const startMs = Date.parse('2025-01-01T00:00:00Z');
+    for (let i = 0; i < 400; i += 1) {
+      const iso = new Date(startMs + i * 86_400_000).toISOString().slice(0, 10);
+      const nav = Number((50 + i * 0.05 + (i % 5 === 0 ? -0.4 : 0.1)).toFixed(4));
+      ins.run(122639, iso, nav, 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth', 'INF879O01027', 'MF');
+    }
+    navRaw.close();
+
+    mfDbReopen.hydrateFromSchemeDetails(realNavDbPath);
+    const enriched = mfDbReopen.getExactTerminalFund('122639');
+    assert.ok(enriched);
+    assert.ok(enriched.nav > 65);
+    assert.ok(typeof enriched.cagr_1y === 'number' && enriched.cagr_1y > 0);
+    assert.equal(enriched.cagr_3y, null); // < 3 years of history
+    assert.equal(enriched.benchmark_3y, null);
+    assert.ok(enriched.sharpe !== null);
+    assert.ok(typeof enriched.max_drawdown === 'number' && enriched.max_drawdown <= 0);
+    mfDbReopen.close();
+  } finally {
+    if (prevDbPath === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = prevDbPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

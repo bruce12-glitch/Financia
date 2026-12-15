@@ -1,4 +1,4 @@
-import { PricePoint, ReportData, StockQuote } from '../types/financia';
+import type { PricePoint, ReportData, StockQuote } from '../types/financia.ts';
 
 /**
  * Validates external resource URLs so only explicit http(s) links are rendered in href attributes.
@@ -428,48 +428,38 @@ export function synthesizeCustomTickerReport(ticker: string, existingStocks: Sto
       ? `0.0${2 + (hash % 5)}% Tracking Err`
       : `${(8 + (hash % 10)).toFixed(1)}% Cash Buffer`;
 
-  const stance =
-    conviction >= 82
-      ? 'HIGH CONVICTION BULLISH'
-      : conviction >= 74
-      ? 'MODERATE ACCUMULATE'
-      : 'NEUTRAL WATCH';
-
+  const stance = 'NEUTRAL WATCH';
   const pricePrefix = meta.currencyUnit === 'INR' ? '₹' : '$';
   const report: ReportData = {
     ticker: normalized,
     companyName: meta.displayName,
     generatedAt: new Date().toISOString(),
     verdict: {
-      summary: `Financia 4-pillar screening classifies ${normalized} (${meta.assetClass}) at ${conviction}/100 conviction with ${ytmOrCagr} and a disciplined ${terVal.toFixed(2)}% expense ratio. Consistent institutional AUM inflows and ${durationOrTracking} support core multi-asset allocation.`,
+      summary: `Offline Classification Placeholder for ${normalized} (${meta.assetClass}). Live AMFI, SEC, or market quote feeds were not retrieved for this custom symbol; numeric figures shown are unverified structural placeholders.`,
       conviction_score: conviction,
       stance,
       key_takeaways: [
-        `Direct Plan Total Expense Ratio of ${terVal.toFixed(2)}% minimizes long-term fee drag relative to regular distributor tiers.`,
-        `Latest AMFI / custodial portfolio disclosure shows $${quarters[3].revenue}B equivalent AUM with +$${quarters[3].net_income}B net quarterly creations.`,
-        `${meta.assetClass === 'Debt Fund' ? '100% High-Grade Sovereign & AAA credit guardrails' : 'Physical/underlying constituent replication'} with ${durationOrTracking}.`,
+        `Pillar classification: ${meta.sector} (${meta.assetClass}) derived strictly from ticker pattern.`,
+        `Placeholder fee/yield template (${terVal.toFixed(2)}% TER, ${ytmOrCagr}) — do not treat as live scheme disclosures.`,
+        'Connect to the Financia backend or query an AMFI scheme code for verified NAV and factsheet metrics.',
       ],
     },
     bull_case: [
       {
-        point: 'Sustained Institutional SIP & ETF Creation Velocity',
-        evidence: `Trailing quarterly AUM expanded to $${quarters[3].revenue}B backed by sticky passive and systemic inflows.`,
-      },
-      {
-        point: `${meta.assetClass === 'Debt Fund' ? 'Rate-Cut Duration Convexity' : 'Fee-Efficient Compounding Advantage'}`,
-        evidence: `${ytmOrCagr} paired with a ${terVal.toFixed(2)}% Direct TER delivers strong risk-adjusted Sharpe efficiency.`,
+        point: 'Offline Classification Placeholder (Pending Live Feed)',
+        evidence: `No live filing or AUM flow data loaded for ${normalized}. Inspect live AMFI or exchange feeds before evaluating upside drivers.`,
       },
     ],
     bear_case: [
       {
-        point: 'Macro Real-Yield Volatility Sensitivity',
-        evidence: 'Sharp upside surprises in sovereign 10Y yields or CPI could trigger temporary mark-to-market consolidation.',
+        point: 'Unverified Offline Quote & Missing Filing Data',
+        evidence: 'Displayed price series and ratios are deterministic placeholders generated when live market/AMFI feeds are unavailable.',
       },
     ],
     base_case: [
       {
-        point: 'Core Multi-Asset Portfolio Compounding Sleeve',
-        evidence: `Projected steady accrual/CAGR trajectory aligned with benchmark TRI and ${durationOrTracking}.`,
+        point: 'Structural UI Placeholder Pending Backend Hydration',
+        evidence: `Classified under ${meta.sector}; connect backend telemetry for verified historical NAV and benchmark comparisons.`,
       },
     ],
     financial_charts: {
@@ -478,37 +468,37 @@ export function synthesizeCustomTickerReport(ticker: string, existingStocks: Sto
     },
     deep_insights: [
       {
-        title: `${terVal.toFixed(2)}% Direct Expense Ratio Advantage`,
-        description: `Low management fee structure preserves an estimated ${Math.round(95 - terVal * 20)} bps of annual net compounding versus retail regular plans.`,
+        title: 'Offline Placeholder Mode Active',
+        description: `Symbol ${normalized} (${pricePrefix}${basePrice.toFixed(2)} placeholder) is not backed by a live AMFI or SEC filing in this view.`,
         category: 'Factsheet & AMFI',
-        impact_score: 9,
+        impact_score: 5,
       },
       {
-        title: `${meta.assetClass} Liquidity & Tracking Precision`,
-        description: `Observed spread stability (${durationOrTracking}) confirms clean execution near daily NAV / iNAV fair value (${pricePrefix}${basePrice.toFixed(2)}).`,
+        title: `${meta.assetClass} Classification Heuristic`,
+        description: `Mapped to ${meta.sector} (${durationOrTracking} placeholder) pending live instrument lookup.`,
         category: meta.assetClass === 'Debt Fund' ? 'Yield & Duration' : 'Fund Flow',
-        impact_score: 8,
+        impact_score: 5,
       },
     ],
     findings: [
       {
-        documentType: `AMFI / Scheme Information Document (SID — ${normalized})`,
-        date: '2026-06-15',
+        documentType: `Offline Placeholder Notice (No Live Filing Loaded — ${normalized})`,
+        date: 'Placeholder',
         sourceUrl: meta.amfiCode ? `https://api.mfapi.in/mf/${meta.amfiCode}` : 'https://www.amfiindia.com/',
         keyInsights: [
-          `Verified Total Expense Ratio: ${terVal.toFixed(2)}%; Benchmark metric: ${ytmOrCagr}.`,
-          `Risk & Custody parameter: ${durationOrTracking} across trailing 12M disclosures.`,
+          'Placeholder output only — no AMFI SID, factsheet, or SEC filing was parsed for this custom symbol.',
+          `Reference classification: ${meta.assetClass} (${meta.currencyUnit}).`,
         ],
       },
     ],
     podcast_script: [
       {
         speaker: 'Fund Quant (Kore)',
-        line: `Welcome to the Financia 4-Pillar Briefing for ${normalized}. Trading at ${pricePrefix}${basePrice.toFixed(2)}, our model scores ${normalized} at ${conviction} out of 100.`,
+        line: `Offline Classification Placeholder active for ${normalized} under ${meta.assetClass}. Live backend telemetry was not loaded.`,
       },
       {
         speaker: 'Fixed-Income Desk (Aoede)',
-        line: `With a ${terVal.toFixed(2)}% expense ratio and ${ytmOrCagr}, ${normalized} fits cleanly inside a diversified Mutual Fund, Gold, Debt, and ETF core.`,
+        line: `Please query a verified AMFI scheme code or connected exchange ticker to inspect real NAV history and disclosures.`,
       },
     ],
   };
@@ -523,20 +513,21 @@ export function synthesizeCustomTickerReport(ticker: string, existingStocks: Sto
     change: changeVal,
     changePercent: changePct,
     volume: `${14 + (hash % 32)}.2M`,
-    marketCap: `$${quarters[3].revenue}B AUM`,
-    aum: `$${quarters[3].revenue}B`,
+    marketCap: `Placeholder ($${quarters[3].revenue}B)`,
+    aum: 'Offline Placeholder',
     peRatio: terVal,
-    expenseRatio: `${terVal.toFixed(2)}% TER`,
+    expenseRatio: `${terVal.toFixed(2)}% (Placeholder)`,
     ytmOrCagr,
     modifiedDuration: durationOrTracking,
-    creditRating: meta.assetClass === 'Debt Fund' ? 'AAA / Sovereign' : meta.assetClass === 'Gold Bullion' ? '995 Fine Vaulted' : 'Direct Growth',
+    creditRating: meta.assetClass === 'Debt Fund' ? 'Unverified Placeholder' : 'Offline Placeholder',
     amfiSchemeCode: meta.amfiCode,
     rsi14: calculateRSI(series.map((p) => p.price)),
     ivRank: 18 + (hash % 30),
     convictionScore: conviction,
     shortInterest: durationOrTracking,
-    institutionalOwnership: `$${quarters[3].revenue}B AUM`,
-    nextEarnings: meta.assetClass === 'Debt Fund' ? 'RBI MPC Policy' : 'AMFI Monthly Factsheet',
+    institutionalOwnership: 'Offline Placeholder',
+    nextEarnings: 'Live Feed Required',
+    dataSource: 'Offline Classification Placeholder',
     report,
   };
 }

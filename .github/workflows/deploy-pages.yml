@@ -25,19 +25,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+          cache: "npm"
 
       - name: Install dependencies
-        run: bun install --no-save
+        run: npm ci --no-audit --no-fund
 
       - name: Build production frontend for GitHub Pages
         env:
           GITHUB_PAGES: "true"
-        run: bun run build
+          VITE_FINANCIA_DB_API_URL: ${{ vars.VITE_FINANCIA_DB_API_URL }}
+        run: npm run build
 
       - name: Add SPA fallback and .nojekyll
         run: |

@@ -7,6 +7,7 @@ import {
   EarningsMarketScope,
   filterEarningsEvents,
 } from '../utils/earningsEngine';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 interface EarningsCalendarTabProps {
   onAnalyzeTicker?: (ticker: string) => void;
@@ -38,8 +39,8 @@ export const EarningsCalendarTab: React.FC<EarningsCalendarTabProps> = ({
       const url = forceRefresh
         ? '/api/policy-calendar?refresh=1'
         : '/api/policy-calendar';
-      const res = await fetch(url);
-      if (!res.ok) {
+      const res = await apiFetch(url);
+      if (!res.ok || !isJsonResponse(res)) {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = (await res.json()) as {

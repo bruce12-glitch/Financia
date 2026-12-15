@@ -25,6 +25,7 @@ import {
   FinanciaProChart,
   type CompareChartSeriesInput,
 } from './charts/FinanciaProChart.tsx';
+import { apiFetch, isJsonResponse } from '../services/financiaApiClient';
 
 export interface RollingReturnsPanelProps {
   symbol: string;
@@ -121,8 +122,8 @@ export const RollingReturnsPanel: React.FC<RollingReturnsPanelProps> = ({
     setLiveFundSeries(null);
     if (!amfiSchemeCode || !/^\d{5,7}$/.test(amfiSchemeCode.trim())) return;
 
-    fetch(`/api/v1/nav/history/${encodeURIComponent(amfiSchemeCode.trim())}`)
-      .then((res) => (res.ok ? res.json() : null))
+    apiFetch(`/api/v1/nav/history/${encodeURIComponent(amfiSchemeCode.trim())}`)
+      .then((res) => (res.ok && isJsonResponse(res) ? res.json() : null))
       .then((payload) => {
         if (cancelled || !payload) return;
         const adapted = adaptNavHistoryPayload(payload);
