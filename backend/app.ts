@@ -4,7 +4,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { createServer as createViteServer, type ViteDevServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import { createAuthRouter } from './routes/authRoutes.ts';
 import { createStocksRouter } from './routes/stocksRoutes.ts';
 import { createMarketsRouter } from './routes/marketsRoutes.ts';
@@ -206,7 +206,7 @@ export async function createBackendApp(
   app.use(
     '/api/db',
     createDatabaseRouter(engine.mfDb, engine.syncService, ROOT_DIR, {
-      autoWarmupHoldings: !options.skipVite,
+      autoWarmupHoldings: !options.skipVite && process.env.NODE_ENV !== 'production',
       adminEmails: options.adminEmails,
       store,
     })
@@ -254,19 +254,21 @@ export async function createBackendApp(
     });
   } else {
     let viteInstance: ViteDevServer | null = null;
-    const vitePromise = createViteServer({
-      root: ROOT_DIR,
-      server: {
-        middlewareMode: true,
-        hmr:
-          process.env.DISABLE_HMR === 'true'
-            ? false
-            : httpServer
-              ? { server: httpServer }
-              : false,
-      },
-      appType: 'spa',
-    }).then((server) => {
+        const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        root: ROOT_DIR,
+        server: {
+          middlewareMode: true,
+          hmr:
+            process.env.DISABLE_HMR === 'true'
+              ? false
+              : httpServer
+                ? { server: httpServer }
+                : false,
+        },
+        appType: 'spa',
+      })
+    ).then((server) => {
       viteInstance = server;
       sharedViteInstance = server;
       return server;
