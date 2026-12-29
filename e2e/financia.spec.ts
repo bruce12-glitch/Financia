@@ -81,10 +81,14 @@ test.describe.serial('Financia Institutional Research Platform — Wave 5 E2E Ga
 
     await expect(sharedPage.getByTestId('terminal-workspace')).toBeVisible();
 
-    // Switch instrument to Parag Parikh Flexi Cap (PPFAS) using the terminal instrument selector
-    const instrumentSelect = sharedPage.getByTestId('terminal-instrument-select');
-    await expect(instrumentSelect).toBeVisible();
-    await instrumentSelect.selectOption('PPFAS');
+    // Switch instrument to Parag Parikh Flexi Cap (PPFAS) using the live terminal search combobox
+    const searchInput = sharedPage.locator('#financia-ticker-input');
+    await expect(searchInput).toBeVisible();
+    await searchInput.click();
+    await searchInput.fill('PPFAS');
+    const ppfasRow = sharedPage.getByTestId('terminal-suggestion-row-PPFAS');
+    await expect(ppfasRow).toBeVisible({ timeout: 10_000 });
+    await ppfasRow.getByRole('button', { name: /^Open$/i }).click();
 
     // Verify Individual Analysis dossier hydrates for PPFAS
     await expect(sharedPage.getByTestId('terminal-individual-analysis')).toBeVisible();
@@ -92,8 +96,8 @@ test.describe.serial('Financia Institutional Research Platform — Wave 5 E2E Ga
       /Parag Parikh/i
     );
 
-    // Open Chart & Technicals tab and verify Wave 1 lightweight-charts v5 <canvas> renders
-    await sharedPage.getByRole('tab', { name: /Chart & Technicals/i }).click();
+    // Open Pro Technicals (Chart & Technicals) tab and verify Wave 1 lightweight-charts v5 <canvas> renders
+    await sharedPage.getByTestId('terminal-tab-chart').click();
     const chartCard = sharedPage.getByTestId('terminal-main-chart-card');
     await expect(chartCard).toBeVisible();
     const chartCanvas = chartCard.locator('canvas').first();
@@ -110,6 +114,10 @@ test.describe.serial('Financia Institutional Research Platform — Wave 5 E2E Ga
     await sharedPage.goto('/frontend');
     await expect(sharedPage.getByTestId('frontend-workspace')).toBeVisible({ timeout: 25_000 });
 
+    const catalogModeTab = sharedPage.getByTestId('screener-mode-catalog');
+    await catalogModeTab.scrollIntoViewIfNeeded();
+    await catalogModeTab.click();
+
     const ruleBuilder = sharedPage.getByTestId('screener-rule-builder');
     await ruleBuilder.scrollIntoViewIfNeeded();
     await expect(ruleBuilder).toBeVisible();
@@ -119,7 +127,18 @@ test.describe.serial('Financia Institutional Research Platform — Wave 5 E2E Ga
     await expect(sharedPage.getByTestId('screener-rule-group-depth-2').first()).toBeVisible();
 
     // Run SQLite Screener Query
+    const queryResponsePromise = sharedPage.waitForResponse(
+      (res) =>
+        res.url().includes('/api/db/terminal/screener/query') &&
+        res.request().method() === 'POST'
+    );
     await sharedPage.getByTestId('screener-run-sql-btn').click();
+    const queryResponse = await queryResponsePromise;
+    expect(queryResponse.ok()).toBeTruthy();
+    const queryBody = (await queryResponse.json()) as {
+      appliedHygieneFilter?: string;
+      items?: Array<{ hygiene_status?: string }>;
+    };
 
     await expect(sharedPage.getByTestId('screener-sql-result-summary')).toBeVisible();
     const resultsTable = sharedPage.getByTestId('screener-sql-results-table');
@@ -127,8 +146,14 @@ test.describe.serial('Financia Institutional Research Platform — Wave 5 E2E Ga
     const rowCount = await resultsTable.locator('tbody tr').count();
     expect(rowCount).toBeGreaterThan(0);
 
-    // Hygiene filter defaults to Verified Live (excluding stale/quarantined)
-    await expect(resultsTable).toContainText(/Verified/i);
+    // Hygiene filter defaults to Verified Live (excluding stale/quarantined);
+    // screener-sql-results-table omits the per-row badge column after the layout refactor
+    await expect(sharedPage.getByTestId('hygiene-summary-bar')).toContainText(/Verified/i);
+    expect(queryBody.appliedHygieneFilter).toBe('verified_live_only');
+    expect(
+      (queryBody.items ?? []).length > 0 &&
+        (queryBody.items ?? []).every((item) => item.hygiene_status === 'verified_live')
+    ).toBeTruthy();
 
     expect(consoleErrors).toEqual([]);
   });
@@ -176,7 +201,8 @@ test.describe.serial('Financia Institutional Research Platform — Wave 5 E2E Ga
     await sharedPage.goto('/terminal');
     await expect(sharedPage.getByTestId('terminal-workspace')).toBeVisible({ timeout: 25_000 });
 
-    // Scroll to Wave 5 Rolling Returns & SEBI Information Ratio panel inside Individual Analysis
+    // Navigate to Risk & SEBI 2026 sub-section where Wave 5 Rolling Returns panel renders
+    await sharedPage.getByTestId('sidebar-research-risk').click();
     const rollingPanel = sharedPage.getByTestId('rolling-returns-panel');
     await rollingPanel.scrollIntoViewIfNeeded();
     await expect(rollingPanel).toBeVisible();
@@ -199,10 +225,9 @@ test.describe.serial('Financia Institutional Research Platform — Wave 5 E2E Ga
     // Capture visual screenshot of Wave 5 Rolling Returns & SEBI IR panel
     await rollingPanel.screenshot({ path: '.playwright-cli/wave5-rolling-returns.png' });
 
-    // Switch to Compare Two Funds -> Multi-Fund Studio (2–4) -> Capture Quadrant sub-tab
-    await sharedPage.getByRole('tab', { name: /Compare Two Funds/i }).click();
-    await sharedPage.getByTestId('terminal-mode-multi').click();
-    await sharedPage.getByRole('tab', { name: /Multi-Fund Studio/i }).click();
+    // Switch to Compare & Overlap -> Multi-Fund Studio -> Capture Quadrant sub-tab
+    await sharedPage.getByTestId('terminal-tab-compare').click();
+    await sharedPage.getByTestId('compare-submode-multi').click();
     const captureTab = sharedPage.getByTestId('compare-subtab-capture');
     await expect(captureTab).toBeVisible();
     await captureTab.click();

@@ -92,6 +92,18 @@ const DEFAULT_SQL_CANDIDATES = [
   'amfi_nav_dev.sql',
 ];
 
+function ymdIntToIsoDate(ymd: number): string {
+  const s = String(ymd).padStart(8, '0');
+  return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+}
+
+function isoDateToYmdInt(isoDate: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
+  if (!m) return null;
+  const val = Number(`${m[1]}${m[2]}${m[3]}`);
+  return Number.isInteger(val) && val >= 19000101 && val <= 21001231 ? val : null;
+}
+
 function roundTo(value: number, decimals: number): number {
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
@@ -140,7 +152,12 @@ export function resolveNavDatabaseConfig(options: {
 
   const nodeEnv = String(env.NODE_ENV || 'development').trim().toLowerCase();
   if (options.autoDiscoverMaster === true || nodeEnv === 'production') {
-    for (const rel of ['backend/data/amfi_nav_master.db', 'amfi_nav_master.db']) {
+    for (const rel of [
+      'backend/data/amfi_nav_master_v2.db',
+      'amfi_nav_master_v2.db',
+      'backend/data/amfi_nav_master.db',
+      'amfi_nav_master.db',
+    ]) {
       const masterPath = path.resolve(cwd, rel);
       if (fs.existsSync(masterPath)) {
         return {
@@ -284,6 +301,15 @@ export function computeNavMetricsFromSeries(
 }
 
 const LARGE_DB_ROW_THRESHOLD = 1_000_000;
+const MAX_SCHEME_HISTORY_META_CACHE = 1000;
+
+interface CachedSchemeHistoryMeta {
+  scheme_code: number;
+  scheme_name: string;
+  isin: string | null;
+  source: string;
+  totalRows: number;
+}
 
 export class NavDatabaseService {
   private db: Database.Database | null = null;
@@ -291,7 +317,9 @@ export class NavDatabaseService {
   private seededFromSql = false;
   private cachedStatus: NavDatabaseStatus | null = null;
   private largeDbFlag: boolean | null = null;
+  private schemaModeCache: 'normalized' | 'legacy' | 'none' | null = null;
   private schemeCatalogLookup: NavSchemeCatalogLookup | null = null;
+  private readonly historyMetaCache = new Map<number, CachedSchemeHistoryMeta>();
 
   constructor(options: NavDatabaseInitOptions = {}) {
     const logger = options.logger ?? console;
@@ -311,7 +339,10 @@ export class NavDatabaseService {
           `DATABASE_PATH points to a SQLite database file that does not exist: ${this.config.dbPath}`
         );
       }
-      this.db = new Database(this.config.dbPath, { fileMustExist: true });
+      this.db = new Database(this.config.dbPath, { readonly: true, fileMustExist: true });
+      this.db.pragma('mmap_size = 536870912');
+      this.db.pragma('cache_size = -65536');
+      this.db.pragma('temp_store = MEMORY');
       const status = this.getStatus();
       logger.info(
         `[navDatabase] Connected directly to existing SQLite DB at ${this.config.dbPath} (${status.totalRows} rows across ${status.distinctSchemes} schemes).`
@@ -340,6 +371,7 @@ export class NavDatabaseService {
         this.db.exec('DROP TABLE IF EXISTS nav_master;');
       }
       this.db.exec(sqlScript);
+      this.schemaModeCache = null;
       this.seededFromSql = true;
       const status = this.getStatus();
       logger.info(
@@ -355,16 +387,40 @@ export class NavDatabaseService {
     }
   }
 
+  private getSchemaMode(): 'normalized' | 'legacy' | 'none' {
+    if (this.schemaModeCache !== null) return this.schemaModeCache;
+    if (!this.db) return 'none';
+    const tables = new Set(
+      (
+        this.db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('schemes', 'nav_daily', 'nav_master')")
+          .all() as Array<{ name: string }>
+      ).map((r) => r.name)
+    );
+    if (tables.has('schemes') && tables.has('nav_daily')) {
+      this.schemaModeCache = 'normalized';
+      return 'normalized';
+    }
+    if (tables.has('nav_master')) {
+      this.schemaModeCache = 'legacy';
+      return 'legacy';
+    }
+    return 'none';
+  }
+
   private hasNavMasterTable(): boolean {
-    if (!this.db) return false;
-    const row = this.db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'nav_master'")
-      .get() as { name?: string } | undefined;
-    return Boolean(row?.name);
+    return this.getSchemaMode() !== 'none';
   }
 
   private countNavMasterRows(): number {
     if (!this.db) return 0;
+    if (this.getSchemaMode() === 'normalized') {
+      const row = this.db.prepare('SELECT COALESCE(SUM(obs_count), 0) as cnt FROM schemes').get() as
+        | { cnt: number }
+        | undefined;
+      return row?.cnt ?? 0;
+    }
+    if (this.getSchemaMode() !== 'legacy') return 0;
     const row = this.db.prepare('SELECT COUNT(*) as cnt FROM nav_master').get() as
       | { cnt: number }
       | undefined;
@@ -376,8 +432,9 @@ export class NavDatabaseService {
   }
 
   private isLargeDb(): boolean {
+    if (this.getSchemaMode() === 'normalized') return false;
     if (this.largeDbFlag !== null) return this.largeDbFlag;
-    if (!this.db || !this.hasNavMasterTable()) return false;
+    if (!this.db || this.getSchemaMode() !== 'legacy') return false;
     const row = this.db.prepare('SELECT MAX(rowid) AS maxRowId FROM nav_master').get() as
       | { maxRowId: number | null }
       | undefined;
@@ -387,6 +444,20 @@ export class NavDatabaseService {
 
   private hydrateSchemeSummariesByCodes(schemeCodes: number[]): NavMasterSchemeSummary[] {
     if (!this.db || schemeCodes.length === 0) return [];
+    if (this.getSchemaMode() === 'normalized') {
+      const stmt = this.db.prepare(
+        `SELECT scheme_code, scheme_name, isin, "source" AS source,
+                latest_date, latest_nav, earliest_date, obs_count AS observation_count
+         FROM schemes
+         WHERE scheme_code = ?`
+      );
+      const out: NavMasterSchemeSummary[] = [];
+      for (const code of schemeCodes) {
+        const row = stmt.get(code) as NavMasterSchemeSummary | undefined;
+        if (row) out.push(row);
+      }
+      return out;
+    }
     const latestStmt = this.db.prepare(
       `SELECT scheme_code, scheme_name, isin, "source" AS source, date AS latest_date, nav AS latest_nav
        FROM nav_master
@@ -450,6 +521,39 @@ export class NavDatabaseService {
     }
 
     if (this.cachedStatus) {
+      return this.cachedStatus;
+    }
+
+    if (this.getSchemaMode() === 'normalized') {
+      const stats = this.db
+        .prepare(
+          `SELECT
+            COUNT(*) AS distinctSchemes,
+            COALESCE(SUM(obs_count), 0) AS totalRows,
+            MIN(earliest_date) AS earliestDate,
+            MAX(latest_date) AS latestDate
+           FROM schemes`
+        )
+        .get() as {
+        distinctSchemes: number;
+        totalRows: number;
+        earliestDate: string | null;
+        latestDate: string | null;
+      };
+      const sourceRows = this.db
+        .prepare('SELECT DISTINCT "source" AS source FROM schemes WHERE "source" IS NOT NULL ORDER BY "source"')
+        .all() as Array<{ source: string }>;
+      this.cachedStatus = {
+        connected: true,
+        mode: this.config.mode,
+        dbPath: this.config.dbPath,
+        seededFromSql: this.seededFromSql,
+        totalRows: stats?.totalRows ?? 0,
+        distinctSchemes: stats?.distinctSchemes ?? 0,
+        earliestDate: stats?.earliestDate ?? null,
+        latestDate: stats?.latestDate ?? null,
+        sources: sourceRows.map((r) => r.source),
+      };
       return this.cachedStatus;
     }
 
@@ -528,6 +632,18 @@ export class NavDatabaseService {
     const safeLimit = Number.isFinite(limit) ? Math.min(250, Math.max(1, Math.floor(limit))) : 50;
     const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
 
+    if (this.getSchemaMode() === 'normalized') {
+      return this.db
+        .prepare(
+          `SELECT scheme_code, scheme_name, isin, "source" AS source,
+                  latest_date, latest_nav, earliest_date, obs_count AS observation_count
+           FROM schemes
+           ORDER BY scheme_code ASC
+           LIMIT ? OFFSET ?`
+        )
+        .all(safeLimit, safeOffset) as NavMasterSchemeSummary[];
+    }
+
     const codeRows = this.db
       .prepare(
         `SELECT DISTINCT scheme_code
@@ -548,6 +664,26 @@ export class NavDatabaseService {
     }
 
     const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 25;
+
+    if (this.getSchemaMode() === 'normalized') {
+      const escaped = trimmed.toLowerCase().replace(/[\\%_]/g, (ch) => `\\${ch}`);
+      const likePattern = `%${escaped}%`;
+      const numericCode = /^\d+$/.test(trimmed) ? Number(trimmed) : -1;
+      return this.db
+        .prepare(
+          `SELECT scheme_code, scheme_name, isin, "source" AS source,
+                  latest_date, latest_nav, earliest_date, obs_count AS observation_count
+           FROM schemes
+           WHERE scheme_code = ?
+              OR LOWER(scheme_name) LIKE ? ESCAPE '\\'
+              OR LOWER(COALESCE(isin, '')) LIKE ? ESCAPE '\\'
+           ORDER BY
+             CASE WHEN scheme_code = ? THEN 0 ELSE 1 END,
+             scheme_code ASC
+           LIMIT ?`
+        )
+        .all(numericCode, likePattern, likePattern, numericCode, safeLimit) as NavMasterSchemeSummary[];
+    }
 
     if (this.isLargeDb()) {
       if (/^\d+$/.test(trimmed)) {
@@ -611,6 +747,29 @@ export class NavDatabaseService {
     const key = codeOrIsin.trim();
     if (!key) return null;
 
+    if (this.getSchemaMode() === 'normalized') {
+      if (/^\d+$/.test(key)) {
+        const code = Number(key);
+        const exists = this.db
+          .prepare('SELECT scheme_code FROM schemes WHERE scheme_code = ? LIMIT 1')
+          .get(code) as { scheme_code?: number } | undefined;
+        return exists?.scheme_code ?? null;
+      }
+      const byIsin = this.db
+        .prepare('SELECT scheme_code FROM schemes WHERE isin = UPPER(?) LIMIT 1')
+        .get(key) as { scheme_code?: number } | undefined;
+      if (byIsin?.scheme_code !== undefined) return byIsin.scheme_code;
+
+      const mappedCode = this.schemeCatalogLookup?.resolveSchemeCodeByIsinOrName?.(key) ?? null;
+      if (mappedCode !== null) {
+        const exists = this.db
+          .prepare('SELECT scheme_code FROM schemes WHERE scheme_code = ? LIMIT 1')
+          .get(mappedCode) as { scheme_code?: number } | undefined;
+        if (exists?.scheme_code !== undefined) return exists.scheme_code;
+      }
+      return null;
+    }
+
     if (/^\d+$/.test(key)) {
       const code = Number(key);
       const exists = this.db
@@ -642,14 +801,35 @@ export class NavDatabaseService {
     const schemeCode = this.resolveSchemeCode(codeOrIsin);
     if (schemeCode === null) return null;
 
-    const rows = this.db
-      .prepare(
-        `SELECT scheme_code, date, nav, scheme_name, isin, "source" AS source
-         FROM nav_master
-         WHERE scheme_code = ?
-         ORDER BY date ASC`
-      )
-      .all(schemeCode) as NavMasterRow[];
+    let rows: NavMasterRow[];
+    if (this.getSchemaMode() === 'normalized') {
+      const meta = this.db
+        .prepare('SELECT scheme_code, scheme_name, isin, "source" AS source FROM schemes WHERE scheme_code = ?')
+        .get(schemeCode) as
+        | { scheme_code: number; scheme_name: string; isin: string | null; source: string }
+        | undefined;
+      if (!meta) return null;
+      const pts = this.db
+        .prepare('SELECT date_ymd, nav FROM nav_daily WHERE scheme_code = ? ORDER BY date_ymd ASC')
+        .all(schemeCode) as Array<{ date_ymd: number; nav: number }>;
+      rows = pts.map((p) => ({
+        scheme_code: meta.scheme_code,
+        date: ymdIntToIsoDate(p.date_ymd),
+        nav: p.nav,
+        scheme_name: meta.scheme_name,
+        isin: meta.isin,
+        source: meta.source,
+      }));
+    } else {
+      rows = this.db
+        .prepare(
+          `SELECT scheme_code, date, nav, scheme_name, isin, "source" AS source
+           FROM nav_master
+           WHERE scheme_code = ?
+           ORDER BY date ASC`
+        )
+        .all(schemeCode) as NavMasterRow[];
+    }
 
     if (rows.length === 0) return null;
 
@@ -678,6 +858,58 @@ export class NavDatabaseService {
     };
   }
 
+  private getSchemeHistoryMeta(schemeCode: number): CachedSchemeHistoryMeta | null {
+    if (!this.db) return null;
+    const cached = this.historyMetaCache.get(schemeCode);
+    if (cached) {
+      this.historyMetaCache.delete(schemeCode);
+      this.historyMetaCache.set(schemeCode, cached);
+      return cached;
+    }
+    if (this.getSchemaMode() === 'normalized') {
+      const row = this.db
+        .prepare(
+          'SELECT scheme_code, scheme_name, isin, "source" AS source, obs_count AS totalRows FROM schemes WHERE scheme_code = ?'
+        )
+        .get(schemeCode) as CachedSchemeHistoryMeta | undefined;
+      if (!row) return null;
+      if (this.historyMetaCache.size >= MAX_SCHEME_HISTORY_META_CACHE) {
+        const oldest = this.historyMetaCache.keys().next().value;
+        if (oldest !== undefined) this.historyMetaCache.delete(oldest);
+      }
+      this.historyMetaCache.set(schemeCode, row);
+      return row;
+    }
+    const latest = this.db
+      .prepare(
+        `SELECT scheme_code, scheme_name, isin, "source" AS source
+         FROM nav_master
+         WHERE scheme_code = ?
+         ORDER BY date DESC
+         LIMIT 1`
+      )
+      .get(schemeCode) as
+      | { scheme_code: number; scheme_name: string; isin: string | null; source: string }
+      | undefined;
+    if (!latest) return null;
+    const countRow = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM nav_master WHERE scheme_code = ?')
+      .get(schemeCode) as { cnt: number } | undefined;
+    const meta: CachedSchemeHistoryMeta = {
+      scheme_code: latest.scheme_code,
+      scheme_name: latest.scheme_name,
+      isin: latest.isin,
+      source: latest.source,
+      totalRows: countRow?.cnt ?? 0,
+    };
+    if (this.historyMetaCache.size >= MAX_SCHEME_HISTORY_META_CACHE) {
+      const oldest = this.historyMetaCache.keys().next().value;
+      if (oldest !== undefined) this.historyMetaCache.delete(oldest);
+    }
+    this.historyMetaCache.set(schemeCode, meta);
+    return meta;
+  }
+
   public getSchemeHistory(
     codeOrIsin: string,
     options: {
@@ -691,19 +923,138 @@ export class NavDatabaseService {
     const schemeCode = this.resolveSchemeCode(codeOrIsin);
     if (schemeCode === null) return null;
 
-    const allRows = this.db
+    const rawPage = Number(options.page ?? 1);
+    const rawPageSize = Number(options.pageSize ?? 30);
+    const page = Number.isFinite(rawPage) ? Math.max(1, Math.floor(rawPage)) : 1;
+    const pageSize = Number.isFinite(rawPageSize)
+      ? Math.min(2000, Math.max(1, Math.floor(rawPageSize)))
+      : 30;
+    const startIdx = (page - 1) * pageSize;
+
+    const meta = this.getSchemeHistoryMeta(schemeCode);
+    if (!meta) return null;
+
+    if (this.getSchemaMode() === 'normalized') {
+      const whereParts = ['scheme_code = ?'];
+      const whereParams: Array<number> = [schemeCode];
+      const startYmd = options.startDate ? isoDateToYmdInt(options.startDate) : null;
+      const endYmd = options.endDate ? isoDateToYmdInt(options.endDate) : null;
+      if (startYmd !== null) {
+        whereParts.push('date_ymd >= ?');
+        whereParams.push(startYmd);
+      }
+      if (endYmd !== null) {
+        whereParts.push('date_ymd <= ?');
+        whereParams.push(endYmd);
+      }
+      const whereSql = whereParts.join(' AND ');
+      const total =
+        startYmd !== null || endYmd !== null
+          ? ((
+              this.db
+                .prepare(`SELECT COUNT(*) AS cnt FROM nav_daily WHERE ${whereSql}`)
+                .get(...whereParams) as { cnt: number } | undefined
+            )?.cnt ?? 0)
+          : meta.totalRows;
+
+      if (total === 0) {
+        return {
+          scheme_code: meta.scheme_code,
+          scheme_name: meta.scheme_name,
+          isin: meta.isin,
+          source: meta.source,
+          total: 0,
+          page,
+          page_size: pageSize,
+          has_more: false,
+          data: [],
+        };
+      }
+
+      const rowsDesc = this.db
+        .prepare(
+          `SELECT date_ymd, nav
+           FROM nav_daily
+           WHERE ${whereSql}
+           ORDER BY date_ymd DESC
+           LIMIT ? OFFSET ?`
+        )
+        .all(...whereParams, pageSize + 1, startIdx) as Array<{ date_ymd: number; nav: number }>;
+
+      const pageRows = rowsDesc.slice(0, pageSize);
+      const data: NavMasterHistoryPoint[] = pageRows.map((row, idx) => {
+        const prev = rowsDesc[idx + 1] ?? null;
+        const dayChangePct =
+          prev && prev.nav > 0 ? roundTo(((row.nav - prev.nav) / prev.nav) * 100, 4) : null;
+        return {
+          nav_date: ymdIntToIsoDate(row.date_ymd),
+          nav: row.nav,
+          day_change_pct: dayChangePct,
+        };
+      });
+
+      return {
+        scheme_code: meta.scheme_code,
+        scheme_name: meta.scheme_name,
+        isin: meta.isin,
+        source: meta.source,
+        total,
+        page,
+        page_size: pageSize,
+        has_more: startIdx + pageSize < total,
+        data,
+      };
+    }
+
+    const whereParts = ['scheme_code = ?'];
+    const whereParams: Array<number | string> = [schemeCode];
+    if (options.startDate) {
+      whereParts.push('date >= ?');
+      whereParams.push(options.startDate);
+    }
+    if (options.endDate) {
+      whereParts.push('date <= ?');
+      whereParams.push(options.endDate);
+    }
+    const whereSql = whereParts.join(' AND ');
+
+    const total =
+      options.startDate || options.endDate
+        ? ((
+            this.db
+              .prepare(`SELECT COUNT(*) AS cnt FROM nav_master WHERE ${whereSql}`)
+              .get(...whereParams) as { cnt: number } | undefined
+          )?.cnt ?? 0)
+        : meta.totalRows;
+
+    if (total === 0) {
+      return {
+        scheme_code: meta.scheme_code,
+        scheme_name: meta.scheme_name,
+        isin: meta.isin,
+        source: meta.source,
+        total: 0,
+        page,
+        page_size: pageSize,
+        has_more: false,
+        data: [],
+      };
+    }
+
+    // Fetch one extra lookback row so day_change_pct is exact on the oldest item in the page
+    const rowsDesc = this.db
       .prepare(
-        `SELECT scheme_code, date, nav, scheme_name, isin, "source" AS source
+        `SELECT date, nav
          FROM nav_master
-         WHERE scheme_code = ?
-         ORDER BY date ASC`
+         WHERE ${whereSql}
+         ORDER BY date DESC
+         LIMIT ? OFFSET ?`
       )
-      .all(schemeCode) as NavMasterRow[];
+      .all(...whereParams, pageSize + 1, startIdx) as Array<{ date: string; nav: number }>;
 
-    if (allRows.length === 0) return null;
-
-    const enrichedAsc: NavMasterHistoryPoint[] = allRows.map((row, idx) => {
-      const prev = idx > 0 ? allRows[idx - 1] : null;
+    const pageRows = rowsDesc.slice(0, pageSize);
+    const data: NavMasterHistoryPoint[] = pageRows.map((row, idx) => {
+      const prev = rowsDesc[idx + 1] ?? null;
       const dayChangePct =
         prev && prev.nav > 0 ? roundTo(((row.nav - prev.nav) / prev.nav) * 100, 4) : null;
       return {
@@ -713,33 +1064,16 @@ export class NavDatabaseService {
       };
     });
 
-    const filteredAsc = enrichedAsc.filter((pt) => {
-      if (options.startDate && pt.nav_date < options.startDate) return false;
-      if (options.endDate && pt.nav_date > options.endDate) return false;
-      return true;
-    });
-
-    const descending = [...filteredAsc].reverse();
-    const rawPage = Number(options.page ?? 1);
-    const rawPageSize = Number(options.pageSize ?? 30);
-    const page = Number.isFinite(rawPage) ? Math.max(1, Math.floor(rawPage)) : 1;
-    const pageSize = Number.isFinite(rawPageSize)
-      ? Math.min(2000, Math.max(1, Math.floor(rawPageSize)))
-      : 30;
-    const startIdx = (page - 1) * pageSize;
-    const paged = descending.slice(startIdx, startIdx + pageSize);
-    const meta = allRows[allRows.length - 1];
-
     return {
       scheme_code: meta.scheme_code,
       scheme_name: meta.scheme_name,
       isin: meta.isin,
       source: meta.source,
-      total: descending.length,
+      total,
       page,
       page_size: pageSize,
-      has_more: startIdx + pageSize < descending.length,
-      data: paged,
+      has_more: startIdx + pageSize < total,
+      data,
     };
   }
 
@@ -750,6 +1084,8 @@ export class NavDatabaseService {
     }
     this.cachedStatus = null;
     this.largeDbFlag = null;
+    this.schemaModeCache = null;
+    this.historyMetaCache.clear();
   }
 }
 

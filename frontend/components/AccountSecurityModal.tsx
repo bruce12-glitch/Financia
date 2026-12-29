@@ -52,6 +52,10 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({
   const [changingPassword, setChangingPassword] = useState(false);
   const [revokingSessions, setRevokingSessions] = useState(false);
   const [exportingData, setExportingData] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmChecked, setDeleteConfirmChecked] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<{
     kind: 'ok' | 'err';
     text: string;
@@ -208,6 +212,43 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({
       setActionFeedback({ kind: 'err', text: 'Network error exporting workspace data.' });
     } finally {
       setExportingData(false);
+    }
+  };
+
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setDeletingAccount(true);
+    setActionFeedback(null);
+    try {
+      const res = await apiFetch('/api/auth/account', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          currentPassword: deletePassword,
+          confirm: deleteConfirmChecked,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setActionFeedback({
+          kind: 'err',
+          text: body.error || 'Unable to delete account. Verify your password and confirmation.',
+        });
+        return;
+      }
+      setDeletePassword('');
+      setDeleteConfirmChecked(false);
+      setShowDeleteConfirm(false);
+      onLogoutAll?.();
+      onClose();
+    } catch {
+      setActionFeedback({ kind: 'err', text: 'Network error while deleting account.' });
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -384,9 +425,73 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({
                       <LogOut className="w-3.5 h-3.5" />
                       <span>{revokingSessions ? 'Revoking...' : 'Log Out All Devices'}</span>
                     </button>
+                    <button
+                      type="button"
+                      data-testid="toggle-delete-account-btn"
+                      onClick={() => setShowDeleteConfirm((prev) => !prev)}
+                      className="h-8 px-3 rounded-[7px] border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-950 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      <span>Delete Account</span>
+                    </button>
                   </div>
                 </div>
               </div>
+
+              {showDeleteConfirm && (
+                <form
+                  onSubmit={handleDeleteAccount}
+                  data-testid="delete-account-confirm-form"
+                  className="rounded-[10px] border border-rose-300 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 p-3.5 space-y-2.5"
+                >
+                  <div className="text-[12px] font-semibold text-rose-900 dark:text-rose-200">
+                    Permanently Delete Account &amp; Workspace Data
+                  </div>
+                  <p className="text-[11.5px] text-rose-800/90 dark:text-rose-300/90">
+                    This permanently erases your account, alerts, watchlists, notes, layouts,
+                    presets, and portfolio transactions. This action cannot be undone.
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="password"
+                      value={deletePassword}
+                      onChange={(e) => setDeletePassword(e.target.value)}
+                      placeholder="Current password (email accounts)"
+                      aria-label="Current password to confirm deletion"
+                      className="flex-1 h-9 px-2.5 rounded-[7px] border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-950 text-xs text-[#0f172a] dark:text-slate-100 placeholder:text-[#94a3b8]"
+                    />
+                    <label className="inline-flex items-center gap-1.5 text-[11.5px] text-rose-900 dark:text-rose-200 px-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deleteConfirmChecked}
+                        onChange={(e) => setDeleteConfirmChecked(e.target.checked)}
+                      />
+                      <span>I confirm erasure</span>
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      data-testid="confirm-delete-account-btn"
+                      disabled={deletingAccount || (!deletePassword && !deleteConfirmChecked)}
+                      className="h-8 px-3 rounded-[7px] bg-rose-700 hover:bg-rose-800 text-white text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {deletingAccount ? 'Deleting...' : 'Permanently Delete Account'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDeleteConfirm(false);
+                        setDeletePassword('');
+                        setDeleteConfirmChecked(false);
+                      }}
+                      className="h-8 px-3 rounded-[7px] border border-[#cbd5e1] dark:border-slate-700 bg-white dark:bg-slate-950 text-[11.5px] font-semibold text-[#334155] dark:text-slate-200 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div>
                 <div className="text-[12.5px] font-semibold text-[#0f172a] dark:text-white mb-2">

@@ -592,7 +592,7 @@ export async function fetchLiveNavHistory(
   // 1. Check local SQLite nav_master first
   let localSeries: NavSeriesPoint[] = [];
   if (navDb && navDb.isConnected()) {
-    const history = navDb.getSchemeHistory(cleanCode, { page: 1, pageSize: 500 });
+    const history = navDb.getSchemeHistory(cleanCode, { page: 1, pageSize: 2000 });
     if (history && history.data.length > 0) {
       localSeries = parseMfapiHistorySeries(
         history.data.map((pt) => ({ date: pt.nav_date, nav: pt.nav }))

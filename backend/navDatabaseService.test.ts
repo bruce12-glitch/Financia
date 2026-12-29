@@ -9,6 +9,7 @@ import {
   NavDatabaseService,
   resolveNavDatabaseConfig,
 } from './services/navDatabaseService.ts';
+import { compactNavMasterDb } from './scripts/compactNavMasterDb.ts';
 
 const ROOT_SQL_PATH = path.resolve(process.cwd(), 'amfi_nav_dev.sql');
 const SILENT_LOGGER = {
@@ -203,6 +204,74 @@ test('resolveNavDatabaseConfig supports autoDiscoverMaster while preserving deve
       logger: SILENT_LOGGER,
     });
     assert.equal(svc.getStatus(), svc.getStatus());
+    svc.close();
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('compactNavMasterDb normalizes legacy nav_master into schemes + nav_daily and NavDatabaseService prefers v2', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'financia-nav-compact-'));
+  try {
+    const dataDir = path.join(tempDir, 'backend', 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const legacyPath = path.join(dataDir, 'amfi_nav_master.db');
+    const v2Path = path.join(dataDir, 'amfi_nav_master_v2.db');
+
+    const raw = new Database(legacyPath);
+    raw.exec(`
+      CREATE TABLE nav_master(scheme_code BIGINT, date VARCHAR, nav DOUBLE, scheme_name VARCHAR, isin VARCHAR, "source" VARCHAR);
+      INSERT INTO nav_master VALUES (122639, '2026-01-01', 90.0, 'Parag Parikh Flexi Cap Direct Growth', 'INF879O01027', 'MF');
+      INSERT INTO nav_master VALUES (122639, '2026-01-02', 91.8, 'Parag Parikh Flexi Cap Direct Growth', 'INF879O01027', 'MF');
+      INSERT INTO nav_master VALUES (122639, '2026-01-03', 92.718, 'Parag Parikh Flexi Cap Direct Growth', 'INF879O01027', 'MF');
+      INSERT INTO nav_master VALUES (100027, '2026-01-02', 12.5, 'Alpha Sovereign Debt Direct', 'INF000DEBT01', 'SIF');
+    `);
+    raw.close();
+
+    const compacted = compactNavMasterDb({
+      sourcePath: legacyPath,
+      targetPath: v2Path,
+      logger: SILENT_LOGGER,
+    });
+    assert.equal(compacted.sourceRows, 4);
+    assert.equal(compacted.normalizedRows, 4);
+    assert.equal(compacted.distinctSchemes, 2);
+    assert.equal(fs.existsSync(v2Path), true);
+
+    const discovered = resolveNavDatabaseConfig({
+      env: { NODE_ENV: 'production' },
+      cwd: tempDir,
+    });
+    assert.equal(discovered.dbPath, v2Path);
+
+    const svc = new NavDatabaseService({
+      env: { NODE_ENV: 'production' },
+      cwd: tempDir,
+      logger: SILENT_LOGGER,
+    });
+    const status = svc.getStatus();
+    assert.equal(status.totalRows, 4);
+    assert.equal(status.distinctSchemes, 2);
+    assert.deepEqual(status.sources, ['MF', 'SIF']);
+
+    const search = svc.searchSchemes('parag parikh', 10);
+    assert.equal(search.length, 1);
+    assert.equal(search[0].scheme_code, 122639);
+
+    const detail = svc.getSchemeDetail('INF879O01027');
+    assert.ok(detail);
+    assert.equal(detail.latest_nav, 92.718);
+    assert.equal(detail.observation_count, 3);
+
+    const hist = svc.getSchemeHistory('122639', { page: 1, pageSize: 2 });
+    assert.ok(hist);
+    assert.equal(hist.total, 3);
+    assert.equal(hist.has_more, true);
+    assert.equal(hist.data.length, 2);
+    assert.equal(hist.data[0].nav_date, '2026-01-03');
+    assert.equal(hist.data[0].day_change_pct, 1);
+    assert.equal(hist.data[1].nav_date, '2026-01-02');
+    assert.equal(hist.data[1].day_change_pct, 2);
     svc.close();
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });

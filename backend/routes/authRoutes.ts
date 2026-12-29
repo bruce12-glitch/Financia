@@ -12,16 +12,17 @@ import {
   validateAuthCredentials,
 } from '../../frontend/utils/authEngine.ts';
 import {
+  AuthBusyError,
   ensureDemoInvestorAccount,
   extractBearerOrCookieToken,
   getAuthenticatedUser,
-  hashPassword,
+  hashPasswordAsync,
   needsPasswordRehash,
   revokeAuthToken,
-  runDummyPasswordCheck,
+  runDummyPasswordCheckAsync,
   signAuthToken,
   verifyAuthToken,
-  verifyPassword,
+  verifyPasswordAsync,
 } from '../services/authService.ts';
 import { financiaStore, type PersistenceStore, type StoredAccountRecord } from '../services/persistenceService.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
@@ -198,178 +199,204 @@ export function createAuthRouter(store: PersistenceStore = financiaStore): Route
   const router = Router();
   ensureDemoInvestorAccount(store);
 
-  router.post('/register', (req, res) => {
-    const body = (req.body || {}) as {
-      email?: string;
-      password?: string;
-      name?: string;
-    };
-    const email = normalizeEmail(String(body.email || ''));
-    const password = String(body.password || '');
-    const preferredName = typeof body.name === 'string' ? body.name.trim() : '';
-
-    const validation = validateAuthCredentials({
-      mode: 'signup',
-      email,
-      password,
-      name: preferredName,
-    });
-    if (!validation.valid) {
-      const firstError =
-        validation.fieldErrors.email ||
-        validation.fieldErrors.password ||
-        validation.fieldErrors.name ||
-        'Invalid account details.';
-      res.status(400).json({ error: firstError, fieldErrors: validation.fieldErrors });
-      return;
+  const handleAuthBusy = (res: express.Response, err: unknown): boolean => {
+    if (err instanceof AuthBusyError) {
+      res.setHeader('Retry-After', '2');
+      res.status(503).json({ error: err.message });
+      return true;
     }
+    return false;
+  };
 
-    if (store.hasAccount(email)) {
-      res.status(409).json({
-        error: 'An account with this email already exists. Please log in instead.',
+  router.post('/register', async (req, res, next) => {
+    try {
+      const body = (req.body || {}) as {
+        email?: string;
+        password?: string;
+        name?: string;
+      };
+      const email = normalizeEmail(String(body.email || ''));
+      const password = String(body.password || '');
+      const preferredName = typeof body.name === 'string' ? body.name.trim() : '';
+
+      const validation = validateAuthCredentials({
+        mode: 'signup',
+        email,
+        password,
+        name: preferredName,
       });
-      return;
+      if (!validation.valid) {
+        const firstError =
+          validation.fieldErrors.email ||
+          validation.fieldErrors.password ||
+          validation.fieldErrors.name ||
+          'Invalid account details.';
+        res.status(400).json({ error: firstError, fieldErrors: validation.fieldErrors });
+        return;
+      }
+
+      if (store.hasAccount(email)) {
+        res.status(409).json({
+          error: 'An account with this email already exists. Please log in instead.',
+        });
+        return;
+      }
+
+      const salt = crypto.randomBytes(16).toString('hex');
+      const { displayName, initials } = deriveDisplayNameAndInitials(preferredName, email);
+      const role: AuthUser['role'] = getAllowedAdminEmails().has(email) ? 'admin' : 'investor';
+      const user: AuthUser = {
+        id: `usr_${crypto.randomUUID().slice(0, 12)}`,
+        name: displayName,
+        email,
+        provider: 'email',
+        initials,
+        createdAt: new Date().toISOString(),
+        role,
+      };
+
+      const passwordHash = await hashPasswordAsync(password, salt);
+      if (store.hasAccount(email)) {
+        res.status(409).json({
+          error: 'An account with this email already exists. Please log in instead.',
+        });
+        return;
+      }
+
+      store.setAccount(email, {
+        user,
+        salt,
+        passwordHash,
+        tokenVersion: 1,
+      });
+
+      const token = signAuthToken(user, { tokenVersion: 1 });
+      setSessionCookie(req, res, token);
+      securityAuditLog.record({
+        event: 'auth.register',
+        userId: user.id,
+        rawIp: extractClientIp(req),
+        detail: 'New investor workspace account registered via email',
+      });
+      res.status(201).json({ user, token });
+    } catch (err) {
+      if (!handleAuthBusy(res, err)) next(err);
     }
-
-    const salt = crypto.randomBytes(16).toString('hex');
-    const { displayName, initials } = deriveDisplayNameAndInitials(preferredName, email);
-    const role: AuthUser['role'] = getAllowedAdminEmails().has(email) ? 'admin' : 'investor';
-    const user: AuthUser = {
-      id: `usr_${crypto.randomUUID().slice(0, 12)}`,
-      name: displayName,
-      email,
-      provider: 'email',
-      initials,
-      createdAt: new Date().toISOString(),
-      role,
-    };
-
-    store.setAccount(email, {
-      user,
-      salt,
-      passwordHash: hashPassword(password, salt),
-      tokenVersion: 1,
-    });
-
-    const token = signAuthToken(user, { tokenVersion: 1 });
-    setSessionCookie(req, res, token);
-    securityAuditLog.record({
-      event: 'auth.register',
-      userId: user.id,
-      rawIp: extractClientIp(req),
-      detail: 'New investor workspace account registered via email',
-    });
-    res.status(201).json({ user, token });
   });
 
-  router.post('/login', (req, res) => {
-    const body = (req.body || {}) as { email?: string; password?: string };
-    const email = normalizeEmail(String(body.email || ''));
-    const password = String(body.password || '');
+  router.post('/login', async (req, res, next) => {
+    try {
+      const body = (req.body || {}) as { email?: string; password?: string };
+      const email = normalizeEmail(String(body.email || ''));
+      const password = String(body.password || '');
 
-    const validation = validateAuthCredentials({
-      mode: 'login',
-      email,
-      password,
-    });
-    if (!validation.valid) {
-      const firstError =
-        validation.fieldErrors.email ||
-        validation.fieldErrors.password ||
-        'Please enter your email and password.';
-      res.status(400).json({ error: firstError, fieldErrors: validation.fieldErrors });
-      return;
-    }
-
-    const nowMs = Date.now();
-    const record = store.getAccount(email);
-    if (!record) {
-      runDummyPasswordCheck(password);
-      securityAuditLog.record({
-        event: 'auth.login.failed',
-        userId: null,
-        rawIp: extractClientIp(req),
-        detail: 'Rejected sign-in attempt due to invalid credentials',
-        severity: 'warning',
-      });
-      res.status(401).json({
-        error: 'Invalid email or password.',
-      });
-      return;
-    }
-
-    if (record.lockedUntilMs && record.lockedUntilMs > nowMs) {
-      const retryAfterSec = Math.max(1, Math.ceil((record.lockedUntilMs - nowMs) / 1000));
-      res.setHeader('Retry-After', String(retryAfterSec));
-      securityAuditLog.record({
-        event: 'auth.lockout',
-        userId: record.user.id,
-        rawIp: extractClientIp(req),
-        detail: 'Blocked login attempt during active brute-force account cooldown',
-        severity: 'warning',
-      });
-      res.status(429).json({
-        error: 'Account temporarily locked due to repeated failed sign-in attempts. Try again later.',
-        retryAfterSeconds: retryAfterSec,
-      });
-      return;
-    }
-
-    if (!verifyPassword(password, record.salt, record.passwordHash)) {
-      const lockStatus = store.recordFailedLoginAttempt(
+      const validation = validateAuthCredentials({
+        mode: 'login',
         email,
-        MAX_FAILED_LOGIN_ATTEMPTS,
-        LOCKOUT_DURATION_MS,
-        nowMs
-      );
-      securityAuditLog.record({
-        event: lockStatus.lockedNow ? 'auth.lockout' : 'auth.login.failed',
-        userId: record.user.id,
-        rawIp: extractClientIp(req),
-        detail: lockStatus.lockedNow
-          ? 'Account locked after 5 consecutive invalid sign-in attempts'
-          : 'Rejected sign-in attempt due to invalid credentials',
-        severity: 'warning',
+        password,
       });
-      if (lockStatus.lockedNow) {
-        const retryAfterSec = Math.ceil(LOCKOUT_DURATION_MS / 1000);
+      if (!validation.valid) {
+        const firstError =
+          validation.fieldErrors.email ||
+          validation.fieldErrors.password ||
+          'Please enter your email and password.';
+        res.status(400).json({ error: firstError, fieldErrors: validation.fieldErrors });
+        return;
+      }
+
+      const nowMs = Date.now();
+      const record = store.getAccount(email);
+      if (!record) {
+        await runDummyPasswordCheckAsync(password);
+        securityAuditLog.record({
+          event: 'auth.login.failed',
+          userId: null,
+          rawIp: extractClientIp(req),
+          detail: 'Rejected sign-in attempt due to invalid credentials',
+          severity: 'warning',
+        });
+        res.status(401).json({
+          error: 'Invalid email or password.',
+        });
+        return;
+      }
+
+      if (record.lockedUntilMs && record.lockedUntilMs > nowMs) {
+        const retryAfterSec = Math.max(1, Math.ceil((record.lockedUntilMs - nowMs) / 1000));
         res.setHeader('Retry-After', String(retryAfterSec));
+        securityAuditLog.record({
+          event: 'auth.lockout',
+          userId: record.user.id,
+          rawIp: extractClientIp(req),
+          detail: 'Blocked login attempt during active brute-force account cooldown',
+          severity: 'warning',
+        });
         res.status(429).json({
-          error: 'Account temporarily locked after repeated invalid password attempts.',
+          error: 'Account temporarily locked due to repeated failed sign-in attempts. Try again later.',
           retryAfterSeconds: retryAfterSec,
         });
         return;
       }
-      res.status(401).json({
-        error: 'Invalid email or password.',
+
+      if (!(await verifyPasswordAsync(password, record.salt, record.passwordHash))) {
+        const lockStatus = store.recordFailedLoginAttempt(
+          email,
+          MAX_FAILED_LOGIN_ATTEMPTS,
+          LOCKOUT_DURATION_MS,
+          nowMs
+        );
+        securityAuditLog.record({
+          event: lockStatus.lockedNow ? 'auth.lockout' : 'auth.login.failed',
+          userId: record.user.id,
+          rawIp: extractClientIp(req),
+          detail: lockStatus.lockedNow
+            ? 'Account locked after 5 consecutive invalid sign-in attempts'
+            : 'Rejected sign-in attempt due to invalid credentials',
+          severity: 'warning',
+        });
+        if (lockStatus.lockedNow) {
+          const retryAfterSec = Math.ceil(LOCKOUT_DURATION_MS / 1000);
+          res.setHeader('Retry-After', String(retryAfterSec));
+          res.status(429).json({
+            error: 'Account temporarily locked after repeated invalid password attempts.',
+            retryAfterSeconds: retryAfterSec,
+          });
+          return;
+        }
+        res.status(401).json({
+          error: 'Invalid email or password.',
+        });
+        return;
+      }
+
+      store.resetFailedLoginAttempts(email);
+
+      // Transparently upgrade legacy N=16384 scrypt hashes to v2 parameters upon verified sign-in
+      if (needsPasswordRehash(record.passwordHash)) {
+        const nextSalt = crypto.randomBytes(16).toString('hex');
+        const upgradedHash = await hashPasswordAsync(password, nextSalt);
+        store.setAccount(email, {
+          ...record,
+          salt: nextSalt,
+          passwordHash: upgradedHash,
+        });
+      }
+
+      const freshRecord = store.getAccount(email) ?? record;
+      const syncedUser = syncAccountRole(email, freshRecord, store);
+      const tokenVersion = freshRecord.tokenVersion ?? 1;
+      const token = signAuthToken(syncedUser, { tokenVersion });
+      setSessionCookie(req, res, token);
+      securityAuditLog.record({
+        event: 'auth.login.success',
+        userId: syncedUser.id,
+        rawIp: extractClientIp(req),
+        detail: 'Signed in via password verification (scrypt)',
       });
-      return;
+      res.json({ user: syncedUser, token });
+    } catch (err) {
+      if (!handleAuthBusy(res, err)) next(err);
     }
-
-    store.resetFailedLoginAttempts(email);
-
-    // Transparently upgrade legacy N=16384 scrypt hashes to v2 parameters upon verified sign-in
-    if (needsPasswordRehash(record.passwordHash)) {
-      const nextSalt = crypto.randomBytes(16).toString('hex');
-      store.setAccount(email, {
-        ...record,
-        salt: nextSalt,
-        passwordHash: hashPassword(password, nextSalt),
-      });
-    }
-
-    const freshRecord = store.getAccount(email) ?? record;
-    const syncedUser = syncAccountRole(email, freshRecord, store);
-    const tokenVersion = freshRecord.tokenVersion ?? 1;
-    const token = signAuthToken(syncedUser, { tokenVersion });
-    setSessionCookie(req, res, token);
-    securityAuditLog.record({
-      event: 'auth.login.success',
-      userId: syncedUser.id,
-      rawIp: extractClientIp(req),
-      detail: 'Signed in via password verification (scrypt)',
-    });
-    res.json({ user: syncedUser, token });
   });
 
   // Fail-closed federated OAuth endpoint: requires a cryptographically verified Firebase ID token.
@@ -472,72 +499,76 @@ export function createAuthRouter(store: PersistenceStore = financiaStore): Route
     res.json({ authenticated: true, user: refreshedUser });
   });
 
-  router.post('/change-password', (req, res) => {
-    const token = extractBearerOrCookieToken(req);
-    const user = token ? verifyAuthToken(token, store) : null;
-    if (!user) {
-      res.status(401).json({ error: 'Authentication required to change password.' });
-      return;
-    }
+  router.post('/change-password', async (req, res, next) => {
+    try {
+      const token = extractBearerOrCookieToken(req);
+      const user = token ? verifyAuthToken(token, store) : null;
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required to change password.' });
+        return;
+      }
 
-    const body = (req.body || {}) as {
-      currentPassword?: unknown;
-      newPassword?: unknown;
-    };
-    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
-    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+      const body = (req.body || {}) as {
+        currentPassword?: unknown;
+        newPassword?: unknown;
+      };
+      const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
 
-    const account = store.getAccountById(user.id);
-    if (!account) {
-      res.status(404).json({ error: 'Account record not found.' });
-      return;
-    }
-    if (!account.passwordHash || !verifyPassword(currentPassword, account.salt, account.passwordHash)) {
+      const account = store.getAccountById(user.id);
+      if (!account) {
+        res.status(404).json({ error: 'Account record not found.' });
+        return;
+      }
+      if (!account.passwordHash || !(await verifyPasswordAsync(currentPassword, account.salt, account.passwordHash))) {
+        securityAuditLog.record({
+          event: 'auth.login.failed',
+          userId: user.id,
+          rawIp: extractClientIp(req),
+          detail: 'Rejected password change due to incorrect current password',
+          severity: 'warning',
+        });
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+
+      const validation = validateAuthCredentials({
+        mode: 'signup',
+        email: account.user.email,
+        password: newPassword,
+        name: account.user.name,
+      });
+      if (!validation.valid) {
+        res.status(400).json({
+          error: validation.fieldErrors.password || 'New password does not meet security policy.',
+          fieldErrors: validation.fieldErrors,
+        });
+        return;
+      }
+      if (currentPassword === newPassword) {
+        res.status(400).json({ error: 'New password must differ from your current password.' });
+        return;
+      }
+
+      const nextSalt = crypto.randomBytes(16).toString('hex');
+      const nextHash = await hashPasswordAsync(newPassword, nextSalt);
+      const nextTokenVersion = store.updateUserPassword(user.id, nextSalt, nextHash);
+      if (token) {
+        revokeAuthToken(token, store);
+      }
+
+      const nextToken = signAuthToken(account.user, { tokenVersion: nextTokenVersion });
+      setSessionCookie(req, res, nextToken);
       securityAuditLog.record({
-        event: 'auth.login.failed',
+        event: 'auth.password_changed',
         userId: user.id,
         rawIp: extractClientIp(req),
-        detail: 'Rejected password change due to incorrect current password',
-        severity: 'warning',
+        detail: 'Password rotated and all prior workspace sessions invalidated',
       });
-      res.status(401).json({ error: 'Current password is incorrect.' });
-      return;
+      res.json({ ok: true, user: account.user, token: nextToken });
+    } catch (err) {
+      if (!handleAuthBusy(res, err)) next(err);
     }
-
-    const validation = validateAuthCredentials({
-      mode: 'signup',
-      email: account.user.email,
-      password: newPassword,
-      name: account.user.name,
-    });
-    if (!validation.valid) {
-      res.status(400).json({
-        error: validation.fieldErrors.password || 'New password does not meet security policy.',
-        fieldErrors: validation.fieldErrors,
-      });
-      return;
-    }
-    if (currentPassword === newPassword) {
-      res.status(400).json({ error: 'New password must differ from your current password.' });
-      return;
-    }
-
-    const nextSalt = crypto.randomBytes(16).toString('hex');
-    const nextHash = hashPassword(newPassword, nextSalt);
-    const nextTokenVersion = store.updateUserPassword(user.id, nextSalt, nextHash);
-    if (token) {
-      revokeAuthToken(token, store);
-    }
-
-    const nextToken = signAuthToken(account.user, { tokenVersion: nextTokenVersion });
-    setSessionCookie(req, res, nextToken);
-    securityAuditLog.record({
-      event: 'auth.password_changed',
-      userId: user.id,
-      rawIp: extractClientIp(req),
-      detail: 'Password rotated and all prior workspace sessions invalidated',
-    });
-    res.json({ ok: true, user: account.user, token: nextToken });
   });
 
   router.post('/logout', (req, res) => {
@@ -574,6 +605,61 @@ export function createAuthRouter(store: PersistenceStore = financiaStore): Route
     });
     clearSessionCookie(req, res);
     res.json({ ok: true, tokenVersion: nextVersion });
+  });
+
+  router.delete('/account', async (req, res, next) => {
+    try {
+      const token = extractBearerOrCookieToken(req);
+      const user = token ? verifyAuthToken(token, store) : null;
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required to delete account.' });
+        return;
+      }
+
+      const account = store.getAccountById(user.id);
+      if (!account) {
+        res.status(404).json({ error: 'Account record not found.' });
+        return;
+      }
+
+      const body = (req.body || {}) as { currentPassword?: unknown; confirm?: unknown };
+      if (account.passwordHash) {
+        const currentPassword =
+          typeof body.currentPassword === 'string' ? body.currentPassword : '';
+        if (!currentPassword) {
+          res.status(400).json({ error: 'Current password is required to delete your account.' });
+          return;
+        }
+        if (!(await verifyPasswordAsync(currentPassword, account.salt, account.passwordHash))) {
+          res.status(401).json({ error: 'Current password is incorrect.' });
+          return;
+        }
+      } else if (body.confirm !== true) {
+        res.status(400).json({ error: 'Explicit confirmation is required to delete your account.' });
+        return;
+      }
+
+      if (token) {
+        revokeAuthToken(token, store);
+      }
+      store.incrementTokenVersion(user.id);
+      const deleted = store.deleteUserAccount(user.id);
+      if (!deleted) {
+        res.status(404).json({ error: 'Account record not found.' });
+        return;
+      }
+
+      securityAuditLog.record({
+        event: 'auth.account_deleted',
+        userId: null,
+        rawIp: extractClientIp(req),
+        detail: 'Account and user-scoped workspace records permanently erased (DPDP request)',
+      });
+      clearSessionCookie(req, res);
+      res.json({ ok: true, deleted: true });
+    } catch (err) {
+      if (!handleAuthBusy(res, err)) next(err);
+    }
   });
 
   return router;

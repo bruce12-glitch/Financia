@@ -1,0 +1,23 @@
+# Litestream WAL replication template for Financia SQLite user workspace
+# Replicates user_workspace.db continuously to Cloudflare R2 (10 GB free tier).
+# Supply credentials strictly via runtime environment variables (never commit keys):
+#   LITESTREAM_R2_BUCKET
+#   LITESTREAM_R2_ENDPOINT        (e.g., https://<account-id>.r2.cloudflarestorage.com)
+#   LITESTREAM_ACCESS_KEY_ID
+#   LITESTREAM_SECRET_ACCESS_KEY
+#   FINANCIA_WORKSPACE_DB_PATH    (default: /data/user_workspace.db)
+
+dbs:
+  - path: ${FINANCIA_WORKSPACE_DB_PATH}
+    meta-path: /data/.litestream-workspace
+    replicas:
+      - type: s3
+        bucket: ${LITESTREAM_R2_BUCKET}
+        path: financia/user_workspace.db
+        endpoint: ${LITESTREAM_R2_ENDPOINT}
+        region: auto
+        force-path-style: true
+        sync-interval: 10s
+        snapshot-interval: 6h
+        retention: 168h
+        validation-interval: 12h

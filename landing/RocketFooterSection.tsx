@@ -7,6 +7,7 @@ interface RocketFooterSectionProps {
   onToggleRegion: () => void;
   onJumpToSection: (sectionId: string) => void;
   onOpenSearch: () => void;
+  onOpenLegal?: (tab: 'privacy' | 'terms' | 'sebi') => void;
 }
 
 const FOOTER_COLUMNS = [
@@ -53,6 +54,7 @@ export const RocketFooterSection: React.FC<RocketFooterSectionProps> = ({
   onToggleRegion,
   onJumpToSection,
   onOpenSearch,
+  onOpenLegal,
 }) => {
   return (
     <footer
@@ -189,6 +191,34 @@ export const RocketFooterSection: React.FC<RocketFooterSectionProps> = ({
               <p className="pt-1 text-[#64748b]">
                 For informational and research purposes only. Not SEBI-registered investment advice.
               </p>
+              {onOpenLegal && (
+                <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] font-medium text-[#334155]">
+                  <button
+                    type="button"
+                    data-testid="footer-legal-privacy"
+                    onClick={() => onOpenLegal('privacy')}
+                    className="hover:text-[#2563eb] underline-offset-2 hover:underline cursor-pointer"
+                  >
+                    Privacy Policy
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="footer-legal-terms"
+                    onClick={() => onOpenLegal('terms')}
+                    className="hover:text-[#2563eb] underline-offset-2 hover:underline cursor-pointer"
+                  >
+                    Terms
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="footer-legal-sebi"
+                    onClick={() => onOpenLegal('sebi')}
+                    className="hover:text-[#2563eb] underline-offset-2 hover:underline cursor-pointer"
+                  >
+                    SEBI Disclosures
+                  </button>
+                </div>
+              )}
               <p className="pt-1 font-medium text-[#090e1a]">© 2026 Financia</p>
             </div>
           </div>

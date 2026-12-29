@@ -53,7 +53,9 @@ interface CoalescedFetchOutcome<T> {
   updatedAtUtc: string;
 }
 
-export class MarketApiGateway {
+import type { CachePort } from './ports.ts';
+
+export class MarketApiGateway implements CachePort {
   private readonly maxEntries: number;
   private readonly cache = new Map<string, GatewayCacheEntry<unknown>>();
   private readonly inFlight = new Map<string, Promise<CoalescedFetchOutcome<unknown>>>();

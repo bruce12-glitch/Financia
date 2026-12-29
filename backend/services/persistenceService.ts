@@ -103,6 +103,9 @@ export function createPersistenceStore(filePath: string = DEFAULT_STORE_PATH) {
     setAccount(email: string, record: StoredAccountRecord): void {
       workspaceDb.setAccount(email, record);
     },
+    deleteUserAccount(userId: string): boolean {
+      return workspaceDb.deleteUserAccount(userId);
+    },
     recordFailedLoginAttempt(
       email: string,
       maxAttempts?: number,

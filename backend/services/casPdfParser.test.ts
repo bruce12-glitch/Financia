@@ -16,6 +16,7 @@ import {
   generateSampleNsdlCasPdf,
 } from './casSamplePdfGenerator.ts';
 import { createCasParserRouter } from '../routes/casParserRoutes.ts';
+import { casPdfWorkerPool } from './casPdfWorkerPool.ts';
 import { signAuthToken } from './authService.ts';
 import { createPersistenceStore } from './persistenceService.ts';
 import { computeFifoPortfolioValuation } from '../../frontend/features/portfolio/portfolioLedgerEngine.ts';
@@ -260,5 +261,29 @@ test('HTTP POST /api/portfolio/cas/parse-pdf enforces 401 auth gate, multipart u
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();
+  }
+});
+
+test('casPdfWorkerPool handles 5 concurrent NSDL CAS PDF parses without crashing or leaking workers', async () => {
+  const nsdlPdf = generateSampleNsdlCasPdf();
+  try {
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => casPdfWorkerPool.parse(nsdlPdf))
+    );
+
+    assert.equal(results.length, 5);
+    for (const result of results) {
+      assert.equal(result.statementMeta.provider, 'NSDL_CAS');
+      assert.equal(result.transactions.length, 8);
+      assert.equal(result.reconciliation.matchedFolios, 4);
+    }
+
+    const stats = casPdfWorkerPool.getStats();
+    assert.equal(stats.active, 0);
+    assert.equal(stats.queued, 0);
+    assert.ok(stats.total >= 1 && stats.total <= 2, `Expected total in [1, 2], got ${stats.total}`);
+    assert.equal(stats.idle, stats.total);
+  } finally {
+    await casPdfWorkerPool.shutdown();
   }
 });

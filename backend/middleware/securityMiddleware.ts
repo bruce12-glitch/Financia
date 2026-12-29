@@ -33,6 +33,31 @@ export function extractClientIp(req: express.Request): string {
   return req.ip || req.socket?.remoteAddress || '127.0.0.1';
 }
 
+export const PUBLIC_DAILY_CACHE_CONTROL =
+  'public, max-age=60, s-maxage=300, stale-while-revalidate=86400';
+
+/**
+ * Sends JSON with weak ETag + Cache-Control for CDN/browser edge offloading (304 on match).
+ */
+export function sendCachedJson(
+  req: express.Request,
+  res: express.Response,
+  payload: unknown,
+  cacheControl: string = PUBLIC_DAILY_CACHE_CONTROL,
+  etagSource?: unknown
+): void {
+  const body = JSON.stringify(payload);
+  const hashInput = etagSource !== undefined ? JSON.stringify(etagSource) : body;
+  const etag = `W/"${crypto.createHash('sha256').update(hashInput).digest('hex').slice(0, 16)}"`;
+  res.setHeader('Cache-Control', cacheControl);
+  res.setHeader('ETag', etag);
+  if (req.headers['if-none-match'] === etag) {
+    res.status(304).end();
+    return;
+  }
+  res.type('application/json').send(body);
+}
+
 export function buildContentSecurityPolicy(env: NodeJS.ProcessEnv = process.env): string {
   const connectSources = ["'self'", 'https:', 'wss:'];
   const nodeEnv = String(env.NODE_ENV || 'development').trim().toLowerCase();

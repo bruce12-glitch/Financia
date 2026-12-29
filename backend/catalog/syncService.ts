@@ -1,6 +1,9 @@
+import { promisify } from 'util';
 import zlib from 'zlib';
 import { marketApiGateway } from '../services/apiGatewayCache.ts';
 import { FinanciaMutualFundDatabase, type TerminalSchemeRecord } from './database.ts';
+
+const gunzipAsync = promisify(zlib.gunzip);
 
 const MF_PORTFOLIO_HOLDINGS_URL = 'https://api.tigzig.com/downloads/mf_portfolio_holdings.csv';
 const MF_SCHEME_DETAILS_URL = 'https://api.tigzig.com/mf/v1/download/scheme_details_latest.csv.gz';
@@ -195,7 +198,7 @@ export class DatasetSyncService {
         throw new Error(`Dataset payload exceeds ${MAX_DATASET_BYTES} bytes limit.`);
       }
       return gunzip
-        ? zlib.gunzipSync(rawBuf, { maxOutputLength: MAX_DATASET_BYTES }).toString('utf8')
+        ? (await gunzipAsync(rawBuf, { maxOutputLength: MAX_DATASET_BYTES })).toString('utf8')
         : rawBuf.toString('utf8');
     } finally {
       clearTimeout(timer);

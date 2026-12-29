@@ -14,8 +14,8 @@ import {
   type CasSchemeResolver,
   inferAssetClassFromScheme,
   MAX_CAS_PDF_BYTES,
-  parseCasPdfBuffer,
 } from '../services/casPdfParser.ts';
+import { casPdfWorkerPool, CasWorkerBusyError } from '../services/casPdfWorkerPool.ts';
 import {
   generateSampleCdslCasPdf,
   generateSampleNsdlCasPdf,
@@ -34,8 +34,10 @@ interface IdempotencyRecord {
   createdAtMs: number;
 }
 
-const IDEMPOTENCY_TTL_MS = 30 * 60 * 1000;
-const MAX_IDEMPOTENCY_ENTRIES = 500;
+const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+const FALLBACK_IDEMPOTENCY_TTL_MS = 30 * 60 * 1000;
+const MAX_IDEMPOTENCY_ENTRIES = 100;
+const CAS_IDEMPOTENCY_SCOPE = 'cas-parse';
 
 export function createCasParserRouter(
   mfDb?: FinanciaMutualFundDatabase,
@@ -96,7 +98,7 @@ export function createCasParserRouter(
   const pruneIdempotencyCache = () => {
     const now = Date.now();
     for (const [k, rec] of idempotencyCache.entries()) {
-      if (now - rec.createdAtMs > IDEMPOTENCY_TTL_MS) {
+      if (now - rec.createdAtMs > FALLBACK_IDEMPOTENCY_TTL_MS) {
         idempotencyCache.delete(k);
       }
     }
@@ -234,37 +236,92 @@ export function createCasParserRouter(
         .digest('hex');
       const scopedCacheKey = idempotencyKey ? `${tenantScope}:${idempotencyKey}` : null;
 
-      if (scopedCacheKey) {
-        pruneIdempotencyCache();
-        const existing = idempotencyCache.get(scopedCacheKey);
-        if (existing) {
-          if (existing.payloadHash !== payloadHash) {
-            res.status(422).json({
-              code: 'IDEMPOTENCY_CONFLICT',
-              error:
-                'Idempotency-Key was already used with a different CAS PDF payload. Generate a new key.',
-            });
+      if (idempotencyKey) {
+        if (store && authUser) {
+          const persisted = store.getIdempotencyRecord(
+            authUser.id,
+            CAS_IDEMPOTENCY_SCOPE,
+            idempotencyKey
+          );
+          if (persisted) {
+            if (persisted.payloadHash !== payloadHash) {
+              res.status(422).json({
+                code: 'IDEMPOTENCY_CONFLICT',
+                error:
+                  'Idempotency-Key was already used with a different CAS PDF payload. Generate a new key.',
+              });
+              return;
+            }
+            res.setHeader('X-Idempotency-Replayed', 'true');
+            res.status(persisted.statusCode).type('application/json').send(persisted.responseJson);
             return;
           }
-          res.setHeader('X-Idempotency-Replayed', 'true');
-          res.status(existing.statusCode).json(existing.responseBody);
-          return;
+        } else if (scopedCacheKey) {
+          pruneIdempotencyCache();
+          const existing = idempotencyCache.get(scopedCacheKey);
+          if (existing) {
+            if (existing.payloadHash !== payloadHash) {
+              res.status(422).json({
+                code: 'IDEMPOTENCY_CONFLICT',
+                error:
+                  'Idempotency-Key was already used with a different CAS PDF payload. Generate a new key.',
+              });
+              return;
+            }
+            res.setHeader('X-Idempotency-Replayed', 'true');
+            res.status(existing.statusCode).json(existing.responseBody);
+            return;
+          }
         }
       }
 
       try {
-        const result = await parseCasPdfBuffer(req.file.buffer, {
-          password: parsedFields.data.password,
-          schemeResolver: buildSchemeResolver(),
-        });
+        const result = await casPdfWorkerPool.parse(
+          req.file.buffer,
+          parsedFields.data.password
+        );
+        const resolver = buildSchemeResolver();
+        if (resolver) {
+          for (const tx of result.transactions) {
+            const enriched = resolver(tx.isin ?? null, tx.schemeName);
+            if (enriched) {
+              tx.symbol = enriched.symbol;
+              tx.schemeName = enriched.schemeName;
+              tx.assetClass = enriched.assetClass;
+              if (enriched.currency) tx.currency = enriched.currency;
+            }
+          }
+          for (const folio of result.reconciliation.folios) {
+            const enriched = resolver(folio.isin ?? null, folio.schemeName);
+            if (enriched) {
+              folio.symbol = enriched.symbol;
+              folio.schemeName = enriched.schemeName;
+              folio.assetClass = enriched.assetClass;
+            }
+          }
+        }
 
-        if (scopedCacheKey) {
-          idempotencyCache.set(scopedCacheKey, {
-            payloadHash,
-            statusCode: 200,
-            responseBody: result,
-            createdAtMs: Date.now(),
-          });
+        if (idempotencyKey) {
+          if (store && authUser) {
+            const nowMs = Date.now();
+            store.saveIdempotencyRecord({
+              userId: authUser.id,
+              scope: CAS_IDEMPOTENCY_SCOPE,
+              key: idempotencyKey,
+              payloadHash,
+              statusCode: 200,
+              responseJson: JSON.stringify(result),
+              createdAtMs: nowMs,
+              expiresAtMs: nowMs + IDEMPOTENCY_TTL_MS,
+            });
+          } else if (scopedCacheKey) {
+            idempotencyCache.set(scopedCacheKey, {
+              payloadHash,
+              statusCode: 200,
+              responseBody: result,
+              createdAtMs: Date.now(),
+            });
+          }
         }
 
         // PII-free structured audit entry (never logs password, PAN, raw folio, or file text)
@@ -278,6 +335,14 @@ export function createCasParserRouter(
 
         res.status(200).json(result);
       } catch (err: unknown) {
+        if (err instanceof CasWorkerBusyError) {
+          res.setHeader('Retry-After', '5');
+          res.status(503).json({
+            code: 'PARSER_BUSY',
+            error: err.message,
+          });
+          return;
+        }
         if (err instanceof CasPdfPasswordError) {
           res.status(422).json({
             code: err.code,
@@ -306,6 +371,8 @@ export function createCasParserRouter(
           code: 'PARSE_FAILED',
           error: 'Could not parse the uploaded CAS PDF statement. Please verify the file and try again.',
         });
+      } finally {
+        req.file?.buffer?.fill(0);
       }
     }
   );

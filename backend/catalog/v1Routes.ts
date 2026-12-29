@@ -9,7 +9,11 @@ import {
   type LiquidityStressAssessment,
   type Sebi2026TaxonomyResult,
 } from '../../frontend/utils/sebiTaxonomyEngine.ts';
-import { createRateLimiter, extractClientIp } from '../middleware/securityMiddleware.ts';
+import {
+  createRateLimiter,
+  extractClientIp,
+  sendCachedJson,
+} from '../middleware/securityMiddleware.ts';
 import { marketApiGateway } from '../services/apiGatewayCache.ts';
 import { getAuthenticatedUser } from '../services/authService.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
@@ -346,14 +350,21 @@ export function createV1Router(
             catalogFallback: raw ? { nav: raw.nav, navDate: raw.nav_date } : null,
           }),
       });
-      res.json({
-        schemeCode: resolvedCode,
-        source: result.data.source,
-        history: result.data.fullSeries,
-        data: result.data.fullSeries,
-        cacheStatus: result.cacheStatus,
-        updatedAtUtc: result.updatedAtUtc,
-      });
+      res.setHeader('X-Cache-Status', result.cacheStatus);
+      sendCachedJson(
+        req,
+        res,
+        {
+          schemeCode: resolvedCode,
+          source: result.data.source,
+          history: result.data.fullSeries,
+          data: result.data.fullSeries,
+          cacheStatus: result.cacheStatus,
+          updatedAtUtc: result.updatedAtUtc,
+        },
+        undefined,
+        { schemeCode: resolvedCode, source: result.data.source, updatedAtUtc: result.updatedAtUtc }
+      );
     })
   );
 

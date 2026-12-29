@@ -7,6 +7,7 @@ export type AuditEventType =
   | 'auth.lockout'
   | 'auth.password_changed'
   | 'auth.logout_all'
+  | 'auth.account_deleted'
   | 'auth.oauth.rejected'
   | 'auth.register'
   | 'auth.logout'

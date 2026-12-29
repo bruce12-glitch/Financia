@@ -105,6 +105,7 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [password, setPassword] = useState<string>('');
+  const [piiConsentAccepted, setPiiConsentAccepted] = useState<boolean>(false);
   const [needsPassword, setNeedsPassword] = useState<boolean>(false);
   const [parsing, setParsing] = useState<boolean>(false);
   const [committing, setCommitting] = useState<boolean>(false);
@@ -199,6 +200,13 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!piiConsentAccepted) {
+      setErrorMessage(
+        'Please confirm the DPDP in-memory processing consent notice before uploading your personal CAS PDF.'
+      );
+      e.target.value = '';
+      return;
+    }
     if (file.size > 10 * 1024 * 1024) {
       setErrorMessage('Selected CAS PDF exceeds the 10 MB safety limit.');
       return;
@@ -287,6 +295,27 @@ export const CasPdfUploadCard: React.FC<CasPdfUploadCardProps> = ({
           </a>
         </div>
       </div>
+
+      {/* DPDP Consent Notice for Personal PDF Uploads */}
+      <label className="mt-3 flex items-start gap-2 rounded-[8px] border border-[#e2e8f0] dark:border-[#1f2937] bg-[#f8fafc] dark:bg-[#0f172a] px-3 py-2 text-[11.5px] text-[#475569] dark:text-[#cbd5e1] cursor-pointer">
+        <input
+          type="checkbox"
+          data-testid="cas-pii-consent-checkbox"
+          checked={piiConsentAccepted}
+          onChange={(e) => {
+            setPiiConsentAccepted(e.target.checked);
+            if (e.target.checked && errorMessage?.includes('DPDP')) {
+              setErrorMessage(null);
+            }
+          }}
+          className="mt-0.5 shrink-0"
+        />
+        <span>
+          I consent to temporary in-memory parsing of my CAS PDF for portfolio extraction under
+          DPDP Act 2023 guidelines. Raw PDFs and passwords are never saved to disk or logged, and
+          PAN/folio identifiers are masked before display.
+        </span>
+      </label>
 
       {/* Upload Dropzone & Optional Password Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 mt-4">

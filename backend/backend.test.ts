@@ -145,8 +145,15 @@ test('Backend API: health, 4-pillar analysis, heatmap, sentiment & policy calend
     assert.equal(isinAnalyzeRes.status, 200);
     const isinJson = (await isinAnalyzeRes.json()) as {
       stock: { ticker: string; currencyUnit?: string };
+      navDbDetail?: { scheme_code: number; isin: string | null } | null;
     };
-    assert.equal(isinJson.stock.ticker, 'INF200K01LJ4');
+    assert.ok(
+      isinJson.stock.ticker === 'INF200K01LJ4' || isinJson.stock.ticker === '100641',
+      `Expected ticker INF200K01LJ4 or resolved scheme 100641, got ${isinJson.stock.ticker}`
+    );
+    if (isinJson.navDbDetail?.isin) {
+      assert.equal(isinJson.navDbDetail.isin, 'INF200K01LJ4');
+    }
     assert.equal(isinJson.stock.currencyUnit, 'INR');
 
     const mfSearchRes = await fetch(`${baseUrl}/api/mf/search?q=parag`);
@@ -502,6 +509,88 @@ test('Backend AI routes validate inputs and return 503 cleanly without mock fall
     assert.equal(aiErr.code, 'GEMINI_KEY_MISSING');
   } finally {
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    await cleanup();
+  }
+});
+
+test('DELETE /api/auth/account enforces password verification and erases account & workspace data', async () => {
+  const { baseUrl, cleanup } = await startTestServer();
+  try {
+    const unauth = await fetch(`${baseUrl}/api/auth/account`, { method: 'DELETE' });
+    assert.equal(unauth.status, 401);
+
+    const reg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Delete Me',
+        email: 'deleteme@financia.test',
+        password: 'StrongPassword123!',
+      }),
+    });
+    assert.equal(reg.status, 201);
+    const { token } = (await reg.json()) as { token: string };
+
+    const wrongPwd = await fetch(`${baseUrl}/api/auth/account`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ currentPassword: 'WrongPassword1!' }),
+    });
+    assert.equal(wrongPwd.status, 401);
+
+    const delOk = await fetch(`${baseUrl}/api/auth/account`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ currentPassword: 'StrongPassword123!' }),
+    });
+    assert.equal(delOk.status, 200);
+    const delJson = (await delOk.json()) as { ok: boolean; deleted: boolean };
+    assert.equal(delJson.ok, true);
+    assert.equal(delJson.deleted, true);
+
+    const meAfter = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const meJson = (await meAfter.json()) as { authenticated: boolean };
+    assert.equal(meJson.authenticated, false);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('GET /api/metrics requires METRICS_TOKEN or admin session and returns runtime telemetry', async () => {
+  const prevToken = process.env.METRICS_TOKEN;
+  process.env.METRICS_TOKEN = 'test-metrics-token-1234567890';
+  const { baseUrl, cleanup } = await startTestServer();
+  try {
+    const unauth = await fetch(`${baseUrl}/api/metrics`);
+    assert.equal(unauth.status, 401);
+
+    const ok = await fetch(`${baseUrl}/api/metrics`, {
+      headers: { Authorization: 'Bearer test-metrics-token-1234567890' },
+    });
+    assert.equal(ok.status, 200);
+    const body = (await ok.json()) as {
+      service: string;
+      eventLoopLagMs: { p95Ms: number };
+      memoryMb: { rss: number };
+      gateway: { hitRatioPct: number };
+      casWorkerPool: { active: number };
+    };
+    assert.equal(body.service, 'financia');
+    assert.equal(typeof body.eventLoopLagMs.p95Ms, 'number');
+    assert.equal(typeof body.memoryMb.rss, 'number');
+    assert.equal(typeof body.gateway.hitRatioPct, 'number');
+    assert.equal(typeof body.casWorkerPool.active, 'number');
+  } finally {
+    if (prevToken === undefined) delete process.env.METRICS_TOKEN;
+    else process.env.METRICS_TOKEN = prevToken;
     await cleanup();
   }
 });

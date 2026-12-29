@@ -46,6 +46,8 @@ import {
 import { getNavDatabase, NavDatabaseService } from '../services/navDatabaseService.ts';
 import { FinanciaMutualFundDatabase } from '../catalog/database.ts';
 import { buildUniformFundDossier } from '../catalog/v1Routes.ts';
+import { sendCachedJson } from '../middleware/securityMiddleware.ts';
+import { marketApiGateway } from '../services/apiGatewayCache.ts';
 
 const VALID_TIMEFRAMES = new Set(['1D', '1W', '1M', '4M', '1Y']);
 type SupportedTimeframe = '1D' | '1W' | '1M' | '4M' | '1Y';
@@ -752,7 +754,7 @@ export function createStocksRouter(
     });
   });
 
-  router.get('/nav-master/fund/:codeOrIsin', (req, res) => {
+  router.get('/nav-master/fund/:codeOrIsin', asyncHandler(async (req, res) => {
     const db = resolveNavDb();
     if (!db || !db.isConnected()) {
       res.status(503).json({ error: 'SQLite nav_master database is not connected.' });
@@ -763,18 +765,24 @@ export function createStocksRouter(
       res.status(400).json({ error: 'Valid scheme_code or ISIN required.' });
       return;
     }
-    const detail = db.getSchemeDetail(key);
-    if (!detail) {
+    const cached = await marketApiGateway.getOrFetch({
+      key: `nav-master:fund:${key.toUpperCase()}`,
+      provider: 'sqlite-nav-master',
+      softTtlMs: 60_000,
+      hardTtlMs: 600_000,
+      fetcher: async () => db.getSchemeDetail(key),
+    });
+    if (!cached.data) {
       res.status(404).json({ error: `Scheme ${key} not found in SQLite nav_master.` });
       return;
     }
-    res.json({
+    sendCachedJson(req, res, {
       source: 'sqlite-nav-master',
-      payload: detail,
+      payload: cached.data,
     });
-  });
+  }));
 
-  router.get('/nav-master/nav/:codeOrIsin', (req, res) => {
+  router.get('/nav-master/nav/:codeOrIsin', asyncHandler(async (req, res) => {
     const db = resolveNavDb();
     if (!db || !db.isConnected()) {
       res.status(503).json({ error: 'SQLite nav_master database is not connected.' });
@@ -785,21 +793,26 @@ export function createStocksRouter(
       res.status(400).json({ error: 'Valid scheme_code or ISIN required.' });
       return;
     }
-    const history = db.getSchemeHistory(key, {
-      startDate: typeof req.query.start_date === 'string' ? req.query.start_date : undefined,
-      endDate: typeof req.query.end_date === 'string' ? req.query.end_date : undefined,
-      page: parseBoundedInt(req.query.page, 1, 1, 1000),
-      pageSize: parseBoundedInt(req.query.page_size, 90, 1, 2000),
+    const startDate = typeof req.query.start_date === 'string' ? req.query.start_date : undefined;
+    const endDate = typeof req.query.end_date === 'string' ? req.query.end_date : undefined;
+    const page = parseBoundedInt(req.query.page, 1, 1, 1000);
+    const pageSize = parseBoundedInt(req.query.page_size, 90, 1, 2000);
+    const cached = await marketApiGateway.getOrFetch({
+      key: `nav-master:nav:${key.toUpperCase()}:${startDate || ''}:${endDate || ''}:${page}:${pageSize}`,
+      provider: 'sqlite-nav-master',
+      softTtlMs: 60_000,
+      hardTtlMs: 600_000,
+      fetcher: async () => db.getSchemeHistory(key, { startDate, endDate, page, pageSize }),
     });
-    if (!history) {
+    if (!cached.data) {
       res.status(404).json({ error: `NAV history for ${key} not found in SQLite nav_master.` });
       return;
     }
-    res.json({
+    sendCachedJson(req, res, {
       source: 'sqlite-nav-master',
-      payload: history,
+      payload: cached.data,
     });
-  });
+  }));
 
   // mfnav.in AMFI Scheme, ISIN & Risk Analytics API (120 req/min zero-key)
   router.get('/mfnav/search', asyncHandler(async (req, res) => {
@@ -864,27 +877,30 @@ export function createStocksRouter(
     const page = parseBoundedInt(req.query.page, 1, 1, 1000);
     const pageSize = parseBoundedInt(req.query.page_size, 30, 1, 2000);
 
+    const startDate = typeof req.query.start_date === 'string' ? req.query.start_date : undefined;
+    const endDate = typeof req.query.end_date === 'string' ? req.query.end_date : undefined;
     const db = resolveNavDb();
     if (db && db.isConnected()) {
-      const localHistory = db.getSchemeHistory(key, {
-        startDate: typeof req.query.start_date === 'string' ? req.query.start_date : undefined,
-        endDate: typeof req.query.end_date === 'string' ? req.query.end_date : undefined,
-        page,
-        pageSize,
+      const cachedLocal = await marketApiGateway.getOrFetch({
+        key: `nav-master:nav:${key.toUpperCase()}:${startDate || ''}:${endDate || ''}:${page}:${pageSize}`,
+        provider: 'sqlite-nav-master',
+        softTtlMs: 60_000,
+        hardTtlMs: 600_000,
+        fetcher: async () => db.getSchemeHistory(key, { startDate, endDate, page, pageSize }),
       });
-      if (localHistory) {
-        res.json({ source: 'sqlite-nav-master', payload: localHistory });
+      if (cachedLocal.data) {
+        sendCachedJson(req, res, { source: 'sqlite-nav-master', payload: cachedLocal.data });
         return;
       }
     }
 
     const result = await fetchMfnavNavSeriesRaw(key, {
-      startDate: typeof req.query.start_date === 'string' ? req.query.start_date : undefined,
-      endDate: typeof req.query.end_date === 'string' ? req.query.end_date : undefined,
+      startDate,
+      endDate,
       page,
       pageSize,
     });
-    res.json(result);
+    sendCachedJson(req, res, result);
   }));
 
   router.get('/mfnav/fund/:codeOrPlan/:option', asyncHandler(async (req, res) => {

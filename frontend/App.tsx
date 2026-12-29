@@ -41,6 +41,9 @@ const MutualFundEtfScreenerSection = lazy(() =>
 const AccountSecurityModal = lazy(() =>
   import('./components/AccountSecurityModal').then((m) => ({ default: m.AccountSecurityModal }))
 );
+const LegalDisclosuresModal = lazy(() =>
+  import('./components/LegalDisclosuresModal').then((m) => ({ default: m.LegalDisclosuresModal }))
+);
 const CommandSearchModal = lazy(() =>
   import('./components/CommandSearchModal').then((m) => ({ default: m.CommandSearchModal }))
 );
@@ -230,6 +233,10 @@ export default function App() {
   const [fxRatesOpen, setFxRatesOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  const [legalModalState, setLegalModalState] = useState<{
+    open: boolean;
+    tab: 'privacy' | 'terms' | 'sebi';
+  }>({ open: false, tab: 'privacy' });
   const [activeRegion, setActiveRegion] = useState<'IN' | 'GLOBAL'>('IN');
   const [selectedSymbol, setSelectedSymbol] = useState<MarketSymbolRow | null>(null);
   const [selectedNews, setSelectedNews] = useState<WireNewsItem | null>(null);
@@ -1233,6 +1240,7 @@ export default function App() {
         onToggleRegion={handleToggleRegion}
         onJumpToSection={handleJumpToSection}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenLegal={(tab) => setLegalModalState({ open: true, tab })}
       />
 
       {/* Non-blocking Obsidian Institutional Triggered Alert Banner */}
@@ -1349,6 +1357,16 @@ export default function App() {
             onLogoutAll={() => {
               void handleSignOut();
             }}
+          />
+        </Suspense>
+      )}
+
+      {legalModalState.open && (
+        <Suspense fallback={null}>
+          <LegalDisclosuresModal
+            open={legalModalState.open}
+            initialTab={legalModalState.tab}
+            onClose={() => setLegalModalState((prev) => ({ ...prev, open: false }))}
           />
         </Suspense>
       )}

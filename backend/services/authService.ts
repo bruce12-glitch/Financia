@@ -15,6 +15,55 @@ export type { StoredAccountRecord };
 const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const SCRYPT_V2_COST = { N: 32768, r: 8, p: 2, maxmem: 64 * 1024 * 1024 } as const;
 const MAX_IN_MEMORY_REVOKED_TOKENS = 5000;
+const MAX_CONCURRENT_SCRYPT = 4;
+const MAX_QUEUED_SCRYPT = 16;
+
+export class AuthBusyError extends Error {
+  public readonly statusCode = 503;
+  constructor() {
+    super('Authentication service is busy. Please retry shortly.');
+    this.name = 'AuthBusyError';
+  }
+}
+
+let activeScryptOps = 0;
+const scryptWaitQueue: Array<() => void> = [];
+
+async function runWithScryptSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeScryptOps >= MAX_CONCURRENT_SCRYPT) {
+    if (scryptWaitQueue.length >= MAX_QUEUED_SCRYPT) {
+      throw new AuthBusyError();
+    }
+    await new Promise<void>((resolve) => scryptWaitQueue.push(resolve));
+  }
+  activeScryptOps += 1;
+  try {
+    return await task();
+  } finally {
+    activeScryptOps -= 1;
+    const next = scryptWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+function scryptAsync(
+  password: string,
+  salt: string,
+  keylen: number,
+  options?: crypto.ScryptOptions
+): Promise<Buffer> {
+  return runWithScryptSlot(
+    () =>
+      new Promise<Buffer>((resolve, reject) => {
+        const cb = (err: Error | null, derivedKey: Buffer) => {
+          if (err) reject(err);
+          else resolve(derivedKey);
+        };
+        if (options) crypto.scrypt(password, salt, keylen, options, cb);
+        else crypto.scrypt(password, salt, keylen, cb);
+      })
+  );
+}
 
 function resolveSessionSecret(): string {
   const configured = (process.env.AUTH_SESSION_SECRET || '').trim();
@@ -87,6 +136,57 @@ export function runDummyPasswordCheck(password: string): void {
     crypto.scryptSync(password || 'dummy_password', 'financia_dummy_salt_0001', 64, SCRYPT_V2_COST);
   } catch {
     // ignore
+  }
+}
+
+export async function hashPasswordAsync(password: string, salt: string): Promise<string> {
+  const derived = (await scryptAsync(password, salt, 64, SCRYPT_V2_COST)).toString('hex');
+  return `v2$${SCRYPT_V2_COST.N}$${SCRYPT_V2_COST.r}$${SCRYPT_V2_COST.p}$${derived}`;
+}
+
+export async function verifyPasswordAsync(
+  password: string,
+  salt: string,
+  expectedHash: string
+): Promise<boolean> {
+  if (!password || !salt || !expectedHash) return false;
+  try {
+    if (expectedHash.startsWith('v2$')) {
+      const parts = expectedHash.split('$');
+      if (parts.length !== 5) return false;
+      const N = Number(parts[1]);
+      const r = Number(parts[2]);
+      const p = Number(parts[3]);
+      const hex = parts[4];
+      if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p) || !hex) {
+        return false;
+      }
+      const actual = await scryptAsync(password, salt, 64, {
+        N,
+        r,
+        p,
+        maxmem: 64 * 1024 * 1024,
+      });
+      const expected = Buffer.from(hex, 'hex');
+      if (actual.length !== expected.length) return false;
+      return crypto.timingSafeEqual(actual, expected);
+    }
+
+    const actual = await scryptAsync(password, salt, 64);
+    const expected = Buffer.from(expectedHash, 'hex');
+    if (actual.length !== expected.length) return false;
+    return crypto.timingSafeEqual(actual, expected);
+  } catch (err) {
+    if (err instanceof AuthBusyError) throw err;
+    return false;
+  }
+}
+
+export async function runDummyPasswordCheckAsync(password: string): Promise<void> {
+  try {
+    await scryptAsync(password || 'dummy_password', 'financia_dummy_salt_0001', 64, SCRYPT_V2_COST);
+  } catch (err) {
+    if (err instanceof AuthBusyError) throw err;
   }
 }
 

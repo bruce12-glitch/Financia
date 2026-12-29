@@ -3,7 +3,7 @@ import {
   compileScreenerQuery,
   ScreenerCompileError,
 } from '../../server/sqlAstCompiler.ts';
-import { extractClientIp } from '../middleware/securityMiddleware.ts';
+import { extractClientIp, sendCachedJson } from '../middleware/securityMiddleware.ts';
 import { marketApiGateway } from '../services/apiGatewayCache.ts';
 import { getAuthenticatedUser } from '../services/authService.ts';
 import { securityAuditLog } from '../services/auditLogService.ts';
@@ -103,8 +103,19 @@ export function createDatabaseRouter(
   const router = Router();
   const autoWarmupHoldings = options.autoWarmupHoldings !== false;
 
-  router.get('/terminal/stats', (_req, res) => {
-    res.json(mfDb.getTerminalStats());
+  router.get('/terminal/stats', async (req, res, next) => {
+    try {
+      const cached = await marketApiGateway.getOrFetch({
+        key: 'amfi:terminal-stats',
+        provider: 'sqlite-catalog',
+        softTtlMs: 30_000,
+        hardTtlMs: 300_000,
+        fetcher: async () => mfDb.getTerminalStats(),
+      });
+      sendCachedJson(req, res, cached.data);
+    } catch (err) {
+      next(err);
+    }
   });
 
   // Hardened Read-Only Admin SQL Inspector (auth + explicit admin allowlist + readonly handle + SELECT-only AST guard)

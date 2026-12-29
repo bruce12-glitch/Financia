@@ -89,6 +89,7 @@ export const SectorHeatmap: React.FC<SectorHeatmapProps> = ({
   useEffect(() => {
     if (!isStreaming) return;
     const interval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setTickCount((prevTick) => {
         const nextTick = prevTick + 1;
         setLiveTiles((prevTiles) => applyHeatmapTick(prevTiles, nextTick));

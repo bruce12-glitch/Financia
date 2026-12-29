@@ -888,6 +888,37 @@ export class UserWorkspaceDb {
     return Boolean(row?.found);
   }
 
+  public deleteUserAccount(userId: string): boolean {
+    const tx = this.db.transaction(() => {
+      const existing = this.db
+        .prepare('SELECT id FROM users WHERE id = ?')
+        .get(userId) as { id?: string } | undefined;
+      if (!existing?.id) return false;
+
+      const userOwnedTables = [
+        'alerts',
+        'watchlists',
+        'holding_notes',
+        'chart_layouts',
+        'screener_presets',
+        'portfolio_transactions',
+        'idempotency_keys',
+      ];
+      for (const table of userOwnedTables) {
+        this.db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
+      }
+      this.db
+        .prepare(
+          "UPDATE inquiries SET user_id = NULL, name = 'Deleted User', email = '', phone = '' WHERE user_id = ?"
+        )
+        .run(userId);
+      this.db.prepare('UPDATE security_audit_log SET user_id = NULL WHERE user_id = ?').run(userId);
+      this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+      return true;
+    });
+    return tx.immediate();
+  }
+
   public setAccount(email: string, record: StoredAccountRecord): void {
     const role = record.user.role === 'admin' ? 'admin' : 'investor';
     const tokenVersion = Number.isInteger(record.tokenVersion) && (record.tokenVersion ?? 0) >= 1

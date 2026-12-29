@@ -19,6 +19,12 @@ import {
   createRateLimiter,
   verifyMutationOrigin,
 } from './middleware/securityMiddleware.ts';
+import {
+  createMetricsHandler,
+  requestObservabilityMiddleware,
+} from './middleware/observability.ts';
+import { marketApiGateway } from './services/apiGatewayCache.ts';
+import { casPdfWorkerPool } from './services/casPdfWorkerPool.ts';
 import { securityAuditLog } from './services/auditLogService.ts';
 import { financiaStore, type PersistenceStore } from './services/persistenceService.ts';
 import { initNavDatabase, NavDatabaseService } from './services/navDatabaseService.ts';
@@ -191,14 +197,25 @@ export async function createBackendApp(
     },
   });
 
+  app.use('/api', requestObservabilityMiddleware);
   app.use('/api', applyCorsHeaders);
   app.use('/api', apiRateLimiter);
   app.use('/api', verifyMutationOrigin);
+  app.get(
+    '/api/metrics',
+    createMetricsHandler({
+      store,
+      getGatewayMetrics: () => marketApiGateway.getMetrics(),
+      getCasWorkerStats: () => casPdfWorkerPool.getStats(),
+      getNavDbStatus: () => (navDb ? navDb.getStatus() : null),
+    })
+  );
   app.use('/api/auth/login', authRateLimiter);
   app.use('/api/auth/register', authRateLimiter);
   app.use('/api/auth/oauth', authRateLimiter);
   app.use('/api/auth/change-password', authRateLimiter);
   app.use('/api/auth/logout-all', authRateLimiter);
+  app.use('/api/auth/account', authRateLimiter);
   app.use('/api/ai', aiRateLimiter);
 
   // 1. Mount Modular Backend API Routes + Integrated SQLite 14k DB + /api/v1 + Finnhub Proxy
@@ -365,8 +382,10 @@ export async function startBackendServer(): Promise<void> {
         // ignore
       });
     }
-    httpServer.close(() => {
-      process.exit(0);
+    void casPdfWorkerPool.shutdown().finally(() => {
+      httpServer.close(() => {
+        process.exit(0);
+      });
     });
     setTimeout(() => process.exit(0), 2500).unref();
   };

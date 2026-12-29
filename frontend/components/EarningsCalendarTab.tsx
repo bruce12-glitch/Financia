@@ -66,9 +66,10 @@ export const EarningsCalendarTab: React.FC<EarningsCalendarTabProps> = ({
     fetchEarnings(false);
   }, [fetchEarnings]);
 
-  // Real-time 1-second countdown ticker
+  // Real-time 1-second countdown ticker (paused when tab is hidden)
   useEffect(() => {
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(timer);
